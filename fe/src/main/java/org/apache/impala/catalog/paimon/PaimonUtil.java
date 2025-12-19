@@ -81,6 +81,7 @@ import org.apache.paimon.predicate.PredicateBuilder;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.stats.ColStats;
+import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.FileStoreTableFactory;
 import org.apache.paimon.table.Table;
@@ -182,6 +183,8 @@ public class PaimonUtil {
     TPaimonTable t_ = new TPaimonTable();
     t_.setKind(TPaimonTableKind.JNI);
     t_.setJni_tbl_obj(serialize(paimonTable));
+    DataTable dataTable = (DataTable) paimonTable.getPaimonApiTable();
+    t_.setTable_location(dataTable.location().toString());
     return t_;
   }
 

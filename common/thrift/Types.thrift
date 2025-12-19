@@ -161,6 +161,16 @@ enum TPrefetchMode {
   HT_BUCKET = 1
 }
 
+// Query option controlling which Paimon reader Impala selects.
+enum TPaimonScanTypeMode {
+  // Force the JNI reader.
+  JNI = 0
+  // Automatic selection. Currently selects JNI; routing is added later.
+  AUTO = 1
+  // Force the native paimon-cpp reader.
+  NATIVE = 2
+}
+
 // A TNetworkAddress is the standard host, port representation of a
 // network address. The hostname field must be resolvable to an IPv4
 // address.

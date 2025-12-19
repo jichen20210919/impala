@@ -59,6 +59,17 @@ if("${kudu_lib}" STREQUAL "")
 endif()
 install(FILES ${kudu_lib} DESTINATION ${IMPALA_INSTALLDIR}/lib/native)
 
+# paimon-cpp Impala bundle (same layout pattern as Kudu client .so).
+set(PAIMON_CPP_HOME
+  $ENV{IMPALA_TOOLCHAIN_PACKAGES_HOME}/paimon-cpp-$ENV{IMPALA_PAIMON_CPP_VERSION})
+FILE(GLOB paimon_lib ${PAIMON_CPP_HOME}/lib/libpaimon_impala.so*)
+if("${paimon_lib}" STREQUAL "")
+  message(WARNING "libpaimon_impala.so was not found in '${PAIMON_CPP_HOME}/lib' "
+    "(optional until the paimon-cpp toolchain package is published).")
+else()
+  install(FILES ${paimon_lib} DESTINATION ${IMPALA_INSTALLDIR}/lib/native)
+endif()
+
 FILE(GLOB hadoop_lib $ENV{HADOOP_LIB_DIR}/native/libhadoop.so*)
 if("${hadoop_lib}" STREQUAL "")
   message(FATAL_ERROR "libhadoop.so was not found in '$ENV{HADOOP_LIB_DIR}/native'!")

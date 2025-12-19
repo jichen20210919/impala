@@ -223,6 +223,8 @@ TEST(QueryOptions, SetEnumOptions) {
 
   TQueryOptions options;
   TestEnumCase(options, CASE(prefetch_mode, TPrefetchMode, (NONE, HT_BUCKET)), true);
+  TestEnumCase(options, CASE(paimon_scan_type, TPaimonScanTypeMode,
+      (JNI, AUTO, NATIVE)), true);
   TestEnumCase(options, CASE(default_join_distribution_mode, TJoinDistributionMode,
       (BROADCAST, SHUFFLE)), true);
   TestEnumCase(options, CASE(explain_level, TExplainLevel,

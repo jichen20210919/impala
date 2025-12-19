@@ -17,7 +17,6 @@
 
 #pragma once
 
-#include <jni.h>
 #include "exec/scan-node.h"
 
 namespace impala {

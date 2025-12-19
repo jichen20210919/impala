@@ -1843,4 +1843,14 @@ public class PlannerTest extends PlannerTestBase {
     runPlannerTestFile("paimon-predicates", "functional_parquet",
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
+
+  /**
+   * Checks PAIMON_SCAN_TYPE. NATIVE selects the native scanner. JNI and the default
+   * AUTO select the JNI scanner.
+   */
+  @Test
+  public void testPaimonScanType() {
+    runPlannerTestFile("paimon-scan-type", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
 }

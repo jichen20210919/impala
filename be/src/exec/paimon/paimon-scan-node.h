@@ -1,0 +1,129 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+#pragma once
+
+#include "common/global-types.h"
+#include "exec/arrow-converter.h"
+#include "exec/scan-node.h"
+#include "exec/scratch-tuple-batch.h"
+#include "gen-cpp/PaimonObjects_types.h"
+#include "runtime/descriptors.h"
+
+#include <arrow/record_batch.h>
+#include <memory>
+
+namespace impala {
+
+class ExecNode;
+class RuntimeState;
+class Status;
+class PaimonScanPlanNode;
+class PaimonScannerBase;
+class PaimonJniScanner;
+class PaimonNativeScanner;
+class PaimonScannerFactory;
+
+/// Scan node for a Paimon table.
+/// The actual reading is delegated to a PaimonScannerBase implementation chosen by the
+/// frontend through TPaimonScanNode.paimon_scan_type:
+/// - PaimonJniScanner calls into the Paimon Java API through JNI. It works for both
+///   data tables and metadata tables. The Java side writes batches of InternalRows to
+///   Arrow record batches in off-heap memory and passes the pointers back.
+/// - PaimonNativeScanner reads data splits with paimon-cpp in the backend.
+/// Both scanners return Arrow C data interface structs. This node imports them and
+/// converts Arrow record batches to Impala tuples with ArrowToTupleConverter
+/// (IMPALA-14882): columnar conversion into a ScratchTupleBatch, then filtered rows
+/// are transferred to the output RowBatch.
+///
+/// The flow of scanning is:
+/// 1. Open(): create the scanner, prepare it with the splits from the scan ranges and
+///    start the scan.
+/// 2. GetNext(): fetch the next Arrow batch from the scanner when the current one is
+///    consumed, materialize rows into the RowBatch and evaluate conjuncts.
+/// 3. Close(): release the current Arrow batch, then close the scanner.
+///
+/// Note:
+///   This scan node can be executed on any executor.
+class PaimonScanNode : public ScanNode {
+ public:
+  PaimonScanNode(
+      ObjectPool* pool, const PaimonScanPlanNode& pnode, const DescriptorTbl& descs);
+
+  /// Initializes counters and materialization helpers.
+  Status Prepare(RuntimeState* state) override;
+
+  /// Creates the selected scanner and starts the table scan.
+  Status Open(RuntimeState* state) override;
+
+  /// Fills the next rowbatch with the results returned by the Paimon scan.
+  Status GetNext(RuntimeState* state, RowBatch* row_batch, bool* eos) override;
+
+  /// Finalize and close this operator.
+  void Close(RuntimeState* state) override;
+
+ protected:
+  /// The TupleId and TupleDescriptor of the tuple that this scan node will populate.
+  const TupleId tuple_id_;
+  const TupleDescriptor* tuple_desc_ = nullptr;
+  const TPaimonScanNode scan_node_;
+  /// The table name.
+  const std::string table_name_;
+  friend class PaimonScannerBase;
+  friend class PaimonJniScanner;
+  friend class PaimonNativeScanner;
+  friend class PaimonScannerFactory;
+
+ private:
+  /// Scanner that produces Arrow batches, either through JNI or paimon-cpp.
+  std::shared_ptr<PaimonScannerBase> scanner_;
+
+  /// Values from arrow record batch will be written into this scratch batch first,
+  /// and rows will be added to row batch from this scratch batch.
+  std::unique_ptr<ScratchTupleBatch> scratch_batch_;
+
+  /// Converts the arrow record batches into the tuples of 'scratch_batch_'.
+  std::unique_ptr<ArrowToTupleConverter> arrow_converter_;
+
+  /// Fetch the next arrow record batch from the scanner when needed.
+  /// Sets *is_empty_batch to true when no more batches are available.
+  Status GetNextBatch(RuntimeState* state, bool* is_empty_batch);
+
+  /// Converts the next rows of the current arrow batch into 'scratch_batch_', fetching
+  /// a new arrow batch first if the current one is consumed. Sets *eos to true if there
+  /// are no more batches.
+  Status FillScratchBatch(RuntimeState* state, bool* eos);
+
+  /// Adds the rows of 'scratch_batch_' that pass the conjuncts to 'row_batch' until
+  /// either is exhausted, the limit is reached or the row batch is full.
+  void TransferToRowBatch(RowBatch* row_batch);
+
+  /// Indicates whether the splits are empty. If so, the scanner is not created and
+  /// GetNext() returns eos directly.
+  bool splits_empty_;
+
+  /// current unconsumed arrow record batch.
+  std::shared_ptr<arrow::RecordBatch> paimon_arrow_record_batch_holder_;
+  /// Index of the first row in 'paimon_arrow_record_batch_holder_' that has not been
+  /// converted into 'scratch_batch_' yet.
+  int arrow_batch_row_idx_ = 0;
+  /// Paimon scan specific counters.
+  RuntimeProfile::Counter* scan_open_timer_;
+  RuntimeProfile::Counter* paimon_api_scan_timer_;
+};
+
+} // namespace impala

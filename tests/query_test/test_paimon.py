@@ -17,6 +17,7 @@
 
 from tests.common.impala_test_suite import ImpalaTestSuite
 from tests.common.skip import SkipIf
+from tests.common.test_dimensions import add_mandatory_exec_option
 
 @SkipIf.not_hdfs
 class TestCreatingPaimonTable(ImpalaTestSuite):
@@ -58,3 +59,25 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down',
                        vector)
+
+
+@SkipIf.not_hdfs
+class TestPaimonNativeScan(ImpalaTestSuite):
+  """Same Paimon queries with PAIMON_SCAN_TYPE=NATIVE."""
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonNativeScan, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+    add_mandatory_exec_option(cls, 'paimon_scan_type', 'native')
+
+  def test_paimon_query(self, vector, unique_database):
+    self.run_test_case('QueryTest/paimon-query', vector, unique_database)
+
+  def test_paimon_predicate_push_down(self, vector):
+    self.run_test_case('QueryTest/paimon-predicate-push-down', vector)

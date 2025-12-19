@@ -15,17 +15,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#include "common/status.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
-#include "exec/paimon/paimon-jni-scan-node.h"
-#include "runtime/exec-env.h"
+#include "common/status.h"
+#include "exec/paimon/paimon-scan-node.h"
 #include "runtime/runtime-state.h"
-#include "util/jni-util.h"
 
 using namespace impala;
 
 Status PaimonScanPlanNode::CreateExecNode(RuntimeState* state, ExecNode** node) const {
   ObjectPool* pool = state->obj_pool();
-  *node = pool->Add(new PaimonJniScanNode(pool, *this, state->desc_tbl()));
+  *node = pool->Add(new PaimonScanNode(pool, *this, state->desc_tbl()));
   return Status::OK();
 }

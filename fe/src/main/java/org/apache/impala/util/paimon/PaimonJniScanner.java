@@ -42,6 +42,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -80,7 +81,7 @@ public class PaimonJniScanner implements AutoCloseable {
 
   /**
    * Constructor for PaimonJniScanner, will be called in Open
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * @param jni_scan_param_thrift: thrift form of paimon scan param.
    * */
   public PaimonJniScanner(byte[] jni_scan_param_thrift) {
@@ -95,7 +96,7 @@ public class PaimonJniScanner implements AutoCloseable {
     splits_ = Lists.newArrayList();
     for (ByteBuffer split_data : paimonJniScanParam.getSplits()) {
       ByteBuffer split_data_serialized = split_data.compact();
-      splits_.add(SerializationUtils.deserialize(split_data_serialized.array()));
+      splits_.add(PaimonSplit.deserialize(split_data_serialized.array()));
     }
     // projection field ids
     int[] projectionFieldIds =
@@ -134,7 +135,7 @@ public class PaimonJniScanner implements AutoCloseable {
 
   /**
    * Perform table splits scanning, will be called in Open
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * */
   public void ScanTable() {
     // If we are on a stack frame that was created through JNI we need to set the context
@@ -150,7 +151,7 @@ public class PaimonJniScanner implements AutoCloseable {
 
   /**
    * Get the next arrow batch, will be called in GetNext
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * @param address: return three long values to BE
    *        address[0]: schema address of arrow batch.
    *        address[1]: vector address of arrow batch.
@@ -187,7 +188,8 @@ public class PaimonJniScanner implements AutoCloseable {
       readFilters_.applyTo(table_, readBuilder);
       // Create Iterator for given splits.
       List<Split> splits =
-          splits_.stream().map(PaimonSplit::getSplit).collect(Collectors.toList());
+          splits_.stream().map(PaimonSplit::getSplit).flatMap(Collection::stream)
+              .collect(Collectors.toList());
       RecordReader<InternalRow> reader = readBuilder.newRead().createReader(splits);
       iterator_ = new RecordReaderIterator<>(reader);
       LOG.info(
@@ -200,7 +202,7 @@ public class PaimonJniScanner implements AutoCloseable {
 
   /**
    * Perform clean up operation , will be called in Close
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * */
   @Override
   public void close() throws Exception {

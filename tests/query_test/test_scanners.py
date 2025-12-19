@@ -2223,3 +2223,12 @@ class TestPaimonScannerWithLimit(ImpalaTestSuite):
       assert len(result.data) == limit
       # IMPALA-3337: The error log should be empty.
       assert not result.log
+
+
+class TestPaimonNativeScannerWithLimit(TestPaimonScannerWithLimit):
+  """Limit cancellation with PAIMON_SCAN_TYPE=NATIVE."""
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonNativeScannerWithLimit, cls).add_test_dimensions()
+    add_mandatory_exec_option(cls, 'paimon_scan_type', 'native')

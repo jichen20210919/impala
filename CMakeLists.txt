@@ -441,6 +441,10 @@ set(KRB5_REALM_OVERRIDE -Wl,--undefined=krb5_realm_override_loaded krb5_realm_ov
 # find Arrow headers and libs
 find_package(Arrow REQUIRED)
 IMPALA_ADD_THIRDPARTY_LIB(arrow ${ARROW_INCLUDE_DIR} ${ARROW_STATIC_LIB} "")
+# find Paimon headers and libs (paimon-cpp Impala bundle / libpaimon_impala.so)
+find_package(Paimon REQUIRED)
+message(INFO "PAIMON_DYNAMIC_LINK_LIBS: ${PAIMON_DYNAMIC_LIBS}")
+IMPALA_ADD_THIRDPARTY_LIB(paimon ${PAIMON_INCLUDE_DIR} "" ${PAIMON_DYNAMIC_LIBS})
 ###################################################################
 
 # System dependencies

@@ -731,7 +731,8 @@ set (IMPALA_DEPENDENCIES
   kudu_client
   cctz
   curl
-  arrow)
+  arrow
+  ${PAIMON_DYNAMIC_LIBS})
 
 # When building with Clang, linking fails because it is trying to
 # use a symbol in kudu_client, but that symbol is discarded. To
