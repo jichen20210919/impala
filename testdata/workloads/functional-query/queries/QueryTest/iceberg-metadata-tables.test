@@ -429,7 +429,7 @@ TIMESTAMP,BIGINT,BIGINT,BOOLEAN
 ---- QUERY
 select * from functional_parquet.iceberg_query_metadata.snapshots FOR SYSTEM_VERSION AS OF $DELETE_SNAPSHOT_ID;
 ---- CATCH
-AnalysisException: FOR SYSTEM_VERSION AS OF clause is only supported for Iceberg tables. functional_parquet.iceberg_query_metadata.SNAPSHOTS is not an Iceberg table.
+AnalysisException: FOR SYSTEM_VERSION AS OF clause is only supported for Iceberg and Paimon tables. functional_parquet.iceberg_query_metadata.SNAPSHOTS is not an Iceberg or Paimon table.
 ====
 
 ####

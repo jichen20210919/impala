@@ -648,12 +648,12 @@ AnalysisException: ALTER TABLE SET PARTITION SPEC is only supported for Iceberg 
 ---- QUERY
 SELECT * FROM non_iceberg_table FOR SYSTEM_TIME AS OF now();
 ---- CATCH
-AS OF clause is only supported for Iceberg tables.
+AS OF clause is only supported for Iceberg and Paimon tables.
 ====
 ---- QUERY
 SELECT * FROM non_iceberg_table FOR SYSTEM_VERSION AS OF 42;
 ---- CATCH
-AS OF clause is only supported for Iceberg tables.
+AS OF clause is only supported for Iceberg and Paimon tables.
 ====
 ---- QUERY
 CREATE TABLE iceberg_alter_part ( i int, d DATE, s STRUCT<f1:BIGINT,f2:BIGINT>)

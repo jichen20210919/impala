@@ -78,6 +78,7 @@ import org.apache.impala.catalog.VirtualTable;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.local.LocalKuduTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.IdGenerator;
 import org.apache.impala.common.ImpalaException;
@@ -1618,10 +1619,10 @@ public class Analyzer {
         }
         if (tbl != null) {
           if (timeTravelSpec != null) {
-            if (!(tbl instanceof FeIcebergTable)) {
+            if (!(tbl instanceof FeIcebergTable) && !(tbl instanceof FePaimonTable)) {
               throw new AnalysisException(String.format(
-                  "FOR %s AS OF clause is only supported for Iceberg tables. "
-                      + "%s is not an Iceberg table.",
+                  "FOR %s AS OF clause is only supported for Iceberg and Paimon tables. "
+                      + "%s is not an Iceberg or Paimon table.",
                   timeTravelSpec.getKind() == TimeTravelSpec.Kind.TIME_AS_OF ?
                       "SYSTEM_TIME" :
                       "SYSTEM_VERSION",
@@ -1629,8 +1630,11 @@ public class Analyzer {
             }
             timeTravelSpec.analyze(this);
 
-            FeIcebergTable rootTable = (FeIcebergTable) tbl;
-            tbl = new IcebergTimeTravelTable(rootTable, timeTravelSpec);
+            if (tbl instanceof FeIcebergTable) {
+              tbl = new IcebergTimeTravelTable((FeIcebergTable) tbl, timeTravelSpec);
+            } else {
+              tbl = new PaimonTimeTravelTable((FePaimonTable) tbl, timeTravelSpec);
+            }
           }
           int offset = tblNameIdx + (tbl instanceof IcebergMetadataTable ? 2 : 1);
           candidates.add(new Path(tbl, rawPath.subList(offset, rawPath.size())));

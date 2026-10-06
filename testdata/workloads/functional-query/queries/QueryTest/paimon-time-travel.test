@@ -1,0 +1,208 @@
+====
+---- QUERY
+# Primary key table: each snapshot sees the merged state as of that commit.
+select * from functional_parquet.paimon_pk_mor for system_version as of 1
+---- RESULTS
+1,'a',1.10,0
+2,'b',2.20,0
+3,'c',3.30,1
+4,'d',4.40,1
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_mor for system_version as of 2
+---- RESULTS
+1,'a',1.10,0
+2,'b2',22.20,0
+3,'c',3.30,1
+4,'d',4.40,1
+5,'e',5.50,1
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_mor for system_version as of 3
+---- RESULTS
+1,'a',1.10,0
+2,'b2',22.20,0
+4,'d',4.40,1
+5,'e',5.50,1
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
+# The latest snapshot returns the same rows as a query without time travel.
+select * from functional_parquet.paimon_pk_mor for system_version as of 4
+---- RESULTS
+1,'a',1.10,0
+2,'b2',22.20,0
+4,'d2',44.40,1
+5,'e',5.50,1
+6,'f',6.60,0
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_pk_mor for system_version as of 3
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Partition and data predicates are pushed down against the old snapshot.
+select id, name from functional_parquet.paimon_pk_mor for system_version as of 2
+where part = 1
+---- RESULTS
+3,'c'
+4,'d'
+5,'e'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+select id, amount from functional_parquet.paimon_pk_mor for system_version as of 1
+where amount > 2
+---- RESULTS
+2,2.20
+3,3.30
+4,4.40
+---- TYPES
+INT, DECIMAL
+====
+---- QUERY
+# Timestamps resolve to the latest snapshot committed at or before the given time.
+SET TIMEZONE=UTC;
+select * from functional_parquet.paimon_pk_mor
+for system_time as of '2026-10-05 18:27:35.146'
+---- RESULTS
+1,'a',1.10,0
+2,'b2',22.20,0
+3,'c',3.30,1
+4,'d',4.40,1
+5,'e',5.50,1
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
+SET TIMEZONE=UTC;
+select * from functional_parquet.paimon_pk_mor
+for system_time as of '2026-10-05 18:27:35.145'
+---- RESULTS
+1,'a',1.10,0
+2,'b',2.20,0
+3,'c',3.30,1
+4,'d',4.40,1
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
+SET TIMEZONE=UTC;
+select count(*) from functional_parquet.paimon_pk_mor
+for system_time as of '2026-10-05 18:27:36.162'
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The same table at two different snapshots in one query.
+select a.id, a.name, b.name
+from functional_parquet.paimon_pk_mor for system_version as of 1 a
+full outer join functional_parquet.paimon_pk_mor b on a.id = b.id
+---- RESULTS
+1,'a','a'
+2,'b','b2'
+3,'c','NULL'
+4,'d','d2'
+NULL,'NULL','e'
+NULL,'NULL','f'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# Deletion vector tables only expose compacted files, so the first APPEND snapshot is
+# empty and the following COMPACT snapshot makes its rows visible.
+select * from functional_parquet.paimon_pk_dv for system_version as of 1
+---- RESULTS
+---- TYPES
+INT, STRING, BIGINT
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_dv for system_version as of 3
+---- RESULTS
+1,'a',10
+2,'b',20
+3,'c',30
+4,'d',40
+---- TYPES
+INT, STRING, BIGINT
+====
+---- QUERY
+select * from functional_parquet.paimon_append_dv for system_version as of 1
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+4,'d'
+5,'e'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# Time travel uses the schema of the snapshot: renamed, dropped and widened columns.
+select * from functional_parquet.paimon_schema_evolution for system_version as of 1
+---- RESULTS
+1,'a',10,'x'
+2,'b',20,'y'
+---- TYPES
+INT, STRING, INT, STRING
+====
+---- QUERY
+select o.id, o.old_name, n.new_name, n.added
+from functional_parquet.paimon_schema_evolution for system_version as of 1 o
+join functional_parquet.paimon_schema_evolution n on o.id = n.id
+---- RESULTS
+1,'a','a',NULL
+2,'b','b',NULL
+---- TYPES
+INT, STRING, STRING, DOUBLE
+====
+---- QUERY
+select new_name from functional_parquet.paimon_schema_evolution
+for system_version as of 1
+---- CATCH
+Could not resolve column/field reference: 'new_name'
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_non_partitioned for system_version as of 10
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_non_partitioned for system_version as of 11
+---- RESULTS
+452
+---- TYPES
+BIGINT
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_mor for system_version as of 5
+---- CATCH
+AnalysisException: Cannot find snapshot with id 5 for Paimon table functional_parquet.paimon_pk_mor
+====
+---- QUERY
+select * from functional_parquet.paimon_non_partitioned for system_version as of 8
+---- CATCH
+AnalysisException: Cannot find snapshot with id 8 for Paimon table functional_parquet.paimon_non_partitioned
+====
+---- QUERY
+SET TIMEZONE=UTC;
+select * from functional_parquet.paimon_pk_mor
+for system_time as of '2026-10-05 18:27:34.733'
+---- CATCH
+AnalysisException: Cannot find a snapshot older than 2026-10-05 18:27:34.733000000 for Paimon table functional_parquet.paimon_pk_mor
+====
