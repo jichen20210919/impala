@@ -23,6 +23,7 @@ import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.InternalException;
 import org.apache.impala.thrift.TDescribeHistoryParams;
@@ -106,9 +107,10 @@ public class DescribeHistoryStmt extends StatementBase implements SingleTableStm
   public void analyze(Analyzer analyzer) throws AnalysisException {
     table_ = analyzer.getTable(tableName_, Privilege.VIEW_METADATA);
     Preconditions.checkNotNull(table_);
-    if (!(table_ instanceof FeIcebergTable)) {
+    if (!(table_ instanceof FeIcebergTable) && !(table_ instanceof FePaimonTable)) {
       throw new AnalysisException(String.format(
-          "DESCRIBE HISTORY must specify an Iceberg table: %s", table_.getFullName()));
+          "DESCRIBE HISTORY must specify an Iceberg or Paimon table: %s",
+          table_.getFullName()));
     }
     switch (kind_) {
       case FROM:

@@ -5279,6 +5279,51 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void testPaimonMetadataTables() throws ImpalaException {
+    AnalyzesOk("select * from functional_parquet.paimon_pk_mor.snapshots");
+    AnalyzesOk("select snapshot_id, commit_kind " +
+        "from functional_parquet.paimon_pk_mor.snapshots where snapshot_id > 1");
+    AnalyzesOk("select * from functional_parquet.paimon_pk_mor.`options`");
+    AnalyzesOk("select `partition`, record_count " +
+        "from functional_parquet.paimon_partitioned.`files`");
+    AnalyzesOk("select rowkind, id from functional_parquet.paimon_pk_dv.audit_log");
+    AnalyzesOk("select s.snapshot_id from functional_parquet.paimon_pk_mor.snapshots s " +
+        "join functional_parquet.paimon_pk_mor t on s.snapshot_id = t.id");
+    AnalyzesOk("select count(*) from functional_parquet.paimon_pk_mor.snapshots a, " +
+        "functional_parquet.paimon_pk_mor.`schemas` b");
+    AnalyzesOk("describe functional_parquet.paimon_pk_mor.snapshots");
+
+    AnalysisError("select * from functional_parquet.paimon_pk_mor.not_a_metadata_table",
+        "Could not resolve table reference: " +
+        "'functional_parquet.paimon_pk_mor.not_a_metadata_table'");
+    AnalysisError("select * from functional_parquet.paimon_pk_mor.binlog",
+        "Could not resolve table reference: 'functional_parquet.paimon_pk_mor.binlog'");
+    AnalysisError("select * from functional.alltypes.snapshots",
+        "Could not resolve table reference: 'functional.alltypes.snapshots'");
+    AnalysisError("select snapshot_id from functional_parquet.paimon_pk_mor.snapshots " +
+        "for system_version as of 1",
+        "FOR SYSTEM_VERSION AS OF clause is only supported for Iceberg and Paimon " +
+        "tables. functional_parquet.paimon_pk_mor.snapshots is not an Iceberg or " +
+        "Paimon table.");
+    AnalysisError("select * from functional_parquet.paimon_pk_dv.table_indexes t, " +
+        "t.dv_ranges",
+        "Querying collection types (ARRAY/MAP) in FROM clause is not supported for " +
+        "Paimon Metadata tables.");
+    AnalysisError("describe formatted functional_parquet.paimon_pk_mor.snapshots",
+        "DESCRIBE FORMATTED|EXTENDED cannot refer to a metadata table.");
+  }
+
+  @Test
+  public void testPaimonDescribeHistory() throws ImpalaException {
+    TableName paimonT = new TableName("functional_parquet", "paimon_pk_mor");
+    TblsAnalyzeOk("DESCRIBE HISTORY $TBL", paimonT);
+    TblsAnalyzeOk("DESCRIBE HISTORY $TBL FROM '2022-01-04 10:00:00'", paimonT);
+    TblsAnalyzeOk("DESCRIBE HISTORY $TBL BETWEEN '2022-01-04 10:00:00' " +
+        "AND '2022-01-05 10:00:00'", paimonT);
+    TblsAnalyzeOk("DESCRIBE HISTORY $TBL FROM now() - interval 1 days", paimonT);
+  }
+
+  @Test
   public void testIcebergDescribeHistory() throws ImpalaException {
     TableName iceT = new TableName("functional_parquet", "iceberg_non_partitioned");
     TableName nonIceT = new TableName("functional", "allcomplextypes");
@@ -5304,7 +5349,7 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
 
     // DESCRIBE HISTORY is only supported for Iceberg tables.
     TblsAnalysisError("DESCRIBE HISTORY $TBL", nonIceT,
-        "DESCRIBE HISTORY must specify an Iceberg table:");
+        "DESCRIBE HISTORY must specify an Iceberg or Paimon table:");
   }
 
   @Test

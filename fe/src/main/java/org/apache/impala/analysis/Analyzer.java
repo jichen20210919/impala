@@ -78,6 +78,7 @@ import org.apache.impala.catalog.VirtualTable;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.local.LocalKuduTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.IdGenerator;
@@ -1239,6 +1240,9 @@ public class Analyzer {
       if (table instanceof IcebergMetadataTable) {
         return new IcebergMetadataTableRef(tableRef, resolvedPath);
       }
+      if (table instanceof PaimonMetaTable) {
+        return new PaimonMetadataTableRef(tableRef, resolvedPath);
+      }
       if (table instanceof FeSystemTable) {
         return new SystemTableRef(tableRef, resolvedPath);
       }
@@ -1619,7 +1623,8 @@ public class Analyzer {
         }
         if (tbl != null) {
           if (timeTravelSpec != null) {
-            if (!(tbl instanceof FeIcebergTable) && !(tbl instanceof FePaimonTable)) {
+            if (!(tbl instanceof FeIcebergTable) && (!(tbl instanceof FePaimonTable)
+                || tbl instanceof PaimonMetaTable)) {
               throw new AnalysisException(String.format(
                   "FOR %s AS OF clause is only supported for Iceberg and Paimon tables. "
                       + "%s is not an Iceberg or Paimon table.",
@@ -1636,7 +1641,8 @@ public class Analyzer {
               tbl = new PaimonTimeTravelTable((FePaimonTable) tbl, timeTravelSpec);
             }
           }
-          int offset = tblNameIdx + (tbl instanceof IcebergMetadataTable ? 2 : 1);
+          int offset = tblNameIdx + (tbl instanceof IcebergMetadataTable
+              || tbl instanceof PaimonMetaTable ? 2 : 1);
           candidates.add(new Path(tbl, rawPath.subList(offset, rawPath.size())));
         }
       }
@@ -3961,6 +3967,9 @@ public class Analyzer {
     if (IcebergMetadataTable.isIcebergMetadataTable(tblName.toPath(), this)) {
       return getMetadataVirtualTable(tblName.toPath());
     }
+    if (PaimonMetaTable.isPaimonMetadataTable(tblName.toPath(), this)) {
+      return getPaimonMetadataTable(tblName.toPath());
+    }
     FeTable table = globalState_.stmtTableCache.tables.get(tblName);
     if (table == null) {
       if (!mustExist) {
@@ -4034,6 +4043,28 @@ public class Analyzer {
       throw new AnalysisException("Could not create metadata table for table "
           + "reference: " + StringUtils.join(tblRefPath, "."), e);
     }
+  }
+
+  /**
+   * Same as getMetadataVirtualTable() for Paimon metadata tables: the base table that
+   * was cached under the metadata table's name is replaced with the PaimonMetaTable and
+   * cached again under its own name. 'tblRefPath' has to be a Paimon metadata table
+   * reference path.
+   */
+  private FeTable getPaimonMetadataTable(List<String> tblRefPath)
+      throws AnalysisException {
+    Preconditions.checkArgument(PaimonMetaTable.canBePaimonMetadataTable(tblRefPath));
+    TableName catalogTableName = new TableName(tblRefPath.get(0), tblRefPath.get(1));
+    TableName virtualTableName =
+        new TableName(tblRefPath.get(0), tblRefPath.get(1), tblRefPath.get(2));
+    FeTable catalogTable = getStmtTableCache().tables.get(virtualTableName);
+    if (catalogTable instanceof PaimonMetaTable) return catalogTable;
+    Preconditions.checkState(catalogTable instanceof FePaimonTable);
+    PaimonMetaTable virtualTable =
+        new PaimonMetaTable((FePaimonTable) catalogTable, tblRefPath.get(2));
+    getStmtTableCache().tables.put(catalogTableName, catalogTable);
+    getStmtTableCache().tables.put(virtualTableName, virtualTable);
+    return virtualTable;
   }
 
   public org.apache.kudu.client.KuduTable getKuduTable(FeKuduTable feKuduTable)

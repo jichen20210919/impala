@@ -28,6 +28,7 @@ import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.catalog.paimon.FePaimonMetaSupport;
 import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonColumn;
@@ -107,7 +108,8 @@ public class PaimonScanNode extends ScanNode {
   private List<Split> splits_;
   // ExtractedPredicates object used to hold expressions that
   // can be pushed down to paimon table.
-  private PredicateExtractor.ExtractedPredicates extractedPredicates_;
+  private PredicateExtractor.ExtractedPredicates extractedPredicates_ =
+      new PredicateExtractor.ExtractedPredicates();
 
   // Scan ranges built from the planned splits. Empty when the table has no files.
   private List<PaimonSplit> paimonSplits_;
@@ -183,6 +185,12 @@ public class PaimonScanNode extends ScanNode {
       // A nested slot, e.g. 's.f', reads its whole top-level column.
       PaimonColumn paimonColumn = (PaimonColumn) table_.getColumns().get(
           sd.getPath().getAbsolutePath().get(0));
+      if (table_ instanceof FePaimonMetaSupport
+          && paimonColumn.getType().isComplexType()) {
+        throw new AnalysisException(String.format(
+            "Complex type column '%s' is not supported for Paimon metadata "
+            + "table %s.", paimonColumn.getName(), table_.getFullName()));
+      }
       if (fieldIdMap_.add(paimonColumn.getFieldId())) {
         projection.add(paimonColumn.getFieldId());
       }
@@ -309,6 +317,10 @@ public class PaimonScanNode extends ScanNode {
   protected void choosePaimonTableScanType(Analyzer analyzer) {
     useNativeScan_ = false;
     nativeScanFallbackReason_ = null;
+    if (table_ instanceof FePaimonMetaSupport) {
+      nativeScanFallbackReason_ = "metadata table";
+      return;
+    }
     TPaimonScanTypeMode mode = analyzer.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
     // Hard override. Do not evaluate table gates.

@@ -24,6 +24,7 @@ import org.apache.impala.analysis.Path.PathType;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.TableLoadingException;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TShowTablesParams;
 
@@ -33,7 +34,7 @@ import com.google.common.base.Preconditions;
  * Representation of a SHOW METADATA TABLES [pattern] statement.
  *
  * This statement queries the list of metadata tables available for a table. This is
- * currently only supported for Iceberg tables:
+ * currently only supported for Iceberg and Paimon tables:
  *
  * Acceptable syntax:
  *
@@ -79,10 +80,10 @@ public class ShowMetadataTablesStmt extends ShowTablesOrViewsStmt {
     }
 
     FeTable table = resolvedPath.getRootTable();
-    if (!(table instanceof FeIcebergTable)) {
+    if (!(table instanceof FeIcebergTable) && !(table instanceof FePaimonTable)) {
       throw new AnalysisException(
-          "The SHOW METADATA TABLES statement is only valid for Iceberg tables: '" + db +
-          "." + tbl_ + "' is not an Iceberg table.");
+          "The SHOW METADATA TABLES statement is only valid for Iceberg and Paimon " +
+          "tables: '" + db + "." + tbl_ + "' is not an Iceberg or Paimon table.");
     }
   }
 

@@ -561,7 +561,7 @@ Status ClientRequestState::ExecLocalCatalogOp(
       return Status::OK();
     }
     case TCatalogOpType::DESCRIBE_HISTORY: {
-      // This operation is supported for Iceberg tables only.
+      // This operation is supported for Iceberg and Paimon tables only.
       const TDescribeHistoryParams& params = catalog_op.describe_history_params;
       TGetTableHistoryResult result;
       RETURN_IF_ERROR(frontend_->GetTableHistory(params, &result));

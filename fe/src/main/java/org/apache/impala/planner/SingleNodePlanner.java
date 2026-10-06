@@ -45,6 +45,7 @@ import org.apache.impala.analysis.JoinOperator;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.MultiAggregateInfo.AggPhase;
 import org.apache.impala.analysis.NullLiteral;
+import org.apache.impala.analysis.PaimonMetadataTableRef;
 import org.apache.impala.analysis.ParsedStatement;
 import org.apache.impala.analysis.Path;
 import org.apache.impala.analysis.Path.PathType;
@@ -2328,7 +2329,8 @@ public class SingleNodePlanner implements SingleNodePlannerIntf {
       Preconditions.checkState(ctx_.hasSubplan());
       result = new SingularRowSrcNode(ctx_.getNextNodeId(), ctx_.getSubplan());
       result.init(analyzer);
-    } else if (tblRef instanceof IcebergMetadataTableRef) {
+    } else if (tblRef instanceof IcebergMetadataTableRef
+        || tblRef instanceof PaimonMetadataTableRef) {
       result = createScanNode(tblRef, aggInfo, analyzer);
     } else if (tblRef instanceof UnpivotTableRef) {
       UnpivotTableRef unpivotTableRef = (UnpivotTableRef)tblRef;

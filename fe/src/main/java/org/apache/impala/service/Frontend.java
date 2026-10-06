@@ -156,6 +156,8 @@ import org.apache.impala.catalog.local.InconsistentMetadataFetchException;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FeShowFileStmtSupport;
+import org.apache.impala.catalog.paimon.PaimonMetaTable;
+import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.UnsupportedFeatureException;
 import org.apache.impala.common.UserCancelledException;
@@ -1446,8 +1448,9 @@ public class Frontend {
       PatternMatcher matcher, User user)
       throws ImpalaException {
     FeTable catalogTbl = getCatalog().getTable(dbName, catalogTblName);
-    // Analysis ensures that only Iceberg tables are passed to this function.
-    Preconditions.checkState(catalogTbl instanceof FeIcebergTable);
+    // Analysis ensures that only Iceberg and Paimon tables are passed to this function.
+    Preconditions.checkState(
+        catalogTbl instanceof FeIcebergTable || catalogTbl instanceof FePaimonTable);
 
     List<String> listToFilter = new ArrayList<>();
     listToFilter.add(catalogTblName);
@@ -1455,9 +1458,14 @@ public class Frontend {
     filterTablesIfAuthNeeded(dbName, user, listToFilter);
     if (listToFilter.isEmpty()) return Collections.emptyList();
 
-    List<String> metadataTblNames = Arrays.stream(MetadataTableType.values())
-      .map(tblType -> tblType.toString().toLowerCase())
-      .collect(Collectors.toList());
+    List<String> metadataTblNames;
+    if (catalogTbl instanceof FePaimonTable) {
+      metadataTblNames = PaimonMetaTable.getSupportedMetaTableNames();
+    } else {
+      metadataTblNames = Arrays.stream(MetadataTableType.values())
+        .map(tblType -> tblType.toString().toLowerCase())
+        .collect(Collectors.toList());
+    }
     List<String> filteredMetadataTblNames = Catalog.filterStringsByPattern(
         metadataTblNames, matcher);
     return filteredMetadataTblNames;
@@ -1634,6 +1642,9 @@ public class Frontend {
       throws DatabaseNotFoundException, TableLoadingException {
     FeTable feTable = getCatalog().getTable(params.getTable_name().db_name,
         params.getTable_name().table_name);
+    if (feTable instanceof FePaimonTable) {
+      return PaimonUtil.getPaimonTableHistory((FePaimonTable) feTable, params);
+    }
     FeIcebergTable feIcebergTable = (FeIcebergTable) feTable;
     Table table = feIcebergTable.getIcebergApiTable();
     Set<Long> ancestorIds = Sets.newHashSet(IcebergUtil.currentAncestorIds(table));
@@ -2016,6 +2027,9 @@ public class Frontend {
           return DescribeResultFactory.buildIcebergMetadataDescribeMinimalResult(
               (FeIcebergTable) table, vTableName);
         }
+      } else if (table instanceof FePaimonTable && vTableName != null) {
+        return DescribeResultFactory.buildPaimonMetadataDescribeMinimalResult(
+            (FePaimonTable) table, vTableName);
       } else {
         return DescribeResultFactory.buildDescribeMinimalResult(
             Column.columnsToStruct(filteredColumns));
