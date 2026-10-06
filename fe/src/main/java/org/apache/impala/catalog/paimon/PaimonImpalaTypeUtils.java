@@ -211,7 +211,8 @@ public class PaimonImpalaTypeUtils {
       } else if (type.isMapType()) {
         org.apache.impala.catalog.MapType mapTypeInfo =
             (org.apache.impala.catalog.MapType) type;
-        return DataTypes.MAP(visit(mapTypeInfo.getKeyType(), visitor),
+        // Map keys are NOT NULL so that paimon-cpp can write them as Arrow maps.
+        return DataTypes.MAP(visit(mapTypeInfo.getKeyType(), visitor).notNull(),
             visit(mapTypeInfo.getValueType(), visitor));
       } else if (type.isArrayType()) {
         org.apache.impala.catalog.ArrayType listTypeInfo =
@@ -278,6 +279,20 @@ public class PaimonImpalaTypeUtils {
    */
   public static boolean isSupportedColumnType(Type colType) {
     Preconditions.checkNotNull(colType);
+    if (colType.isArrayType()) {
+      return isSupportedColumnType(
+          ((org.apache.impala.catalog.ArrayType) colType).getItemType());
+    } else if (colType.isMapType()) {
+      org.apache.impala.catalog.MapType mapType =
+          (org.apache.impala.catalog.MapType) colType;
+      return isSupportedColumnType(mapType.getKeyType())
+          && isSupportedColumnType(mapType.getValueType());
+    } else if (colType.isStructType()) {
+      for (StructField field : ((StructType) colType).getFields()) {
+        if (!isSupportedColumnType(field.getType())) return false;
+      }
+      return true;
+    }
     return isSupportedPrimitiveType(colType.getPrimitiveType());
   }
 }

@@ -179,6 +179,14 @@ struct TPaimonSplit {
 }
 
 // Parameters of the native (paimon-cpp) Paimon table sink used by INSERT.
+// Paimon specific information about one node of a field type.
+struct TPaimonTypeNodeInfo {
+  // Precision of a TIMESTAMP or TIMESTAMP_LTZ node, -1 for other types.
+  1: required i32 timestamp_precision
+  // Whether the node is a TIMESTAMP_LTZ.
+  2: required bool is_timestamp_ltz
+}
+
 struct TPaimonTableSink {
   // Root location of the Paimon table.
   1: required string table_location
@@ -201,11 +209,10 @@ struct TPaimonTableSink {
   8: required bool is_pk_table
   // Value of the 'partition.default-name' option, used for NULL partition values.
   9: required string partition_default_name
-  // For each Paimon field (in schema order), the precision of a TIMESTAMP or
-  // TIMESTAMP_LTZ field, or -1 for other types.
-  10: required list<i32> field_timestamp_precision
-  // For each Paimon field (in schema order), whether it is a TIMESTAMP_LTZ field.
-  11: required list<bool> field_is_timestamp_ltz
+  // For each Paimon field (in schema order), the nodes of its type tree in pre-order:
+  // an ARRAY node is followed by its element, a MAP node by its key and its value, and
+  // a ROW node by its fields in order.
+  10: required list<list<TPaimonTypeNodeInfo>> field_type_nodes
 }
 
 enum TPaimonOperation {

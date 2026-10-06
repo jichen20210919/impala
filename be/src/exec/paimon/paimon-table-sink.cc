@@ -36,6 +36,7 @@
 #include "exec/paimon/paimon-row-batch-converter.h"
 #include "exprs/scalar-expr-evaluator.h"
 #include "exprs/scalar-expr.h"
+#include "exprs/slot-ref.h"
 #include "runtime/date-value.h"
 #include "runtime/dml-exec-state.h"
 #include "runtime/exec-env.h"
@@ -99,8 +100,7 @@ Status PaimonTableSink::Prepare(RuntimeState* state, MemTracker* parent_mem_trac
 
   const int num_fields = paimon_sink_.field_names.size();
   if (paimon_sink_.field_to_output_expr.size() != num_fields
-      || paimon_sink_.field_timestamp_precision.size() != num_fields
-      || paimon_sink_.field_is_timestamp_ltz.size() != num_fields) {
+      || paimon_sink_.field_type_nodes.size() != num_fields) {
     return Status("Inconsistent Paimon table sink parameters for " + table_name_);
   }
   vector<PaimonRowBatchConverter::Field> fields;
@@ -112,9 +112,24 @@ Status PaimonTableSink::Prepare(RuntimeState* state, MemTracker* parent_mem_trac
       return Status(Substitute("Invalid output expr index $0 for Paimon field '$1'",
           field.expr_idx, field.name));
     }
-    field.type = output_exprs_[field.expr_idx]->type();
-    field.timestamp_precision = paimon_sink_.field_timestamp_precision[i];
-    field.is_timestamp_ltz = paimon_sink_.field_is_timestamp_ltz[i];
+    const ScalarExpr* expr = output_exprs_[field.expr_idx];
+    field.type = expr->type();
+    for (const TPaimonTypeNodeInfo& node : paimon_sink_.field_type_nodes[i]) {
+      PaimonRowBatchConverter::TypeNodeInfo info;
+      info.timestamp_precision = node.timestamp_precision;
+      info.is_timestamp_ltz = node.is_timestamp_ltz;
+      field.nodes.push_back(info);
+    }
+    if (field.type.IsComplexType()) {
+      if (expr->IsSlotRef()) {
+        const SlotRef* slot_ref = static_cast<const SlotRef*>(expr);
+        field.slot_desc = slot_ref->GetSlotDescriptor();
+        field.tuple_idx = slot_ref->GetTupleIdx();
+      } else if (!expr->IsLiteral()) {
+        return Status(Substitute("Unsupported expression for complex Paimon field "
+            "'$0': $1", field.name, expr->DebugString()));
+      }
+    }
     fields.push_back(std::move(field));
     all_field_idxs_.push_back(i);
   }

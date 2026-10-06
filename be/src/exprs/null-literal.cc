@@ -103,6 +103,12 @@ CollectionVal NullLiteral::GetCollectionValInterpreted(
   return CollectionVal::null();
 }
 
+StructVal NullLiteral::GetStructValInterpreted(
+    ScalarExprEvaluator* eval, const TupleRow* row) const {
+  DCHECK(type_.IsStructType());
+  return StructVal::null();
+}
+
 VariantVal NullLiteral::GetVariantValInterpreted(
     ScalarExprEvaluator* eval, const TupleRow* row) const {
   DCHECK(type_.IsVariantType());

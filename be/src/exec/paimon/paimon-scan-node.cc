@@ -41,6 +41,24 @@ using namespace impala;
 /// Name of the row kind column that paimon-cpp batch readers prepend to every batch.
 static const char* VALUE_KIND_COLUMN = "_VALUE_KIND";
 
+/// Paimon readers export empty nested arrays of offset based types (lists, maps and
+/// strings), e.g. the items of a batch of NULL ARRAY<ARRAY<INT>> values, without an
+/// offsets buffer, which arrow::ImportRecordBatch() rejects. Points the missing
+/// offsets buffers of such arrays to a single zero offset.
+static void FillMissingOffsets(const ArrowSchema* schema, ArrowArray* array) {
+  static const int64_t ZERO_OFFSET = 0;
+  const string format(schema->format);
+  const bool has_offsets = format == "+l" || format == "+L" || format == "+m"
+      || format == "u" || format == "U" || format == "z" || format == "Z";
+  if (has_offsets && array->length == 0 && array->offset == 0
+      && array->n_buffers >= 2 && array->buffers[1] == nullptr) {
+    array->buffers[1] = &ZERO_OFFSET;
+  }
+  for (int64_t i = 0; i < array->n_children && i < schema->n_children; ++i) {
+    FillMissingOffsets(schema->children[i], array->children[i]);
+  }
+}
+
 PaimonScanNode::PaimonScanNode(
     ObjectPool* pool, const PaimonScanPlanNode& pnode, const DescriptorTbl& descs)
   : ScanNode(pool, pnode, descs),
@@ -110,6 +128,7 @@ Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
 
   *is_empty_batch = false;
   if (row_count > 0) {
+    FillMissingOffsets(schema, array);
     auto import_result = arrow::ImportRecordBatch(array, schema);
     /// since the result type is arrow::Status, need to check status manually
     /// without using macro RETURN_IF_ERROR

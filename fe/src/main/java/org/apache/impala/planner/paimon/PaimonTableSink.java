@@ -32,6 +32,7 @@ import org.apache.impala.thrift.TDataSink;
 import org.apache.impala.thrift.TDataSinkType;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TPaimonTableSink;
+import org.apache.impala.thrift.TPaimonTypeNodeInfo;
 import org.apache.impala.thrift.TQueryOptions;
 import org.apache.impala.thrift.TTableSink;
 import org.apache.impala.thrift.TTableSinkType;
@@ -39,8 +40,12 @@ import org.apache.impala.util.MathUtil;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.types.ArrayType;
 import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.DataTypeRoot;
+import org.apache.paimon.types.MapType;
+import org.apache.paimon.types.RowType;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -82,6 +87,25 @@ public class PaimonTableSink extends TableSink {
     List<Expr> result = new ArrayList<>(resultExprs.subList(0, numNonClusteringCols));
     result.addAll(partitionKeyExprs);
     return result;
+  }
+
+  /**
+   * Adds the nodes of 'type' to 'nodes' in pre-order, see
+   * TPaimonTableSink.field_type_nodes.
+   */
+  private static void addTypeNodes(DataType type, List<TPaimonTypeNodeInfo> nodes) {
+    nodes.add(new TPaimonTypeNodeInfo(PaimonWriteUtil.getTimestampPrecision(type),
+        type.getTypeRoot() == DataTypeRoot.TIMESTAMP_WITH_LOCAL_TIME_ZONE));
+    if (type instanceof ArrayType) {
+      addTypeNodes(((ArrayType) type).getElementType(), nodes);
+    } else if (type instanceof MapType) {
+      addTypeNodes(((MapType) type).getKeyType(), nodes);
+      addTypeNodes(((MapType) type).getValueType(), nodes);
+    } else if (type instanceof RowType) {
+      for (DataField field : ((RowType) type).getFields()) {
+        addTypeNodes(field.type(), nodes);
+      }
+    }
   }
 
   /**
@@ -166,19 +190,17 @@ public class PaimonTableSink extends TableSink {
     paimonSink.setWrite_options(PaimonWriteUtil.getWriteOptions(paimonTable_));
     List<String> fieldNames = new ArrayList<>();
     List<Integer> fieldToOutputExpr = new ArrayList<>();
-    List<Integer> timestampPrecisions = new ArrayList<>();
-    List<Boolean> isTimestampLtz = new ArrayList<>();
+    List<List<TPaimonTypeNodeInfo>> fieldTypeNodes = new ArrayList<>();
     for (DataField field : paimonTable_.rowType().getFields()) {
       fieldNames.add(field.name());
       fieldToOutputExpr.add(getOutputExprIdx(field));
-      timestampPrecisions.add(PaimonWriteUtil.getTimestampPrecision(field));
-      isTimestampLtz.add(field.type().getTypeRoot()
-          == DataTypeRoot.TIMESTAMP_WITH_LOCAL_TIME_ZONE);
+      List<TPaimonTypeNodeInfo> nodes = new ArrayList<>();
+      addTypeNodes(field.type(), nodes);
+      fieldTypeNodes.add(nodes);
     }
     paimonSink.setField_names(fieldNames);
     paimonSink.setField_to_output_expr(fieldToOutputExpr);
-    paimonSink.setField_timestamp_precision(timestampPrecisions);
-    paimonSink.setField_is_timestamp_ltz(isTimestampLtz);
+    paimonSink.setField_type_nodes(fieldTypeNodes);
     paimonSink.setPartition_keys(paimonTable_.partitionKeys());
     paimonSink.setNum_buckets(paimonTable_.coreOptions().bucket());
     if (paimonTable_.bucketMode() == BucketMode.HASH_FIXED) {

@@ -262,6 +262,12 @@ public abstract class StatementBase extends StmtNode {
     if (widestTypeSrcExpr == null) widestTypeSrcExpr = srcExpr;
     // Trivially compatible, unless the type is complex.
     if (dstColType.equals(srcExprType) && !dstColType.isComplexType()) return srcExpr;
+    // Complex values cannot be cast, so they are only assignable if the types match,
+    // with struct fields matched by position.
+    if (dstColType.isComplexType()) {
+      if (srcExprType.isNull()) return NullLiteral.create(dstColType);
+      if (Type.equalsIgnoringFieldNames(srcExprType, dstColType)) return srcExpr;
+    }
 
     TypeCompatibility permissiveCompatibility =
         analyzer.getPermissiveCompatibilityLevel();
