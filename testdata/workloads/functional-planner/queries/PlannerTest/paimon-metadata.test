@@ -1,0 +1,44 @@
+# Metadata tables are read by the JNI scanner, and predicates are not pushed down.
+select snapshot_id from functional_parquet.paimon_pk_mor.snapshots where snapshot_id > 2;
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_pk_mor.snapshots]
+   scan type: jni (metadata table)
+   predicates: snapshot_id > 2
+   row-size=8B cardinality=1
+====
+# Native scan is not used for metadata tables even when it is enabled.
+select snapshot_id from functional_parquet.paimon_pk_mor.snapshots where snapshot_id > 2;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_pk_mor.snapshots]
+   scan type: jni (metadata table)
+   predicates: snapshot_id > 2
+   row-size=8B cardinality=1
+====
+# A metadata table joined with its base table uses one scan of each.
+select s.snapshot_id from functional_parquet.paimon_pk_mor.snapshots s
+join functional_parquet.paimon_pk_mor t on s.snapshot_id = t.id;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+02:HASH JOIN [INNER JOIN]
+|  hash predicates: t.id = s.snapshot_id
+|  runtime filters: RF000 <- s.snapshot_id
+|  row-size=12B cardinality=9
+|
+|--00:SCAN PAIMON [functional_parquet.paimon_pk_mor.snapshots s]
+|     scan type: jni (metadata table)
+|     row-size=12B cardinality=1
+|
+01:SCAN PAIMON [functional_parquet.paimon_pk_mor t]
+   scan type: native
+   runtime filters: RF000 -> t.id
+   row-size=8B cardinality=9
+====

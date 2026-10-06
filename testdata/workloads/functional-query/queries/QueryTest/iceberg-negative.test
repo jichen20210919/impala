@@ -375,7 +375,7 @@ Iceberg tables cannot have Hive ACID table properties.
 ---- QUERY
 DESCRIBE HISTORY functional_parquet.emptytable;
 ---- CATCH
-DESCRIBE HISTORY must specify an Iceberg table: functional_parquet.emptytable
+DESCRIBE HISTORY must specify an Iceberg or Paimon table: functional_parquet.emptytable
 ====
 ---- QUERY
 # CHAR is not supported.

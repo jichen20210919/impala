@@ -28,6 +28,7 @@ import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.util.AcidUtils;
 
@@ -173,6 +174,10 @@ public class FromClause extends StmtNode implements Iterable<TableRef> {
     if (tblRef.getDesc().getPath().getRootTable() instanceof IcebergMetadataTable) {
       throw new AnalysisException("Querying collection types (ARRAY/MAP) in FROM " +
           "clause is not supported for Iceberg Metadata tables.");
+    }
+    if (tblRef.getDesc().getPath().getRootTable() instanceof PaimonMetaTable) {
+      throw new AnalysisException("Querying collection types (ARRAY/MAP) in FROM " +
+          "clause is not supported for Paimon Metadata tables.");
     }
   }
 

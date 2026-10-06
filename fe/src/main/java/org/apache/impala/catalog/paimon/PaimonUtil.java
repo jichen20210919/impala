@@ -60,6 +60,7 @@ import org.apache.impala.thrift.TShowFilesParams;
 import org.apache.impala.thrift.TTableStats;
 import org.apache.impala.util.TResultRowBuilder;
 import org.apache.paimon.CoreOptions;
+import org.apache.paimon.Snapshot;
 import org.apache.paimon.catalog.AbstractCatalog;
 import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
@@ -67,7 +68,6 @@ import org.apache.paimon.catalog.CatalogFactory;
 import org.apache.paimon.catalog.CatalogUtils;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.data.InternalRow;
-import org.apache.paimon.data.Timestamp;
 import org.apache.paimon.fs.FileIO;
 import org.apache.paimon.fs.Path;
 import org.apache.paimon.hive.HiveCatalog;
@@ -92,7 +92,6 @@ import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.table.source.TableRead;
 import org.apache.paimon.table.source.TableScan;
-import org.apache.paimon.table.system.SystemTableLoader;
 import org.apache.paimon.types.BigIntType;
 import org.apache.paimon.types.BooleanType;
 import org.apache.paimon.types.DataField;
@@ -104,6 +103,7 @@ import org.apache.paimon.types.RowType;
 import org.apache.paimon.types.SmallIntType;
 import org.apache.paimon.types.TinyIntType;
 import org.apache.paimon.utils.InternalRowPartitionComputer;
+import org.apache.paimon.utils.SnapshotManager;
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -120,7 +120,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -183,8 +182,10 @@ public class PaimonUtil {
     TPaimonTable t_ = new TPaimonTable();
     t_.setKind(TPaimonTableKind.JNI);
     t_.setJni_tbl_obj(serialize(paimonTable));
-    DataTable dataTable = (DataTable) paimonTable.getPaimonApiTable();
-    t_.setTable_location(dataTable.location().toString());
+    Table table = paimonTable.getPaimonApiTable();
+    if (table instanceof DataTable) {
+      t_.setTable_location(((DataTable) table).location().toString());
+    }
     return t_;
   }
 
@@ -549,51 +550,31 @@ public class PaimonUtil {
   public static TGetTableHistoryResult getPaimonTableHistory(FePaimonTable feTable,
       TDescribeHistoryParams params) throws DatabaseNotFoundException {
     try {
-      // Column indexes for paimon snapshot table.
-      // Used to select required columns from snapshot table.
-      // 5: commit_time
-      // 0: snapshot id
-      // 1: schema_id
-      final int[] SNAPSHOT_TABLE_PROJECTION = {5, 0, 1};
       TGetTableHistoryResult historyResult = new TGetTableHistoryResult();
       FileStoreTable table = (FileStoreTable) feTable.getPaimonApiTable();
-      org.apache.paimon.table.Table snapshotTable =
-          SystemTableLoader.load("snapshots", table);
-      PredicateBuilder predicateBuilder = new PredicateBuilder(snapshotTable.rowType());
-      Optional<Predicate> predicataOpt = Optional.empty();
-      if (params.isSetFrom_time()) {
-        // DESCRIBE HISTORY <table> FROM <ts>
-        // check if commit-time >= from_time
-        predicataOpt = Optional.of(predicateBuilder.greaterOrEqual(
-            0, Timestamp.fromEpochMillis(params.getFrom_time())));
-      } else if (params.isSetBetween_start_time() && params.isSetBetween_end_time()) {
-        predicataOpt = Optional.of(PredicateBuilder.and(
-            predicateBuilder.greaterOrEqual(
-                0, Timestamp.fromEpochMillis(params.getBetween_start_time())),
-            predicateBuilder.lessOrEqual(
-                0, Timestamp.fromEpochMillis(params.getBetween_end_time()))));
-      }
-      ReadBuilder readBuilder =
-          snapshotTable.newReadBuilder().withProjection(SNAPSHOT_TABLE_PROJECTION);
-      predicataOpt.ifPresent(readBuilder::withFilter);
-      List<Split> splits = readBuilder.newScan().plan().splits();
-      RecordReader<InternalRow> internalRowRecordReader =
-          readBuilder.newRead().createReader(splits);
-      List<TGetTableHistoryResultItem> result =
-          com.google.common.collect.Lists.newArrayList();
-
-      internalRowRecordReader.forEachRemaining(new Consumer<InternalRow>() {
-        @Override
-        public void accept(InternalRow internalRow) {
-          TGetTableHistoryResultItem resultItem = new TGetTableHistoryResultItem();
-          long snapshotId = internalRow.getLong(1);
-          Timestamp timestamp = internalRow.getTimestamp(0, 9);
-          resultItem.setCreation_time(timestamp.getMillisecond());
-          resultItem.setSnapshot_id(snapshotId);
-          // note: parent id and ancestor id is always null
-          result.add(resultItem);
+      SnapshotManager snapshotManager = table.snapshotManager();
+      List<TGetTableHistoryResultItem> result = new ArrayList<>();
+      Iterator<Snapshot> snapshots = snapshotManager.snapshots();
+      while (snapshots.hasNext()) {
+        Snapshot snapshot = snapshots.next();
+        long commitTime = snapshot.timeMillis();
+        if (params.isSetFrom_time() && commitTime < params.getFrom_time()) continue;
+        if (params.isSetBetween_start_time() && params.isSetBetween_end_time()
+            && (commitTime < params.getBetween_start_time()
+                || commitTime > params.getBetween_end_time())) {
+          continue;
         }
-      });
+        TGetTableHistoryResultItem resultItem = new TGetTableHistoryResultItem();
+        resultItem.setCreation_time(commitTime);
+        resultItem.setSnapshot_id(snapshot.id());
+        // Paimon snapshots on the main branch form a linear history with
+        // consecutive ids, so every live snapshot is an ancestor of the latest.
+        if (snapshotManager.snapshotExists(snapshot.id() - 1)) {
+          resultItem.setParent_id(snapshot.id() - 1);
+        }
+        resultItem.setIs_current_ancestor(true);
+        result.add(resultItem);
+      }
       historyResult.setResult(result);
       return historyResult;
     } catch (Exception ex) {

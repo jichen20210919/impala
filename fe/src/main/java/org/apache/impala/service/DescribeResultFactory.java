@@ -36,6 +36,9 @@ import org.apache.impala.catalog.KuduColumn;
 import org.apache.impala.catalog.StructField;
 import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonMetaTable;
+import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.compat.MetastoreShim;
 import org.apache.impala.thrift.TColumnValue;
@@ -392,5 +395,16 @@ public class DescribeResultFactory {
       FeIcebergTable table, String vTableName) throws ImpalaRuntimeException {
     IcebergMetadataTable metadataTable = new IcebergMetadataTable(table, vTableName);
     return buildIcebergDescribeMinimalResult(metadataTable.getColumns());
+  }
+
+  /**
+   * Builds a TDescribeResult for a Paimon metadata table. Like for Iceberg, the metadata
+   * table only exists in the Analyzer's StmtTableCache, so it is re-created here.
+   */
+  public static TDescribeResult buildPaimonMetadataDescribeMinimalResult(
+      FePaimonTable table, String vTableName) throws AnalysisException {
+    PaimonMetaTable metadataTable = new PaimonMetaTable(table, vTableName);
+    return buildDescribeMinimalResult(
+        Column.columnsToStruct(metadataTable.getColumnsInHiveOrder()));
   }
 }

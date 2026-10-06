@@ -115,6 +115,11 @@ class TestPaimonScan(ImpalaTestSuite):
     """FOR SYSTEM_VERSION / SYSTEM_TIME AS OF queries against older snapshots."""
     self.run_test_case('QueryTest/paimon-time-travel', vector)
 
+  def test_paimon_metadata(self, vector):
+    """Metadata tables (db.tbl.<system table>), SHOW METADATA TABLES and DESCRIBE
+    HISTORY. Metadata tables are always read by the JNI scanner."""
+    self.run_test_case('QueryTest/paimon-metadata', vector)
+
   @pytest.mark.execute_serially
   def test_paimon_mem_limit(self, vector):
     """A scan that exceeds the memory limit fails cleanly. alltypes_paimon has a

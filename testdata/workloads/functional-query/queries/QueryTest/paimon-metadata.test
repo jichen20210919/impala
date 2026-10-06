@@ -1,0 +1,405 @@
+====
+---- QUERY
+show metadata tables in functional_parquet.paimon_non_partitioned;
+---- RESULTS
+'aggregation_fields'
+'audit_log'
+'branches'
+'buckets'
+'consumers'
+'file_indexes'
+'file_key_ranges'
+'files'
+'manifests'
+'options'
+'partitions'
+'schemas'
+'snapshots'
+'statistics'
+'table_indexes'
+'tags'
+---- TYPES
+STRING
+====
+---- QUERY
+show metadata tables in functional_parquet.paimon_partitioned like 's*';
+---- RESULTS
+'schemas'
+'snapshots'
+'statistics'
+---- TYPES
+STRING
+====
+---- QUERY
+show metadata tables in functional_parquet.paimon_partitioned like 'a*|t*';
+---- RESULTS
+'aggregation_fields'
+'audit_log'
+'table_indexes'
+'tags'
+---- TYPES
+STRING
+====
+---- QUERY
+describe functional_parquet.paimon_pk_mor.snapshots;
+---- RESULTS
+'snapshot_id','bigint',''
+'schema_id','bigint',''
+'commit_user','string',''
+'commit_identifier','bigint',''
+'commit_kind','string',''
+'commit_time','timestamp',''
+'base_manifest_list','string',''
+'delta_manifest_list','string',''
+'changelog_manifest_list','string',''
+'total_record_count','bigint',''
+'delta_record_count','bigint',''
+'changelog_record_count','bigint',''
+'watermark','bigint',''
+'next_row_id','bigint',''
+'operation','string',''
+'writer_version','string',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+describe functional_parquet.paimon_pk_mor.`options`;
+---- RESULTS
+'key','string',''
+'value','string',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+describe functional_parquet.paimon_pk_mor.`files`;
+---- RESULTS
+'partition','string',''
+'bucket','int',''
+'file_path','string',''
+'file_format','string',''
+'schema_id','bigint',''
+'level','int',''
+'record_count','bigint',''
+'file_size_in_bytes','bigint',''
+'min_key','string',''
+'max_key','string',''
+'null_value_counts','string',''
+'min_value_stats','string',''
+'max_value_stats','string',''
+'min_sequence_number','bigint',''
+'max_sequence_number','bigint',''
+'creation_time','timestamp',''
+'deleterowcount','bigint',''
+'file_source','string',''
+'first_row_id','bigint',''
+'write_cols','array<string>',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+describe functional_parquet.paimon_pk_mor.`partitions`;
+---- RESULTS
+'partition','string',''
+'record_count','bigint',''
+'file_size_in_bytes','bigint',''
+'file_count','bigint',''
+'last_update_time','timestamp',''
+'created_at','timestamp',''
+'created_by','string',''
+'updated_by','string',''
+'options','string',''
+'total_buckets','int',''
+'done','boolean',''
+'deleted_record_count','bigint',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+describe functional_parquet.paimon_pk_mor.manifests;
+---- RESULTS
+'file_name','string',''
+'file_size','bigint',''
+'num_added_files','bigint',''
+'num_deleted_files','bigint',''
+'schema_id','bigint',''
+'min_partition_stats','string',''
+'max_partition_stats','string',''
+'min_row_id','bigint',''
+'max_row_id','bigint',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+describe functional_parquet.paimon_pk_mor.tags;
+---- RESULTS
+'tag_name','string',''
+'snapshot_id','bigint',''
+'schema_id','bigint',''
+'commit_time','timestamp',''
+'record_count','bigint',''
+'create_time','timestamp',''
+'time_retained','string',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+# The audit_log table has a rowkind column followed by the columns of the base table.
+describe functional_parquet.paimon_pk_dv.audit_log;
+---- RESULTS
+'rowkind','string',''
+'id','int',''
+'name','string',''
+'amount','bigint',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+describe formatted functional_parquet.paimon_pk_mor.snapshots;
+---- CATCH
+AnalysisException: DESCRIBE FORMATTED|EXTENDED cannot refer to a metadata table.
+====
+---- QUERY
+set timezone=UTC;
+describe history functional_parquet.paimon_pk_mor;
+---- RESULTS
+'2026-10-05 18:27:34.734000000','1','NULL','TRUE'
+'2026-10-05 18:27:35.146000000','2','1','TRUE'
+'2026-10-05 18:27:35.925000000','3','2','TRUE'
+'2026-10-05 18:27:36.162000000','4','3','TRUE'
+---- TYPES
+STRING,STRING,STRING,STRING
+====
+---- QUERY
+set timezone=UTC;
+describe history functional_parquet.paimon_pk_mor from '2026-10-05 18:27:35';
+---- RESULTS
+'2026-10-05 18:27:35.146000000','2','1','TRUE'
+'2026-10-05 18:27:35.925000000','3','2','TRUE'
+'2026-10-05 18:27:36.162000000','4','3','TRUE'
+---- TYPES
+STRING,STRING,STRING,STRING
+====
+---- QUERY
+set timezone=UTC;
+describe history functional_parquet.paimon_pk_mor
+between '2026-10-05 18:27:35' and '2026-10-05 18:27:36';
+---- RESULTS
+'2026-10-05 18:27:35.146000000','2','1','TRUE'
+'2026-10-05 18:27:35.925000000','3','2','TRUE'
+---- TYPES
+STRING,STRING,STRING,STRING
+====
+---- QUERY
+# Snapshots 1 to 8 have expired, so the oldest snapshot has no parent.
+set timezone=UTC;
+describe history functional_parquet.paimon_non_partitioned;
+---- RESULTS
+'2025-06-03 15:42:49.869000000','9','NULL','TRUE'
+'2025-06-03 15:43:56.933000000','10','9','TRUE'
+'2025-06-03 15:44:24.523000000','11','10','TRUE'
+'2025-06-03 15:52:20.065000000','12','11','TRUE'
+---- TYPES
+STRING,STRING,STRING,STRING
+====
+---- QUERY
+select snapshot_id, schema_id, commit_kind, total_record_count, delta_record_count
+from functional_parquet.paimon_non_partitioned.snapshots;
+---- RESULTS
+9,1,'OVERWRITE',0,-452
+10,1,'COMPACT',0,0
+11,1,'OVERWRITE',452,452
+12,1,'ANALYZE',452,0
+---- TYPES
+BIGINT,BIGINT,STRING,BIGINT,BIGINT
+====
+---- QUERY
+select snapshot_id, total_record_count from functional_parquet.paimon_pk_mor.snapshots
+where snapshot_id >= 2 and commit_kind = 'APPEND';
+---- RESULTS
+2,6
+3,7
+4,9
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+select count(*), max(snapshot_id) from functional_parquet.paimon_pk_dv.snapshots;
+---- RESULTS
+6,6
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_mor.`options`;
+---- RESULTS
+'bucket','2'
+'owner','jichen'
+'write-only','true'
+---- TYPES
+STRING,STRING
+====
+---- QUERY
+select schema_id, partition_keys, primary_keys
+from functional_parquet.paimon_partitioned.`schemas` where schema_id >= 4;
+---- RESULTS
+4,'["userId"]','[]'
+5,'["userId"]','[]'
+---- TYPES
+BIGINT,STRING,STRING
+====
+---- QUERY
+# Join two metadata tables of the same base table.
+select s.snapshot_id, s.schema_id
+from functional_parquet.paimon_schema_evolution.snapshots s
+join functional_parquet.paimon_schema_evolution.`schemas` sc on s.schema_id = sc.schema_id;
+---- RESULTS
+1,0
+2,4
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+# Join a metadata table with its base table.
+select s.snapshot_id, count(*)
+from functional_parquet.paimon_non_partitioned.snapshots s
+join functional_parquet.paimon_non_partitioned n on s.total_record_count > 0
+group by s.snapshot_id;
+---- RESULTS
+11,452
+12,452
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+select `partition`, bucket, file_format, schema_id, level, record_count
+from functional_parquet.paimon_partitioned.`files`;
+---- RESULTS
+'{1}',0,'parquet',5,0,53
+'{2}',0,'parquet',5,0,129
+'{3}',0,'parquet',5,0,51
+'{4}',0,'parquet',5,0,21
+'{5}',0,'parquet',5,0,198
+---- TYPES
+STRING,INT,STRING,BIGINT,INT,BIGINT
+====
+---- QUERY
+select sum(record_count) from functional_parquet.paimon_partitioned.`files`;
+---- RESULTS
+452
+---- TYPES
+BIGINT
+====
+---- QUERY
+select `partition`, record_count, file_count
+from functional_parquet.paimon_partitioned.`partitions` where record_count > 100;
+---- RESULTS
+'userId=2',129,1
+'userId=5',198,1
+---- TYPES
+STRING,BIGINT,BIGINT
+====
+---- QUERY
+select count(*), sum(num_added_files), sum(num_deleted_files)
+from functional_parquet.paimon_partitioned.manifests;
+---- RESULTS
+3,10,5
+---- TYPES
+BIGINT,BIGINT,BIGINT
+====
+---- QUERY
+select `partition`, bucket, record_count, file_count
+from functional_parquet.paimon_pk_dv.`buckets`;
+---- RESULTS
+'{}',0,6,2
+---- TYPES
+STRING,INT,BIGINT,BIGINT
+====
+---- QUERY
+select bucket, index_type, row_count from functional_parquet.paimon_pk_dv.table_indexes;
+---- RESULTS
+0,'DELETION_VECTORS',1
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select snapshot_id, schema_id, mergedrecordcount
+from functional_parquet.paimon_partitioned.statistics;
+---- RESULTS
+5,5,452
+---- TYPES
+BIGINT,BIGINT,BIGINT
+====
+---- QUERY
+select field_name, field_type from functional_parquet.paimon_pk_dv.aggregation_fields;
+---- RESULTS
+'id','INT NOT NULL'
+'name','STRING'
+'amount','BIGINT'
+---- TYPES
+STRING,STRING
+====
+---- QUERY
+# The audit_log table returns the change log, including deleted rows.
+select rowkind, id, name from functional_parquet.paimon_pk_mor.audit_log;
+---- RESULTS
+'+I',1,'a'
+'+I',2,'b2'
+'-D',3,'c'
+'+I',4,'d2'
+'+I',5,'e'
+'+I',6,'f'
+---- TYPES
+STRING,INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_partitioned.tags;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_partitioned.branches;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_partitioned.consumers;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+select * from functional_parquet.paimon_partitioned.not_a_metadata_table;
+---- CATCH
+AnalysisException: Could not resolve table reference: 'functional_parquet.paimon_partitioned.not_a_metadata_table'
+====
+---- QUERY
+# Change-log and row-tracking system tables are not exposed.
+select * from functional_parquet.paimon_partitioned.binlog;
+---- CATCH
+AnalysisException: Could not resolve table reference: 'functional_parquet.paimon_partitioned.binlog'
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_mor.snapshots for system_version as of 1;
+---- CATCH
+AnalysisException: FOR SYSTEM_VERSION AS OF clause is only supported for Iceberg and Paimon tables. functional_parquet.paimon_pk_mor.snapshots is not an Iceberg or Paimon table.
+====
+---- QUERY
+select dv_ranges from functional_parquet.paimon_pk_dv.table_indexes;
+---- CATCH
+AnalysisException: Complex type column 'dv_ranges' is not supported for Paimon metadata table functional_parquet.paimon_pk_dv.table_indexes.
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_dv.table_indexes t, t.dv_ranges;
+---- CATCH
+AnalysisException: Querying collection types (ARRAY/MAP) in FROM clause is not supported for Paimon Metadata tables.
+====
+---- QUERY
+insert into functional_parquet.paimon_pk_mor.snapshots values (1);
+---- CATCH
+ParseException: Syntax error in line 1
+====

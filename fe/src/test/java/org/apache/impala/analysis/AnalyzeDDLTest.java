@@ -4585,8 +4585,11 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "show metadata tables in functional_parquet.iceberg_query_metadata like 'e*|f*'");
 
     AnalysisError("show metadata tables in functional_parquet.alltypes",
-        "The SHOW METADATA TABLES statement is only valid for Iceberg tables: " +
-        "'functional_parquet.alltypes' is not an Iceberg table.");
+        "The SHOW METADATA TABLES statement is only valid for Iceberg and Paimon " +
+        "tables: 'functional_parquet.alltypes' is not an Iceberg or Paimon table.");
+    AnalyzesOk("show metadata tables in functional_parquet.paimon_non_partitioned");
+    AnalyzesOk("show metadata tables in functional_parquet.paimon_partitioned " +
+        "like 's*'");
 
     for (String fnType: new String[]{"", "aggregate", "analytic"}) {
       AnalyzesOk(String.format("show %s functions", fnType));

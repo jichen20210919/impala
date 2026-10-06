@@ -1891,4 +1891,13 @@ public class PlannerTest extends PlannerTestBase {
     runPlannerTestFile("paimon-time-travel", "functional_parquet",
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
+
+  /**
+   * Check that Paimon metadata tables are always read by the JNI scanner.
+   */
+  @Test
+  public void testPaimonMetadata() {
+    runPlannerTestFile("paimon-metadata", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
 }
