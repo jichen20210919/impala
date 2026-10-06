@@ -111,6 +111,10 @@ class TestPaimonScan(ImpalaTestSuite):
     """STRUCT, ARRAY and MAP columns, nested fields and unnesting."""
     self.run_test_case('QueryTest/paimon-complex-types', vector)
 
+  def test_paimon_time_travel(self, vector):
+    """FOR SYSTEM_VERSION / SYSTEM_TIME AS OF queries against older snapshots."""
+    self.run_test_case('QueryTest/paimon-time-travel', vector)
+
   @pytest.mark.execute_serially
   def test_paimon_mem_limit(self, vector):
     """A scan that exceeds the memory limit fails cleanly. alltypes_paimon has a

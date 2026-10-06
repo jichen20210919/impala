@@ -5221,9 +5221,44 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
         iceT, "FOR SYSTEM_VERSION AS OF <expression> must be an integer type but is");
 
     TblsAnalysisError("select * from $TBL for system_time as of now()", nonIceT,
-        "FOR SYSTEM_TIME AS OF clause is only supported for Iceberg tables.");
+        "FOR SYSTEM_TIME AS OF clause is only supported for Iceberg and Paimon tables.");
     TblsAnalysisError("select * from $TBL for system_version as of 123", nonIceT,
-        "FOR SYSTEM_VERSION AS OF clause is only supported for Iceberg tables.");
+        "FOR SYSTEM_VERSION AS OF clause is only supported for Iceberg and Paimon " +
+        "tables.");
+  }
+
+  @Test
+  public void testPaimonTimeTravel() throws ImpalaException {
+    TableName paimonT = new TableName("functional_parquet", "paimon_pk_mor");
+    TableName evolvedT = new TableName("functional_parquet", "paimon_schema_evolution");
+
+    TblsAnalyzeOk("select * from $TBL for system_version as of 1", paimonT);
+    TblsAnalyzeOk("select * from $TBL for system_version as of 4", paimonT);
+    TblsAnalyzeOk("select * from $TBL for system_time as of now()", paimonT);
+    TblsAnalyzeOk("select * from $TBL for system_time as of now() + interval 3 days",
+        paimonT);
+    TblsAnalyzeOk("select id, part from $TBL for system_version as of 2 where part = 1",
+        paimonT);
+    TblsAnalyzeOk("select a.id from $TBL for system_version as of 1 a join $TBL b " +
+        "on a.id = b.id", paimonT);
+
+    // Columns are resolved against the schema of the snapshot.
+    TblsAnalyzeOk("select old_name, dropped from $TBL for system_version as of 1",
+        evolvedT);
+    TblsAnalysisError("select new_name from $TBL for system_version as of 1", evolvedT,
+        "Could not resolve column/field reference: 'new_name'");
+    TblsAnalysisError("select old_name from $TBL", evolvedT,
+        "Could not resolve column/field reference: 'old_name'");
+
+    TblsAnalysisError("select * from $TBL for system_version as of 5", paimonT,
+        "Cannot find snapshot with id 5 for Paimon table " +
+        "functional_parquet.paimon_pk_mor");
+    TblsAnalysisError("select * from $TBL for system_time as of '2000-01-01 00:00:00'",
+        paimonT, "Cannot find a snapshot older than 2000-01-01 00:00:00");
+    TblsAnalysisError("select * from $TBL for system_time as of 42", paimonT,
+        "FOR SYSTEM_TIME AS OF <expression> must be a timestamp type");
+    TblsAnalysisError("select * from $TBL for system_version as of 3.14", paimonT,
+        "FOR SYSTEM_VERSION AS OF <expression> must be an integer type but is");
   }
 
   @Test

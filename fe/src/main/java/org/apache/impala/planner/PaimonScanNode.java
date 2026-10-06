@@ -28,6 +28,7 @@ import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonColumn;
 import org.apache.impala.catalog.paimon.PaimonUtil;
@@ -384,7 +385,9 @@ public class PaimonScanNode extends ScanNode {
     if (options != null && !options.isEmpty()) {
       setting.setTable_options(options);
     }
-    Long snapshotId = dataTable.snapshotManager().latestSnapshotId();
+    Long snapshotId = table_ instanceof FePaimonSnapshotSupport ?
+        Long.valueOf(((FePaimonSnapshotSupport) table_).snapshotId()) :
+        dataTable.snapshotManager().latestSnapshotId();
     if (snapshotId == null) {
       snapshotId = snapshotIdFromSplits();
     }
@@ -488,6 +491,10 @@ public class PaimonScanNode extends ScanNode {
               + ")\n");
         } else {
           result.append(detailPrefix + "scan type: jni\n");
+        }
+        if (table_ instanceof FePaimonSnapshotSupport) {
+          result.append(detailPrefix + "snapshot id: "
+              + ((FePaimonSnapshotSupport) table_).snapshotId() + "\n");
         }
         if (!conjuncts_.isEmpty()) {
           result.append(detailPrefix

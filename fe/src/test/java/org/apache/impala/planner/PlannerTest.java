@@ -1882,4 +1882,13 @@ public class PlannerTest extends PlannerTestBase {
     runPlannerTestFile("paimon-complex-types", "functional_parquet",
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
+
+  /**
+   * Checks paimon scans pinned to a snapshot with FOR SYSTEM_VERSION AS OF.
+   */
+  @Test
+  public void testPaimonTimeTravel() {
+    runPlannerTestFile("paimon-time-travel", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
 }
