@@ -62,3 +62,21 @@ WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITI
    scan type: native
    row-size=20B cardinality=452
 ====
+# Complex type columns are copied from the scanned columns.
+insert into functional_parquet.alltypes_structs_paimon
+select id, struct_val, year, month from functional_parquet.alltypes_structs_paimon
+---- PLAN
+WRITE TO PAIMON [functional_parquet.alltypes_structs_paimon, OVERWRITE=false]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.alltypes_structs_paimon]
+   scan type: native
+   row-size=64B cardinality=7.30K
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.alltypes_structs_paimon, OVERWRITE=false]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.alltypes_structs_paimon]
+   scan type: native
+   row-size=64B cardinality=7.30K
+====

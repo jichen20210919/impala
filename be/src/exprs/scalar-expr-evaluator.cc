@@ -97,7 +97,8 @@ Status ScalarExprEvaluator::Create(const ScalarExpr& root, RuntimeState* state,
     DCHECK((*eval)->fn_ctxs_ptr_ == nullptr);
   }
   if (root.type().IsStructType()) {
-    DCHECK(root.GetNumChildren() > 0);
+    // A NULL literal of a struct type has no children.
+    DCHECK(root.GetNumChildren() > 0 || root.IsLiteral());
     Status status = Create(root.children(), state, pool, expr_perm_pool,
         expr_results_pool, &((*eval)->childEvaluators_));
     DCHECK((*eval)->childEvaluators_.size() == root.GetNumChildren());

@@ -527,6 +527,33 @@ public abstract class Type {
   }
 
   /**
+   * Returns true if 't1' and 't2' are equal, except that struct fields are matched by
+   * position and their names are ignored.
+   */
+  public static boolean equalsIgnoringFieldNames(Type t1, Type t2) {
+    if (t1.isArrayType() && t2.isArrayType()) {
+      return equalsIgnoringFieldNames(
+          ((ArrayType) t1).getItemType(), ((ArrayType) t2).getItemType());
+    } else if (t1.isMapType() && t2.isMapType()) {
+      MapType m1 = (MapType) t1;
+      MapType m2 = (MapType) t2;
+      return equalsIgnoringFieldNames(m1.getKeyType(), m2.getKeyType())
+          && equalsIgnoringFieldNames(m1.getValueType(), m2.getValueType());
+    } else if (t1.isStructType() && t2.isStructType()) {
+      List<StructField> f1 = ((StructType) t1).getFields();
+      List<StructField> f2 = ((StructType) t2).getFields();
+      if (f1.size() != f2.size()) return false;
+      for (int i = 0; i < f1.size(); ++i) {
+        if (!equalsIgnoringFieldNames(f1.get(i).getType(), f2.get(i).getType())) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return t1.equals(t2);
+  }
+
+  /**
    * Returns true if this type exceeds the MAX_NESTING_DEPTH, false otherwise.
    */
   public boolean exceedsMaxNestingDepth() { return exceedsMaxNestingDepth(0); }

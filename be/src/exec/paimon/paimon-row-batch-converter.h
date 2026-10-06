@@ -27,6 +27,7 @@
 
 namespace arrow {
 class Array;
+class ArrayBuilder;
 class DataType;
 class MemoryPool;
 }
@@ -34,6 +35,8 @@ class MemoryPool;
 namespace impala {
 
 class ScalarExprEvaluator;
+class SlotDescriptor;
+class Tuple;
 class TupleRow;
 
 /// Converts rows of Impala row batches into Arrow arrays with the physical layout
@@ -46,19 +49,35 @@ class TupleRow;
 /// - TIMESTAMP(p) maps to timestamp with the unit of 'p' (0: second, 3: milli,
 ///   6: micro, 9: nano). TIMESTAMP values are written as UTC wall-clock time, while
 ///   TIMESTAMP_LTZ values are converted from 'local_tz' to UTC.
+/// - ARRAY maps to list, MAP to map (with non-nullable keys) and STRUCT to struct,
+///   recursively.
 ///
-/// Field values are produced by the output expr evaluators of the sink.
+/// Scalar field values are produced by the output expr evaluators of the sink. The
+/// values of complex fields are read from the slots they reference, see
+/// Field::slot_desc.
 class PaimonRowBatchConverter {
  public:
+  /// Paimon specific information about one node of a field type.
+  struct TypeNodeInfo {
+    /// Precision of a TIMESTAMP or TIMESTAMP_LTZ node, -1 otherwise.
+    int timestamp_precision = -1;
+    bool is_timestamp_ltz = false;
+  };
+
   struct Field {
     std::string name;
     /// Index of the output expr evaluator that produces the value of the field.
     int expr_idx;
     /// Type of the output expr.
     ColumnType type;
-    /// Precision of a TIMESTAMP or TIMESTAMP_LTZ field, -1 otherwise.
-    int timestamp_precision = -1;
-    bool is_timestamp_ltz = false;
+    /// The nodes of 'type' in pre-order: an ARRAY node is followed by its item, a MAP
+    /// node by its key and its value, a STRUCT node by its fields.
+    std::vector<TypeNodeInfo> nodes;
+    /// Slot referenced by the output expr of a complex field and the index of its
+    /// tuple in the row. Complex values are read from the slot instead of the output
+    /// expr. 'slot_desc' is null if the output expr is a NULL literal.
+    const SlotDescriptor* slot_desc = nullptr;
+    int tuple_idx = -1;
   };
 
   PaimonRowBatchConverter(std::vector<Field> fields, const Timezone* local_tz);
@@ -89,8 +108,36 @@ class PaimonRowBatchConverter {
       std::shared_ptr<arrow::Array>* out) const;
 
  private:
+  /// Type tree of a field with the Paimon specific information of each node.
+  struct Node {
+    const ColumnType* type;
+    TypeNodeInfo info;
+    std::vector<Node> children;
+  };
+
+  /// Builds 'node' and its Arrow type for 'type', consuming 'field.nodes' from
+  /// '*node_idx'.
+  Status InitNode(const Field& field, const ColumnType& type, int* node_idx, Node* node,
+      std::shared_ptr<arrow::DataType>* arrow_type) const;
+
+  /// Appends 'value' to 'builder'. 'value' is null for NULL, otherwise it points to a
+  /// scalar value or to the CollectionValue of an ARRAY or MAP held by 'slot_desc'.
+  /// STRUCT values are appended by AppendSlot().
+  Status AppendValue(const Field& field, const Node& node, const void* value,
+      const SlotDescriptor* slot_desc, arrow::ArrayBuilder* builder) const;
+
+  /// Appends the value of 'slot_desc' in 'tuple' to 'builder'. Struct fields are read
+  /// from the same tuple.
+  Status AppendSlot(const Field& field, const Node& node, const Tuple* tuple,
+      const SlotDescriptor& slot_desc, arrow::ArrayBuilder* builder) const;
+
+  /// Appends a scalar value, which must not be null.
+  Status AppendScalar(const Field& field, const Node& node, const void* value,
+      arrow::ArrayBuilder* builder) const;
+
   const std::vector<Field> fields_;
   const Timezone* local_tz_;
+  std::vector<Node> nodes_;
   std::vector<std::shared_ptr<arrow::DataType>> arrow_types_;
 };
 
