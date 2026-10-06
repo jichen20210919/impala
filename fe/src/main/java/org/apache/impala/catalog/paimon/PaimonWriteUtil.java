@@ -25,10 +25,13 @@ import org.apache.paimon.CoreOptions.ChangelogProducer;
 import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.types.ArrayType;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.DataTypeRoot;
 import org.apache.paimon.types.LocalZonedTimestampType;
+import org.apache.paimon.types.MapType;
+import org.apache.paimon.types.RowType;
 import org.apache.paimon.types.TimestampType;
 
 import java.util.ArrayList;
@@ -91,16 +94,8 @@ public class PaimonWriteUtil {
           CoreOptions.BUCKET_FUNCTION_TYPE.key(), options.bucketFunctionType().name());
     }
     for (DataField field : table.rowType().getFields()) {
-      DataTypeRoot root = field.type().getTypeRoot();
-      if (!SUPPORTED_COLUMN_TYPES.contains(root)) {
-        return String.format("column '%s' has unsupported type %s", field.name(),
-            field.type());
-      }
-      int precision = getTimestampPrecision(field);
-      if (precision >= 0 && !SUPPORTED_TIMESTAMP_PRECISIONS.contains(precision)) {
-        return String.format("column '%s' has unsupported type %s, only timestamp " +
-            "precisions 0, 3, 6 and 9 are supported", field.name(), field.type());
-      }
+      String reason = getUnsupportedTypeReason(field.name(), field.type());
+      if (reason != null) return reason;
     }
     for (String key : table.partitionKeys()) {
       DataField field = table.rowType().getField(key);
@@ -113,10 +108,53 @@ public class PaimonWriteUtil {
   }
 
   /**
+   * Returns null if the native sink can write values of 'type' into column 'column',
+   * otherwise the reason why it cannot. Nested types are checked recursively.
+   */
+  private static String getUnsupportedTypeReason(String column, DataType type) {
+    if (type instanceof ArrayType) {
+      return getUnsupportedTypeReason(column, ((ArrayType) type).getElementType());
+    }
+    if (type instanceof MapType) {
+      MapType mapType = (MapType) type;
+      // paimon-cpp writes maps as Arrow maps, which do not allow NULL keys.
+      if (mapType.getKeyType().isNullable()) {
+        return String.format("column '%s' has type %s with nullable map keys",
+            column, type);
+      }
+      String reason = getUnsupportedTypeReason(column, mapType.getKeyType());
+      if (reason != null) return reason;
+      return getUnsupportedTypeReason(column, mapType.getValueType());
+    }
+    if (type instanceof RowType) {
+      for (DataField field : ((RowType) type).getFields()) {
+        String reason = getUnsupportedTypeReason(column, field.type());
+        if (reason != null) return reason;
+      }
+      return null;
+    }
+    if (!SUPPORTED_COLUMN_TYPES.contains(type.getTypeRoot())) {
+      return String.format("column '%s' has unsupported type %s", column, type);
+    }
+    int precision = getTimestampPrecision(type);
+    if (precision >= 0 && !SUPPORTED_TIMESTAMP_PRECISIONS.contains(precision)) {
+      return String.format("column '%s' has unsupported type %s, only timestamp " +
+          "precisions 0, 3, 6 and 9 are supported", column, type);
+    }
+    return null;
+  }
+
+  /**
    * Returns the precision of a TIMESTAMP or TIMESTAMP_LTZ field, -1 for other types.
    */
   public static int getTimestampPrecision(DataField field) {
-    DataType type = field.type();
+    return getTimestampPrecision(field.type());
+  }
+
+  /**
+   * Returns the precision of a TIMESTAMP or TIMESTAMP_LTZ type, -1 for other types.
+   */
+  public static int getTimestampPrecision(DataType type) {
     if (type instanceof TimestampType) return ((TimestampType) type).getPrecision();
     if (type instanceof LocalZonedTimestampType) {
       return ((LocalZonedTimestampType) type).getPrecision();

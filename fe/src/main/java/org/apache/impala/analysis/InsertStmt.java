@@ -429,6 +429,9 @@ public class InsertStmt extends DmlStatementBase {
 
     // Populate partitionKeyExprs from partitionKeyValues and selectExprTargetColumns
     prepareExpressions(selectExprTargetColumns, selectListExprs, table_, analyzer);
+    if (table_ instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeInsertResultExprs(resultExprs_);
+    }
 
     // Analyze 'sort.columns' and 'sort.order' table properties and populate
     // sortColumns_, sortExprs_, and sortingOrder_.
@@ -483,8 +486,10 @@ public class InsertStmt extends DmlStatementBase {
     Analyzer.ensureTableWriteSupported(table_, !isUpsert_);
 
     // We do not support (in|up)serting into tables with unsupported column types.
+    // Complex type columns can only be written into Paimon tables.
+    boolean allowComplexTypes = !isUpsert_ && table_ instanceof FePaimonTable;
     for (Column c: table_.getColumns()) {
-      checkSupportedColumn(c, getOpName(), targetTableName_);
+      checkSupportedColumn(c, getOpName(), targetTableName_, allowComplexTypes);
     }
 
     // Perform operation-specific analysis.
@@ -505,11 +510,17 @@ public class InsertStmt extends DmlStatementBase {
 
   public static void checkSupportedColumn(Column c, String opName, TableName tableName)
       throws AnalysisException {
+    checkSupportedColumn(c, opName, tableName, false);
+  }
+
+  private static void checkSupportedColumn(Column c, String opName, TableName tableName,
+      boolean allowComplexTypes) throws AnalysisException {
     if (!c.getType().isSupported()) {
       throw new AnalysisException(String.format("Unable to %s into target table " +
               "(%s) because the column '%s' has an unsupported type '%s'.",
           opName, tableName, c.getName(), c.getType().toSql()));
     }
+    if (allowComplexTypes && c.getType().isComplexType()) return;
     if (c.getType().isComplexOrVariantType()) {
       throw new AnalysisException(String.format("Unable to %s into target table " +
               "(%s) because the column '%s' has a complex type '%s' and Impala doesn't " +
@@ -1211,6 +1222,13 @@ public class InsertStmt extends DmlStatementBase {
   // query has a 'noclustered' hint, we issue a warning during analysis and ignore the
   // 'noclustered' hint.
   public boolean requiresClustering() {
+    // The Paimon sink groups rows by partition itself, so clustering is skipped if the
+    // rows cannot be sorted.
+    if (table_ instanceof FePaimonTable) {
+      for (Expr e : resultExprs_) {
+        if (!SortInfo.isValidInSortingTuple(e.getType())) return false;
+      }
+    }
     return !hasNoClusteredHint_ || !sortExprs_.isEmpty();
   }
 

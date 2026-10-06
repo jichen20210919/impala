@@ -982,6 +982,28 @@ public class AnalyzerTest extends FrontendTestBase {
     AnalysisError("INSERT INTO functional_parquet.paimon_partitioned " +
         "SELECT * FROM functional_parquet.paimon_partitioned",
         "Not enough partition columns mentioned in query. Missing columns are: userid");
+    // Complex types are copied from column references.
+    String structsTbl = "functional_parquet.alltypes_structs_paimon";
+    AnalyzesOk("INSERT INTO " + structsTbl + " SELECT * FROM " + structsTbl);
+    AnalyzesOk("INSERT OVERWRITE " + structsTbl +
+        " SELECT id, struct_val, year, month FROM " + structsTbl + " WHERE id < 10");
+    AnalyzesOk("INSERT INTO " + structsTbl + " VALUES (1, NULL, 2009, 1)");
+    AnalyzesOk("INSERT INTO " + structsTbl + " (id, year, month) VALUES (1, 2009, 1)");
+    AnalyzesOk("INSERT INTO " + structsTbl + " (id, struct_val) SELECT id, struct_val " +
+        "FROM (SELECT * FROM " + structsTbl + " ORDER BY id LIMIT 10) v");
+    AnalysisError("INSERT INTO " + structsTbl + " SELECT id, id, year, month FROM " +
+        structsTbl,
+        "Target table '" + structsTbl + "' is incompatible with source expressions.\n" +
+        "Expression 'id' (type: INT) is not compatible with column 'struct_val'");
+    AnalysisError("INSERT INTO " + structsTbl + " SELECT 1, nested_struct, 2009, 1 " +
+        "FROM functional_parquet.complextypestbl",
+        "Target table '" + structsTbl + "' is incompatible with source expressions.\n" +
+        "Expression 'nested_struct' (type: STRUCT<");
+    // paimon-cpp cannot write maps with nullable keys.
+    AnalysisError("INSERT INTO functional_parquet.paimon_depth5_nested_alltypes " +
+        "SELECT * FROM functional_parquet.paimon_depth5_nested_alltypes",
+        "Impala does not support INSERT into Paimon table " +
+        "functional_parquet.paimon_depth5_nested_alltypes: column '");
     AnalysisError("DELETE FROM functional_parquet.paimon_non_partitioned " +
         "WHERE userid = 101",
         "Impala only supports modifying Kudu and Iceberg tables, " +

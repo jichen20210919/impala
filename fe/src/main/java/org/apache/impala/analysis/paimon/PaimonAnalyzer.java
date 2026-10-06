@@ -25,7 +25,10 @@ import org.apache.impala.analysis.AnalysisUtils;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.ColumnDef;
 import org.apache.impala.analysis.CreateTableStmt;
+import org.apache.impala.analysis.Expr;
+import org.apache.impala.analysis.NullLiteral;
 import org.apache.impala.analysis.ShowStatsStmt;
+import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.Table;
@@ -124,6 +127,21 @@ public class PaimonAnalyzer {
       throw new AnalysisException(String.format(
           "Impala does not support INSERT into Paimon table %s: %s",
           table.getFullName(), reason));
+    }
+  }
+
+  /**
+   * Check that complex type values written by an INSERT are column references or NULL.
+   * Impala cannot construct or transform complex type values.
+   */
+  public static void analyzeInsertResultExprs(List<Expr> resultExprs)
+      throws AnalysisException {
+    for (Expr e : resultExprs) {
+      if (!e.getType().isComplexType()) continue;
+      if (e instanceof SlotRef || e instanceof NullLiteral) continue;
+      throw new AnalysisException(String.format("Unable to INSERT expression '%s' " +
+          "of complex type %s into a Paimon table, only column references and NULL " +
+          "are supported", e.toSql(), e.getType().toSql()));
     }
   }
 

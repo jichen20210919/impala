@@ -211,3 +211,174 @@ INSERT INTO mod_bucket_tbl VALUES (1);
 ---- CATCH
 'bucket-function.type' = 'MOD' is not supported
 ====
+---- QUERY
+CREATE TABLE complex_tbl (
+  id BIGINT,
+  int_array ARRAY<INT>,
+  int_array_array ARRAY<ARRAY<INT>>,
+  int_map MAP<STRING, INT>,
+  int_map_array ARRAY<MAP<STRING, INT>>,
+  nested_struct STRUCT<a: INT, b: ARRAY<INT>,
+      c: STRUCT<d: ARRAY<ARRAY<STRUCT<e: INT, f: STRING>>>>,
+      g: MAP<STRING, STRUCT<h: STRUCT<i: ARRAY<DOUBLE>>>>>
+)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# Complex values are copied from the scanned columns.
+INSERT INTO complex_tbl SELECT * FROM functional_parquet.complextypestbl;
+SELECT * FROM complex_tbl;
+---- RESULTS
+1,'[1,2,3]','[[1,2],[3,4]]','{"k1":1,"k2":100}','[{"k1":1}]','{"a":1,"b":[1],"c":{"d":[[{"e":10,"f":"aaa"},{"e":-10,"f":"bbb"}],[{"e":11,"f":"c"}]]},"g":{"foo":{"h":{"i":[1.1]}}}}'
+2,'[null,1,2,null,3,null]','[[null,1,2,null],[3,null,4],[],null]','{"k1":2,"k2":null}','[{"k3":null,"k1":1},null,{}]','{"a":null,"b":[null],"c":{"d":[[{"e":null,"f":null},{"e":10,"f":"aaa"},{"e":null,"f":null},{"e":-10,"f":"bbb"},{"e":null,"f":null}],[{"e":11,"f":"c"},null],[],null]},"g":{"g1":{"h":{"i":[2.2,null]}},"g2":{"h":{"i":[]}},"g3":null,"g4":{"h":{"i":null}},"g5":{"h":null}}}'
+3,'[]','[null]','{}','[null,null]','{"a":null,"b":null,"c":{"d":[]},"g":{}}'
+4,'NULL','[]','{}','[]','{"a":null,"b":null,"c":{"d":null},"g":null}'
+5,'NULL','NULL','{}','NULL','{"a":null,"b":null,"c":null,"g":{"foo":{"h":{"i":[2.2,3.3]}}}}'
+6,'NULL','NULL','NULL','NULL','NULL'
+7,'NULL','[null,[5,6]]','{"k1":null,"k3":null}','NULL','{"a":7,"b":[2,3,null],"c":{"d":[[],[null],null]},"g":null}'
+8,'[-1]','[[-1,-2],[]]','{"k1":-1}','[{},{"k1":1},{},{}]','{"a":-1,"b":[-1],"c":{"d":[[{"e":-1,"f":"nonnullable"}]]},"g":{}}'
+---- TYPES
+BIGINT, STRING, STRING, STRING, STRING, STRING
+====
+---- QUERY
+# Omitted and NULL complex columns are written as NULL.
+INSERT INTO complex_tbl (id) VALUES (100);
+INSERT INTO complex_tbl VALUES (101, NULL, NULL, NULL, NULL, NULL);
+SELECT * FROM complex_tbl WHERE id > 99;
+---- RESULTS
+100,'NULL','NULL','NULL','NULL','NULL'
+101,'NULL','NULL','NULL','NULL','NULL'
+---- TYPES
+BIGINT, STRING, STRING, STRING, STRING, STRING
+====
+---- QUERY
+INSERT OVERWRITE complex_tbl
+SELECT * FROM functional_parquet.complextypestbl WHERE id IN (1, 8);
+SELECT id, int_array, int_array_array, int_map FROM complex_tbl;
+---- RESULTS
+1,'[1,2,3]','[[1,2],[3,4]]','{"k1":1,"k2":100}'
+8,'[-1]','[[-1,-2],[]]','{"k1":-1}'
+---- TYPES
+BIGINT, STRING, STRING, STRING
+====
+---- QUERY
+# Struct fields are assigned by position, nested values of all scalar types.
+CREATE TABLE structs_tbl (
+  id INT,
+  s STRUCT<x: INT, y: STRING>,
+  a STRUCT<ti: TINYINT, si: SMALLINT, i: INT, bi: BIGINT, b: BOOLEAN, f: FLOAT,
+      do: DOUBLE, da: DATE, ts: TIMESTAMP, s1: STRING, s2: STRING, c1: CHAR(1),
+      c2: CHAR(3), vc: VARCHAR(10), de1: DECIMAL(5, 0), de2: DECIMAL(10, 3)>
+)
+STORED AS PAIMON;
+INSERT INTO structs_tbl
+SELECT id, small_struct, alltypes FROM functional_parquet.complextypes_structs;
+SELECT id, s, a FROM structs_tbl;
+---- RESULTS
+1,'NULL','{"ti":100,"si":12348,"i":156789012,"bi":163234345342,"b":true,"f":1234.56005859375,"do":65323423.33,"da":"2021-05-30","ts":"2021-06-01 08:19:04","s1":"some string","s2":"another str","c1":"x","c2":"xyz","vc":"somevarcha","de1":12345,"de2":null}'
+2,'{"x":19191,"y":"small_struct_str"}','{"ti":123,"si":4567,"i":1562322212,"bi":334333345342,"b":false,"f":NaN,"do":23233423.099,"da":null,"ts":"2020-06-11 10:10:04","s1":null,"s2":"NULL","c1":"a","c2":"ab ","vc":"varchar","de1":11223,"de2":null}'
+3,'{"x":98765,"y":null}','{"ti":null,"si":null,"i":null,"bi":null,"b":null,"f":null,"do":null,"da":null,"ts":null,"s1":null,"s2":null,"c1":null,"c2":null,"vc":null,"de1":null,"de2":null}'
+4,'{"x":null,"y":"str"}','{"ti":90,"si":30482,"i":1664336,"bi":23567459873,"b":true,"f":0.5600000023841858,"do":NaN,"da":"2000-12-31","ts":"2023-12-31 23:00:00.123400000","s1":"random string","s2":"","c1":"c","c2":"d  ","vc":"addsdrr","de1":33357,"de2":null}'
+5,'{"x":98765,"y":"abcde f"}','NULL'
+6,'{"x":null,"y":null}','{"ti":127,"si":100,"i":234732212,"bi":664233223342,"b":true,"f":34.56000137329102,"do":99523423.33,"da":"1985-11-19","ts":"2020-09-15 01:11:22","s1":"string1","s2":"string2","c1":"z","c2":"   ","vc":"cv","de1":346,"de2":6235.600}'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# Partitioned table with a struct that contains collections, which cannot be sorted
+# by partition.
+CREATE TABLE complex_part_tbl (
+  id BIGINT,
+  int_map MAP<STRING, INT>,
+  nested_struct STRUCT<a: INT, b: ARRAY<INT>,
+      c: STRUCT<d: ARRAY<ARRAY<STRUCT<e: INT, f: STRING>>>>,
+      g: MAP<STRING, STRUCT<h: STRUCT<i: ARRAY<DOUBLE>>>>>
+)
+PARTITIONED BY (p STRING)
+STORED AS PAIMON;
+INSERT INTO complex_part_tbl PARTITION (p)
+SELECT id, int_map, nested_struct, CAST(id % 2 AS STRING)
+FROM functional_parquet.complextypestbl;
+INSERT OVERWRITE complex_part_tbl PARTITION (p='0')
+SELECT id, int_map, NULL FROM functional_parquet.complextypestbl WHERE id = 2;
+SELECT id, nested_struct, p FROM complex_part_tbl;
+---- RESULTS
+1,'{"a":1,"b":[1],"c":{"d":[[{"e":10,"f":"aaa"},{"e":-10,"f":"bbb"}],[{"e":11,"f":"c"}]]},"g":{"foo":{"h":{"i":[1.1]}}}}','1'
+2,'NULL','0'
+3,'{"a":null,"b":null,"c":{"d":[]},"g":{}}','1'
+5,'{"a":null,"b":null,"c":null,"g":{"foo":{"h":{"i":[2.2,3.3]}}}}','1'
+7,'{"a":7,"b":[2,3,null],"c":{"d":[[],[null],null]},"g":null}','1'
+---- TYPES
+BIGINT, STRING, STRING
+====
+---- QUERY
+CREATE TABLE complex_pk_tbl (
+  id BIGINT,
+  int_array ARRAY<INT>,
+  int_map MAP<STRING, INT>,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO complex_pk_tbl SELECT id, int_array, int_map
+FROM functional_parquet.complextypestbl;
+INSERT INTO complex_pk_tbl (id, int_array) SELECT id, int_array
+FROM functional_parquet.complextypestbl WHERE id < 3;
+INSERT INTO complex_pk_tbl VALUES (8, NULL, NULL);
+SELECT * FROM complex_pk_tbl ORDER BY id;
+---- RESULTS
+1,'[1,2,3]','NULL'
+2,'[null,1,2,null,3,null]','NULL'
+3,'[]','{}'
+4,'NULL','{}'
+5,'NULL','{}'
+6,'NULL','NULL'
+7,'NULL','{"k1":null,"k3":null}'
+8,'NULL','NULL'
+---- TYPES
+BIGINT, STRING, STRING
+====
+---- QUERY
+# Copy a Paimon table with a struct column.
+CREATE TABLE structs_copy_tbl (
+  id INT,
+  struct_val STRUCT<bool_col: BOOLEAN, tinyint_col: TINYINT, smallint_col: SMALLINT,
+      int_col: INT, bigint_col: BIGINT, float_col: FLOAT, double_col: DOUBLE,
+      date_string_col: STRING, string_col: STRING>,
+  year INT,
+  month INT
+)
+STORED AS PAIMON;
+INSERT INTO structs_copy_tbl SELECT * FROM functional_parquet.alltypes_structs_paimon;
+SELECT count(*) FROM structs_copy_tbl c
+JOIN functional_parquet.alltypes_structs_paimon s
+  ON c.id = s.id AND c.year = s.year AND c.month = s.month
+WHERE c.struct_val.bool_col = s.struct_val.bool_col
+  AND c.struct_val.tinyint_col = s.struct_val.tinyint_col
+  AND c.struct_val.smallint_col = s.struct_val.smallint_col
+  AND c.struct_val.int_col = s.struct_val.int_col
+  AND c.struct_val.bigint_col = s.struct_val.bigint_col
+  AND c.struct_val.float_col = s.struct_val.float_col
+  AND c.struct_val.double_col = s.struct_val.double_col
+  AND c.struct_val.date_string_col = s.struct_val.date_string_col
+  AND c.struct_val.string_col = s.struct_val.string_col;
+---- RESULTS
+7300
+---- TYPES
+BIGINT
+====
+---- QUERY
+INSERT INTO structs_tbl SELECT id, tiny_struct, alltypes
+FROM functional_parquet.complextypes_structs;
+---- CATCH
+Expression 'tiny_struct' (type: STRUCT<b:BOOLEAN>) is not compatible with column 's'
+====
+---- QUERY
+# paimon-cpp cannot write maps with nullable keys.
+INSERT INTO functional_parquet.paimon_depth5_nested_alltypes
+SELECT * FROM functional_parquet.paimon_depth5_nested_alltypes;
+---- CATCH
+with nullable map keys
+====
