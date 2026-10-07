@@ -65,7 +65,9 @@ public:
 /// The batch has one column per top-level table column read by the slots, in the order
 /// of the first slot reading it. A slot may read a field nested in structs of its
 /// column, e.g. 's.f'. Slots without a column path (unit tests) use a one-to-one
-/// column-to-slot mapping. Virtual slots are skipped; callers materialize them.
+/// column-to-slot mapping. Most virtual slots are skipped (callers materialize them);
+/// Paimon row_id / sequence_number read trailing BIGINT columns after the table
+/// columns.
 ///
 /// STRUCT slots are written inline in their tuple. ARRAY and MAP slots point to item
 /// tuples allocated from the pool passed to Convert().

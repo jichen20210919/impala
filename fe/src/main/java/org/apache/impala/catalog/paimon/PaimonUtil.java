@@ -43,6 +43,7 @@ import org.apache.impala.catalog.DatabaseNotFoundException;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.MetaStoreClientPool;
 import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.VirtualColumn;
 import org.apache.impala.common.FileSystemUtil;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.PrintUtils;
@@ -58,6 +59,7 @@ import org.apache.impala.thrift.TResultSet;
 import org.apache.impala.thrift.TResultSetMetadata;
 import org.apache.impala.thrift.TShowFilesParams;
 import org.apache.impala.thrift.TTableStats;
+import org.apache.impala.thrift.TVirtualColumnType;
 import org.apache.impala.util.TResultRowBuilder;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.catalog.AbstractCatalog;
@@ -85,6 +87,7 @@ import org.apache.paimon.stats.ColStats;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.FileStoreTableFactory;
+import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.DeletionFile;
@@ -502,6 +505,45 @@ public class PaimonUtil {
    */
   public static boolean hasPartition(Table table) {
     return !table.partitionKeys().isEmpty();
+  }
+
+  /**
+   * Returns true if the table has 'row-tracking.enabled', i.e. every row has the
+   * _ROW_ID and _SEQUENCE_NUMBER system fields.
+   */
+  public static boolean isRowTrackingEnabled(Table table) {
+    return CoreOptions.fromMap(table.options()).rowTrackingEnabled();
+  }
+
+  /**
+   * Returns the virtual columns of the given Paimon table. ROW__KIND is always
+   * available; row_id and sequence_number only when row tracking is enabled.
+   */
+  public static List<VirtualColumn> getVirtualColumns(Table table) {
+    List<VirtualColumn> virtualColumns = Lists.newArrayList(VirtualColumn.ROW_KIND);
+    if (isRowTrackingEnabled(table)) {
+      for (VirtualColumn vCol : Arrays.asList(
+          VirtualColumn.PAIMON_ROW_ID, VirtualColumn.PAIMON_SEQUENCE_NUMBER)) {
+        if (getFieldIndexByNameIgnoreCase(table.rowType(), vCol.getName()) >= 0) {
+          LOG.warn("Column '{}' of table {} hides the {} virtual column.",
+              vCol.getName(), table.fullName(), vCol.getName());
+        }
+        virtualColumns.add(vCol);
+      }
+    }
+    return virtualColumns;
+  }
+
+  /**
+   * Returns the Paimon system field id read for the given row tracking virtual column.
+   */
+  public static int getRowTrackingFieldId(TVirtualColumnType type) {
+    switch (type) {
+      case PAIMON_ROW_ID: return SpecialFields.ROW_ID.id();
+      case PAIMON_SEQUENCE_NUMBER: return SpecialFields.SEQUENCE_NUMBER.id();
+      default:
+        throw new IllegalArgumentException("Not a row tracking virtual column: " + type);
+    }
   }
 
   /**

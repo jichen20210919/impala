@@ -17,12 +17,21 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include <paimon/result.h>
 #include <paimon/status.h>
 
 #include "common/status.h"
 
 namespace impala {
+
+/// Ids and names of the Paimon row tracking system fields read by the row_id and
+/// sequence_number virtual columns, see org.apache.paimon.table.SpecialFields.
+constexpr int32_t PAIMON_ROW_ID_FIELD_ID = INT32_MAX - 5;
+constexpr int32_t PAIMON_SEQUENCE_NUMBER_FIELD_ID = INT32_MAX - 1;
+constexpr const char* PAIMON_ROW_ID_FIELD_NAME = "_ROW_ID";
+constexpr const char* PAIMON_SEQUENCE_NUMBER_FIELD_NAME = "_SEQUENCE_NUMBER";
 
 /// Converts a non-OK paimon-cpp status into an Impala Status.
 inline Status FromPaimonStatus(const paimon::Status& st) {

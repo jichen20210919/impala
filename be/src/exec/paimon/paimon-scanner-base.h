@@ -74,6 +74,8 @@ class PaimonScannerBase {
   /// read by the slots of 'tuple_desc_', each once, in the order of their first slot.
   /// Nested slots, e.g. 's.f', read their whole top-level column. This is the column
   /// order of the batches read by the scanners, see ArrowToTupleConverter.
+  /// The row tracking fields read by row_id / sequence_number slots follow the table
+  /// columns, _ROW_ID first.
   /// Also sets 'read_row_kind_' if the tuple has a ROW__KIND slot.
   Status CollectProjection();
 
@@ -83,6 +85,9 @@ class PaimonScannerBase {
   const std::string table_name_;
   std::vector<int32_t> project_field_ids_;
   std::vector<std::string> project_field_names_;
+  /// Number of table columns at the start of 'project_field_ids_', i.e. without the row
+  /// tracking fields.
+  int num_table_columns_ = 0;
   /// True if the batches must keep the '_VALUE_KIND' row kind column.
   bool read_row_kind_ = false;
   /// See has_extra_column().
