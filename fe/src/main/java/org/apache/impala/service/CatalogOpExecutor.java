@@ -3546,7 +3546,7 @@ public class CatalogOpExecutor {
       throw e;
     }
     Preconditions.checkNotNull(table);
-    if (!(table instanceof FeFsTable)) {
+    if (!(table instanceof FeFsTable) && !(table instanceof PaimonTable)) {
       throw new CatalogException(
           String.format("TRUNCATE TABLE not supported on non-HDFS table: %s",
           table.getFullName()));
@@ -3565,6 +3565,9 @@ public class CatalogOpExecutor {
               catalogTimeline);
         } else if (table instanceof FeIcebergTable) {
           newCatalogVersion = truncateIcebergTable(params, table, catalogTimeline);
+        } else if (table instanceof PaimonTable) {
+          newCatalogVersion = truncatePaimonTable((PaimonTable) table, debugAction,
+              catalogTimeline);
         } else {
           newCatalogVersion = truncateNonTransactionalTable(params, table,
               catalogTimeline);
@@ -3711,6 +3714,23 @@ public class CatalogOpExecutor {
           String.format("Could not determine if the table %s is a replication source",
           tbl.getFullName()), tException);
     }
+  }
+
+  /**
+   * Truncates a Paimon table by committing a Paimon snapshot that removes all data
+   * files. Paimon tables have no HMS statistics or partitions, so HMS is not changed.
+   */
+  private long truncatePaimonTable(PaimonTable table, @Nullable String debugAction,
+      EventSequence catalogTimeline) throws ImpalaException {
+    Preconditions.checkState(table.isWriteLockedByCurrentThread());
+    Preconditions.checkState(catalog_.getLock().isWriteLockedByCurrentThread());
+    Preconditions.checkState(table.getPaimonApiTable() instanceof FileStoreTable);
+    InProgressTableModification modification =
+        new InProgressTableModification(catalog_, table);
+    catalog_.getLock().writeLock().unlock();
+    PaimonCatalogOpExecutor.truncateTable((FileStoreTable) table.getPaimonApiTable(),
+        null, debugAction, catalogTimeline);
+    return modification.newVersionNumber();
   }
 
   private long truncateIcebergTable(TTruncateParams params, Table table,

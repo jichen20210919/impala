@@ -8,11 +8,6 @@ STORED AS PAIMON;
 'Table has been created.'
 ====
 ---- QUERY
-TRUNCATE paimon_test
----- CATCH
-AnalysisException: TRUNCATE TABLE not supported on non-HDFS table: $DATABASE.paimon_test
-====
----- QUERY
 CREATE TABLE paimon_test_ctas STORED AS PAIMON AS SELECT * FROM functional_parquet.alltypes;
 ---- CATCH
 AnalysisException: CREATE TABLE AS SELECT does not support the (PAIMON) file format. Supported formats are: (PARQUET, TEXTFILE, KUDU, ICEBERG)
