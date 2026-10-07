@@ -32,6 +32,7 @@ import org.apache.impala.catalog.MapType;
 import org.apache.impala.catalog.StructField;
 import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
 import org.apache.impala.common.IdGenerator;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.JniUtil;
@@ -274,16 +275,21 @@ public class DescriptorTable {
 
   /**
    * @return true if the two tables are the same.
-   * For Iceberg Time Travel tables we compare the underlying base table.
+   * For Iceberg time travel and Paimon incremental tables we compare the underlying
+   * base table.
    */
   private boolean isSameTableRef(FeTable first, FeTable second) {
-    if (first instanceof IcebergTimeTravelTable) {
-      first = ((IcebergTimeTravelTable) first).getBase();
+    return unwrapTimeTravelTable(first) == unwrapTimeTravelTable(second);
+  }
+
+  private static FeTable unwrapTimeTravelTable(FeTable table) {
+    if (table instanceof IcebergTimeTravelTable) {
+      return ((IcebergTimeTravelTable) table).getBase();
     }
-    if (second instanceof IcebergTimeTravelTable) {
-      second = ((IcebergTimeTravelTable) second).getBase();
+    if (table instanceof PaimonIncrementalTable) {
+      return ((PaimonIncrementalTable) table).getBase();
     }
-    return first == second;
+    return table;
   }
 
   public TDescriptorTableSerialized toSerializedThrift() throws ImpalaException {

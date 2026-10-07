@@ -34,6 +34,7 @@ import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.Table;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonImpalaTypeUtils;
+import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
@@ -115,6 +116,11 @@ public class PaimonAnalyzer {
    */
   public static void analyzeInsertStmt(FeTable table) throws AnalysisException {
     Preconditions.checkState(table instanceof FePaimonTable);
+    if (table instanceof PaimonIncrementalTable) {
+      throw new AnalysisException(String.format(
+          "Impala does not support INSERT into Paimon system or time travel table: %s",
+          table.getFullName()));
+    }
     FileStoreTable fileStoreTable =
         PaimonWriteUtil.getFileStoreTable((FePaimonTable) table);
     if (fileStoreTable == null) {

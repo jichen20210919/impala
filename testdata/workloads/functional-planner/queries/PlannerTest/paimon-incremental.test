@@ -1,0 +1,49 @@
+# Incremental scans report the snapshot range they read.
+select row__kind, id from functional_parquet.paimon_pk_changelog
+for system_version between 2 and 4 where id > 1;
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_pk_changelog]
+   scan type: jni (incremental read)
+   incremental snapshots: 2..4
+   predicates: id > 1
+   paimon predicates: id > 1
+   row-size=16B cardinality=1
+====
+# Incremental scans always use the JNI scanner.
+select id from functional_parquet.paimon_pk_changelog for system_version between 0 and 2;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_pk_changelog]
+   scan type: jni (incremental read)
+   incremental snapshots: 0..2
+   row-size=4B cardinality=3
+====
+# An incremental scan and a scan of the latest snapshot of the same table.
+select a.id from functional_parquet.paimon_pk_changelog
+for system_version between 2 and 4 a
+join functional_parquet.paimon_pk_changelog b on a.id = b.id;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+02:HASH JOIN [INNER JOIN]
+|  hash predicates: b.id = a.id
+|  runtime filters: RF000 <- a.id
+|  row-size=8B cardinality=6
+|
+|--00:SCAN PAIMON [functional_parquet.paimon_pk_changelog a]
+|     scan type: jni (incremental read)
+|     incremental snapshots: 2..4
+|     row-size=8B cardinality=3
+|
+01:SCAN PAIMON [functional_parquet.paimon_pk_changelog b]
+   scan type: native
+   runtime filters: RF000 -> b.id
+   row-size=8B cardinality=6
+====

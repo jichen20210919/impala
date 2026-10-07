@@ -5227,6 +5227,51 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void testPaimonIncrementalRead() throws ImpalaException {
+    TableName paimonT = new TableName("functional_parquet", "paimon_pk_changelog");
+    TableName evolvedT = new TableName("functional_parquet", "paimon_schema_evolution");
+
+    TblsAnalyzeOk("select * from $TBL for system_version between 1 and 6", paimonT);
+    TblsAnalyzeOk("select row__kind, id from $TBL for system_version between 2 and 4",
+        paimonT);
+    TblsAnalyzeOk("select * from $TBL for system_version between 2 and 4 t " +
+        "where t.row__kind = '-U'", paimonT);
+    // The start snapshot is exclusive, so it may be right before the earliest one.
+    TblsAnalyzeOk("select * from $TBL for system_version between 0 and 2", paimonT);
+    TblsAnalyzeOk("select a.id from $TBL for system_version between 0 and 2 a " +
+        "join $TBL b on a.id = b.id", paimonT);
+
+    // Columns are resolved against the schema of the end snapshot.
+    TblsAnalyzeOk("select old_name, dropped from $TBL for system_version between 0 and 1",
+        evolvedT);
+    TblsAnalysisError("select new_name from $TBL for system_version between 0 and 1",
+        evolvedT, "Could not resolve column/field reference: 'new_name'");
+
+    TblsAnalysisError("select * from $TBL for system_version between 2 and 2", paimonT,
+        "The start version must be less than the end version in " +
+        "FOR SYSTEM_VERSION BETWEEN: 2 >= 2");
+    TblsAnalysisError("select * from $TBL for system_version between 4 and 2", paimonT,
+        "The start version must be less than the end version in " +
+        "FOR SYSTEM_VERSION BETWEEN: 4 >= 2");
+    TblsAnalysisError("select * from $TBL for system_version between 1 and 7", paimonT,
+        "Cannot find snapshot with id 7 for Paimon table " +
+        "functional_parquet.paimon_pk_changelog");
+    TblsAnalysisError("select * from $TBL for system_version between 1.5 and 3",
+        paimonT, "FOR SYSTEM_VERSION BETWEEN bounds must be integer literals");
+
+    AnalysisError("select * from functional_parquet.iceberg_non_partitioned " +
+        "for system_version between 1 and 2",
+        "FOR SYSTEM_VERSION BETWEEN clause is only supported for Paimon tables. " +
+        "functional_parquet.iceberg_non_partitioned is not a Paimon table.");
+    AnalysisError("select * from functional.alltypes for system_version between 1 and 2",
+        "FOR SYSTEM_VERSION BETWEEN clause is only supported for Paimon tables. " +
+        "functional.alltypes is not a Paimon table.");
+    AnalysisError("show files in functional_parquet.paimon_pk_changelog " +
+        "for system_version between 1 and 2",
+        "FOR SYSTEM_VERSION BETWEEN clause is not supported in SHOW FILES.");
+  }
+
+  @Test
   public void testPaimonComplexTypes() throws ImpalaException {
     AnalyzesOk("select struct_val from functional_parquet.alltypes_structs_paimon");
     AnalyzesOk("select struct_val.int_col "

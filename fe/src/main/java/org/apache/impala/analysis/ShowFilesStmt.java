@@ -116,6 +116,10 @@ public class ShowFilesStmt extends StatementBase implements SingleTableStmt {
 
     // Analyze the time travel spec, if one was specified.
     if (timeTravelSpec_ != null) {
+      if (timeTravelSpec_.getKind() == TimeTravelSpec.Kind.VERSION_BETWEEN) {
+        throw new AnalysisException(
+            "FOR SYSTEM_VERSION BETWEEN clause is not supported in SHOW FILES.");
+      }
       if (!(table_ instanceof FeIcebergTable)) {
         throw new AnalysisException(
             "FOR SYSTEM_TIME/FOR SYSTEM_VERSION AS OF clause is only supported for " +

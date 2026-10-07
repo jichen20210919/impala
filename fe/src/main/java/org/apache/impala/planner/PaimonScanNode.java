@@ -29,6 +29,7 @@ import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.catalog.paimon.FePaimonIncrementalSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonColumn;
 import org.apache.impala.catalog.paimon.PaimonUtil;
@@ -346,6 +347,11 @@ public class PaimonScanNode extends ScanNode {
       nativeScanFallbackReason_ = "paimon_scan_type is jni";
       return;
     }
+    // paimon-cpp doesn't support incremental reads.
+    if (table_ instanceof FePaimonIncrementalSupport) {
+      nativeScanFallbackReason_ = "incremental read";
+      return;
+    }
     // Layer 1 — split kind / capability probe (AUTO and NATIVE)
     String probeReason = probeNativeCapability();
     if (probeReason != null) {
@@ -507,6 +513,12 @@ public class PaimonScanNode extends ScanNode {
               + ")\n");
         } else {
           result.append(detailPrefix + "scan type: jni\n");
+        }
+        if (table_ instanceof FePaimonIncrementalSupport) {
+          FePaimonIncrementalSupport incrementalTable =
+              (FePaimonIncrementalSupport) table_;
+          result.append(String.format("%sincremental snapshots: %d..%d\n", detailPrefix,
+              incrementalTable.startSnapshotId(), incrementalTable.endSnapshotId()));
         }
         if (!conjuncts_.isEmpty()) {
           result.append(detailPrefix
