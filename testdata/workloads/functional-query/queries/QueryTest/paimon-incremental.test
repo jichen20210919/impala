@@ -1,0 +1,136 @@
+====
+---- QUERY
+# Append table: each snapshot after the start snapshot adds inserted rows.
+# paimon_primitive_alltypes has two append snapshots: snapshot 1 has 1 row and
+# snapshot 2 has 6 rows.
+select row__kind, tiny_value, int_value, varchar_value
+from functional_parquet.paimon_primitive_alltypes
+for system_version between 1 and 2
+order by int_value;
+---- RESULTS
+'+I',1,11,'varchar1'
+'+I',2,12,'varchar2'
+'+I',3,13,'varchar3'
+'+I',4,14,'varchar4'
+'+I',0,20,'varchar0'
+'+I',NULL,NULL,'NULL'
+---- TYPES
+STRING, TINYINT, INT, VARCHAR
+====
+---- QUERY
+# The start snapshot may be right before the earliest snapshot.
+SELECT tiny_value, int_value, varchar_value
+FROM functional_parquet.paimon_primitive_alltypes FOR SYSTEM_VERSION BETWEEN 0 AND 1;
+---- RESULTS
+127,2147483647,'varchar'
+---- TYPES
+TINYINT, INT, VARCHAR
+====
+---- QUERY
+SELECT count(*) FROM functional_parquet.paimon_primitive_alltypes
+FOR SYSTEM_VERSION BETWEEN 1 AND 2;
+---- RESULTS
+6
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT * FROM functional_parquet.paimon_primitive_alltypes FOR SYSTEM_VERSION BETWEEN 1 AND 3;
+---- CATCH
+Cannot find snapshot with id 3 for Paimon table functional_parquet.paimon_primitive_alltypes
+====
+---- QUERY
+# Primary key table with a lookup changelog producer: the changelog of the insert.
+select row__kind, * from functional_parquet.paimon_pk_changelog
+for system_version between 0 and 2
+---- RESULTS
+'+I',1,'a',10
+'+I',2,'b',20
+'+I',3,'c',30
+---- TYPES
+STRING, INT, STRING, BIGINT
+====
+---- QUERY
+# An update of key 2 is a '-U' and '+U' pair in the changelog.
+select row__kind, * from functional_parquet.paimon_pk_changelog
+for system_version between 2 and 4
+---- RESULTS
+'-U',2,'b',20
+'+U',2,'b2',200
+'+I',4,'d',40
+---- TYPES
+STRING, INT, STRING, BIGINT
+====
+---- QUERY
+select row__kind, * from functional_parquet.paimon_pk_changelog
+for system_version between 4 and 6
+---- RESULTS
+'-D',3,'c',30
+---- TYPES
+STRING, INT, STRING, BIGINT
+====
+---- QUERY
+# The changelog of all snapshots.
+select row__kind, * from functional_parquet.paimon_pk_changelog
+for system_version between 0 and 6
+---- RESULTS
+'+I',1,'a',10
+'+I',2,'b',20
+'+I',3,'c',30
+'-U',2,'b',20
+'+U',2,'b2',200
+'+I',4,'d',40
+'-D',3,'c',30
+---- TYPES
+STRING, INT, STRING, BIGINT
+====
+---- QUERY
+# Predicates on data columns and on ROW__KIND.
+select row__kind, id, name from functional_parquet.paimon_pk_changelog
+for system_version between 0 and 6 where id = 2 and row__kind != '+I'
+---- RESULTS
+'-U',2,'b'
+'+U',2,'b2'
+---- TYPES
+STRING, INT, STRING
+====
+---- QUERY
+select row__kind, count(*) from functional_parquet.paimon_pk_changelog
+for system_version between 0 and 6 group by row__kind
+---- RESULTS
+'+I',4
+'-U',1
+'+U',1
+'-D',1
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+# Join the changes with the latest snapshot of the same table.
+select c.row__kind, c.id, t.name
+from functional_parquet.paimon_pk_changelog for system_version between 2 and 4 c
+join functional_parquet.paimon_pk_changelog t on c.id = t.id
+---- RESULTS
+'-U',2,'b2'
+'+U',2,'b2'
+'+I',4,'d'
+---- TYPES
+STRING, INT, STRING
+====
+---- QUERY
+# Without a changelog producer the newly written data files are read, so a delete in a
+# merge-on-read table is a '-D' row.
+select row__kind, id, name, part from functional_parquet.paimon_pk_mor
+for system_version between 2 and 4
+---- RESULTS
+'-D',3,'c',1
+'+I',4,'d2',1
+'+I',6,'f',0
+---- TYPES
+STRING, INT, STRING, INT
+====
+---- QUERY
+select * from functional_parquet.paimon_pk_changelog for system_version between 6 and 7
+---- CATCH
+Cannot find snapshot with id 7 for Paimon table functional_parquet.paimon_pk_changelog
+====

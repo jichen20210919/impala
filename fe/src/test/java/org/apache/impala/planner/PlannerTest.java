@@ -1865,6 +1865,16 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks paimon scans of the changes between two snapshots with
+   * FOR SYSTEM_VERSION BETWEEN.
+   */
+  @Test
+  public void testPaimonIncremental() {
+    runPlannerTestFile("paimon-incremental", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks that the routing-matrix tables (qm_*) get the expected native or JNI
    * scan type under the default PAIMON_SCAN_TYPE=AUTO.
    */

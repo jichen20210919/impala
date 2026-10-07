@@ -3696,6 +3696,9 @@ opt_asof ::=
   {: RESULT = new TimeTravelSpec(TimeTravelSpec.Kind.TIME_AS_OF, expr); :}
   | KW_FOR KW_SYSTEM_VERSION KW_AS KW_OF numeric_literal:expr
   {: RESULT = new TimeTravelSpec(TimeTravelSpec.Kind.VERSION_AS_OF, expr); :}
+  | KW_FOR KW_SYSTEM_VERSION KW_BETWEEN numeric_literal:start KW_AND
+    numeric_literal:end
+  {: RESULT = new TimeTravelSpec(start, end); :}
   | /* empty */
   {: RESULT = null; :}
   ;

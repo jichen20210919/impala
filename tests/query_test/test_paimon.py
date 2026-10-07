@@ -107,6 +107,11 @@ class TestPaimonScan(ImpalaTestSuite):
       assert (re.search(r"- PaimonJniSplits: [1-9]", profile)
           or re.search(r"- PaimonJniRows: [1-9]", profile))
 
+  def test_paimon_incremental(self, vector, unique_database):
+    """FOR SYSTEM_VERSION BETWEEN queries reading the changes between two snapshots.
+    They always use the JNI scanner."""
+    self.run_test_case('QueryTest/paimon-incremental', vector, unique_database)
+
   def test_paimon_complex_types(self, vector):
     """STRUCT, ARRAY and MAP columns, nested fields and unnesting."""
     self.run_test_case('QueryTest/paimon-complex-types', vector)
