@@ -19,6 +19,7 @@
 
 #include <unordered_set>
 
+#include "exec/paimon/paimon-native-util.h"
 #include "exec/paimon/paimon-scan-node.h"
 #include "gen-cpp/CatalogObjects_types.h"
 #include "gutil/strings/substitute.h"
@@ -62,15 +63,27 @@ Status PaimonScannerBase::CollectProjection() {
   project_field_ids_.clear();
   project_field_names_.clear();
   read_row_kind_ = false;
+  num_table_columns_ = 0;
+  bool read_row_id = false;
+  bool read_sequence_number = false;
   const vector<ColumnDescriptor>& col_descs = tuple_desc_->table_desc()->col_descs();
   std::unordered_set<int> seen_cols;
   for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
     if (slot_desc->IsVirtual()) {
-      if (slot_desc->virtual_column_type() != TVirtualColumnType::PAIMON_ROW_KIND) {
-        return Status(Substitute("Unsupported virtual column $0 for Paimon table $1",
-            to_string(slot_desc->virtual_column_type()), table_name_));
+      switch (slot_desc->virtual_column_type()) {
+        case TVirtualColumnType::PAIMON_ROW_KIND:
+          read_row_kind_ = true;
+          break;
+        case TVirtualColumnType::PAIMON_ROW_ID:
+          read_row_id = true;
+          break;
+        case TVirtualColumnType::PAIMON_SEQUENCE_NUMBER:
+          read_sequence_number = true;
+          break;
+        default:
+          return Status(Substitute("Unsupported virtual column $0 for Paimon table $1",
+              to_string(slot_desc->virtual_column_type()), table_name_));
       }
-      read_row_kind_ = true;
       continue;
     }
     DCHECK(!slot_desc->col_path().empty());
@@ -82,6 +95,15 @@ Status PaimonScannerBase::CollectProjection() {
     DCHECK_NE(field_id, -1);
     project_field_ids_.push_back(field_id);
     project_field_names_.push_back(col_descs[col_idx].name());
+  }
+  num_table_columns_ = project_field_ids_.size();
+  if (read_row_id) {
+    project_field_ids_.push_back(PAIMON_ROW_ID_FIELD_ID);
+    project_field_names_.push_back(PAIMON_ROW_ID_FIELD_NAME);
+  }
+  if (read_sequence_number) {
+    project_field_ids_.push_back(PAIMON_SEQUENCE_NUMBER_FIELD_ID);
+    project_field_names_.push_back(PAIMON_SEQUENCE_NUMBER_FIELD_NAME);
   }
   return Status::OK();
 }

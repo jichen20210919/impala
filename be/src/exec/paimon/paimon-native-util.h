@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include <paimon/result.h>
 #include <paimon/status.h>
 
@@ -30,6 +32,13 @@ namespace impala {
 
 /// Size in bytes of the length prefix written by the frontend PaimonSplit.serialize().
 static constexpr int PAIMON_SPLIT_LENGTH_PREFIX_BYTES = 4;
+
+/// Ids and names of the Paimon row tracking system fields read by the row_id and
+/// sequence_number virtual columns, see org.apache.paimon.table.SpecialFields.
+constexpr int32_t PAIMON_ROW_ID_FIELD_ID = INT32_MAX - 5;
+constexpr int32_t PAIMON_SEQUENCE_NUMBER_FIELD_ID = INT32_MAX - 1;
+constexpr const char* PAIMON_ROW_ID_FIELD_NAME = "_ROW_ID";
+constexpr const char* PAIMON_SEQUENCE_NUMBER_FIELD_NAME = "_SEQUENCE_NUMBER";
 
 /// Converts a non-OK paimon-cpp status into an Impala Status.
 inline Status FromPaimonStatus(const paimon::Status& st) {

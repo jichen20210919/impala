@@ -1,0 +1,120 @@
+====
+---- QUERY
+# qm_07_data_evolution has 'row-tracking.enabled'='true'. It was written in 3 commits
+# with the ids 1-34, 35-68 and 69-100. The row lineage columns are not part of SELECT *.
+select * from functional_parquet.qm_07_data_evolution where id <= 2 order by id;
+---- RESULTS
+1,'w533612'
+2,'w41147'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# Row ids are assigned in commit order, starting at 0.
+select id, row_id from functional_parquet.qm_07_data_evolution
+where id in (1, 34, 35, 100) order by id;
+---- RESULTS
+1,0
+34,33
+35,34
+100,99
+---- TYPES
+INT, BIGINT
+====
+---- QUERY
+# Only the row lineage columns are read.
+select row_id from functional_parquet.qm_07_data_evolution
+where row_id in (0, 50, 99) order by row_id;
+---- RESULTS
+0
+50
+99
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*), min(row_id), max(row_id), sum(row_id), count(distinct row_id)
+from functional_parquet.qm_07_data_evolution;
+---- RESULTS
+100,0,99,4950,100
+---- TYPES
+BIGINT, BIGINT, BIGINT, BIGINT, BIGINT
+====
+---- QUERY
+# The rows of each commit share a sequence number, which grows with each commit.
+select sequence_number, count(*), min(id), max(id), min(row_id), max(row_id)
+from functional_parquet.qm_07_data_evolution group by sequence_number
+order by sequence_number;
+---- RESULTS
+1,34,1,34,0,33
+2,34,35,68,34,67
+3,32,69,100,68,99
+---- TYPES
+BIGINT, BIGINT, INT, INT, BIGINT, BIGINT
+====
+---- QUERY
+select row_id, sequence_number from functional_parquet.qm_07_data_evolution
+where row_id in (0, 34, 68, 99) order by row_id;
+---- RESULTS
+0,1
+34,2
+68,3
+99,3
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+select row__kind, row_id, id from functional_parquet.qm_07_data_evolution
+where row_id in (0, 99) order by row_id;
+---- RESULTS
+'+I',0,1
+'+I',99,100
+---- TYPES
+STRING, BIGINT, INT
+====
+---- QUERY
+select count(*) from functional_parquet.qm_07_data_evolution a
+join functional_parquet.qm_07_data_evolution b on a.row_id = b.row_id
+where a.sequence_number = b.sequence_number and a.id = b.id;
+---- RESULTS
+100
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The columns are read from tables with deletion vectors as well.
+select sequence_number, count(*), min(row_id), max(row_id)
+from functional_parquet.qm_08_de_with_dv group by sequence_number
+order by sequence_number;
+---- RESULTS
+1,34,0,33
+2,34,34,67
+3,32,68,99
+---- TYPES
+BIGINT, BIGINT, BIGINT, BIGINT
+====
+---- QUERY
+# Tables without row tracking do not have the columns.
+select row_id from functional_parquet.paimon_non_partitioned;
+---- CATCH
+Could not resolve column/field reference: 'row_id'
+====
+---- QUERY
+select sequence_number from functional_parquet.paimon_non_partitioned;
+---- CATCH
+Could not resolve column/field reference: 'sequence_number'
+====
+---- QUERY
+# A table column named row_id hides the virtual column.
+CREATE TABLE shadow_tbl (id INT, row_id STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('row-tracking.enabled'='true');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+select id, row_id, sequence_number from shadow_tbl;
+---- RESULTS
+---- TYPES
+INT, STRING, BIGINT
+====

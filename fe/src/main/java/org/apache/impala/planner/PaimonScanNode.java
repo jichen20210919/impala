@@ -105,6 +105,8 @@ public class PaimonScanNode extends ScanNode {
   private int[] projection_;
   // top level field id map
   private final Set<Integer> fieldIdMap_ = Sets.newHashSet();
+  // Number of row tracking fields (_ROW_ID, _SEQUENCE_NUMBER) read by the scan.
+  private int numRowTrackingColumns_ = 0;
   // Splits generated for paimon scanning during planning stage.
   private List<Split> splits_;
   // ExtractedPredicates object used to hold expressions that
@@ -179,12 +181,21 @@ public class PaimonScanNode extends ScanNode {
    */
   public void collectProjectionId() throws AnalysisException {
     List<Integer> projection = new ArrayList<>();
+    // Row tracking fields come after the table columns, _ROW_ID first, like in the
+    // backend.
+    boolean readRowId = false;
+    boolean readSequenceNumber = false;
     for (SlotDescriptor sd : desc_.getSlots()) {
       if (sd.isVirtualColumn()) {
-        // ROW__KIND is filled by the backend from the row kind of each record.
-        if (sd.getVirtualColumnType() == TVirtualColumnType.PAIMON_ROW_KIND) continue;
-        throw new AnalysisException("Paimon Scanner doesn't support virtual column "
-            + sd.getVirtualColumnType() + ".");
+        switch (sd.getVirtualColumnType()) {
+          // ROW__KIND is filled by the backend from the row kind of each record.
+          case PAIMON_ROW_KIND: continue;
+          case PAIMON_ROW_ID: readRowId = true; continue;
+          case PAIMON_SEQUENCE_NUMBER: readSequenceNumber = true; continue;
+          default:
+            throw new AnalysisException("Paimon Scanner doesn't support virtual column "
+                + sd.getVirtualColumnType() + ".");
+        }
       }
       // A nested slot, e.g. 's.f', reads its whole top-level column.
       PaimonColumn paimonColumn = (PaimonColumn) table_.getColumns().get(
@@ -199,6 +210,14 @@ public class PaimonScanNode extends ScanNode {
         projection.add(paimonColumn.getFieldId());
       }
     }
+    if (readRowId) {
+      projection.add(PaimonUtil.getRowTrackingFieldId(TVirtualColumnType.PAIMON_ROW_ID));
+    }
+    if (readSequenceNumber) {
+      projection.add(
+          PaimonUtil.getRowTrackingFieldId(TVirtualColumnType.PAIMON_SEQUENCE_NUMBER));
+    }
+    numRowTrackingColumns_ = (readRowId ? 1 : 0) + (readSequenceNumber ? 1 : 0);
     projection_ = projection.stream().mapToInt(Integer::intValue).toArray();
     LOG.info(String.format("table %s projection fields: %s", table_.getFullName(),
         Arrays.toString(projection_)));
@@ -226,6 +245,7 @@ public class PaimonScanNode extends ScanNode {
                .filter(df -> fieldIdMap_.contains(df.id()))
                .mapToInt(column -> column.type().defaultSize())
                .sum()
+        + numRowTrackingColumns_ * Long.BYTES
         + PAIMON_ROW_AVG_SIZE_OVERHEAD;
   }
   /**

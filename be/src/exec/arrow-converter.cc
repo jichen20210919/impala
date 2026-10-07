@@ -29,6 +29,7 @@
 #include <functional>
 
 #include "exec/parquet/parquet-common.h"
+#include "gen-cpp/CatalogObjects_types.h"
 #include "gutil/strings/substitute.h"
 #include "runtime/collection-value.h"
 #include "runtime/date-value.h"
@@ -761,13 +762,38 @@ Status GetNestedArray(const std::shared_ptr<arrow::Array>& array,
 
 } // namespace
 
+namespace {
+
+/// Paimon row_id / sequence_number virtual columns read trailing BIGINT system fields
+/// that follow the table columns in the Arrow batch.
+bool IsPaimonRowTrackingSlot(const SlotDescriptor& slot_desc) {
+  return slot_desc.virtual_column_type() == TVirtualColumnType::PAIMON_ROW_ID
+      || slot_desc.virtual_column_type()
+          == TVirtualColumnType::PAIMON_SEQUENCE_NUMBER;
+}
+
+} // namespace
+
 ArrowToTupleConverter::ArrowToTupleConverter(const TupleDescriptor* tuple_desc) :
     tuple_desc_(tuple_desc) {
   DCHECK(tuple_desc != nullptr);
   std::unordered_map<int, int> col_to_column;
   const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
+  bool has_row_id = false;
+  bool has_sequence_number = false;
   for (int i = 0; i < slots.size(); ++i) {
-    // Virtual columns are not present in the Arrow batch; callers materialize them.
+    if (IsPaimonRowTrackingSlot(*slots[i])) {
+      // Assigned below once the number of table columns is known.
+      slot_columns_.push_back(-1);
+      if (slots[i]->virtual_column_type() == TVirtualColumnType::PAIMON_ROW_ID) {
+        has_row_id = true;
+      } else {
+        has_sequence_number = true;
+      }
+      continue;
+    }
+    // Other virtual columns are not present in the Arrow batch; callers materialize
+    // them (e.g. Paimon ROW__KIND).
     if (slots[i]->IsVirtual()) {
       slot_columns_.push_back(-1);
       continue;
@@ -778,6 +804,15 @@ ArrowToTupleConverter::ArrowToTupleConverter(const TupleDescriptor* tuple_desc) 
     if (it->second == num_columns_) ++num_columns_;
     slot_columns_.push_back(it->second);
   }
+  // Row tracking columns follow the table columns, _ROW_ID first.
+  const int row_id_column = has_row_id ? num_columns_++ : -1;
+  const int sequence_number_column = has_sequence_number ? num_columns_++ : -1;
+  for (int i = 0; i < slots.size(); ++i) {
+    if (!IsPaimonRowTrackingSlot(*slots[i])) continue;
+    slot_columns_[i] =
+        slots[i]->virtual_column_type() == TVirtualColumnType::PAIMON_ROW_ID ?
+        row_id_column : sequence_number_column;
+  }
 }
 
 ArrowToTupleConverter::~ArrowToTupleConverter() = default;
@@ -787,7 +822,12 @@ Status ArrowToTupleConverter::Init(RuntimeState* state) {
   state_ = state;
   slot_writers_.reserve(tuple_desc_->slots().size());
   for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
-    if (slot_desc->IsVirtual() || slot_desc->type().IsComplexType()) {
+    if (slot_desc->type().IsComplexType()) {
+      slot_writers_.emplace_back();
+      continue;
+    }
+    // Skip virtual slots that are not present as Arrow columns.
+    if (slot_desc->IsVirtual() && !IsPaimonRowTrackingSlot(*slot_desc)) {
       slot_writers_.emplace_back();
       continue;
     }
@@ -823,7 +863,7 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
   // value in a slot, the flag doesn't have to be cleared.
   memset(tuple_mem, 0, num_rows * tuple_size);
   for (int i = 0; i < slots.size(); ++i) {
-    if (slots[i]->IsVirtual()) continue;
+    if (slots[i]->IsVirtual() && !IsPaimonRowTrackingSlot(*slots[i])) continue;
     std::shared_ptr<arrow::Array> array;
     RETURN_IF_ERROR(GetNestedArray(
         record_batch.column(slot_columns_[i]), slots[i]->col_path(), 1, &array));
