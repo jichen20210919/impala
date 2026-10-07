@@ -1,0 +1,100 @@
+====
+---- QUERY
+CREATE TABLE part_tbl (id INT, name STRING)
+PARTITIONED BY (dt STRING, hh INT)
+STORED AS PAIMON;
+INSERT INTO part_tbl PARTITION (dt, hh) VALUES
+  (1, 'a', 'd1', 1), (2, 'b', 'd1', 2), (3, 'c', 'd2', 1), (4, 'd', 'd2', 2),
+  (5, 'e', 'd3', 1), (6, 'f', NULL, NULL), (7, 'g', 'd4', NULL);
+---- RUNTIME_PROFILE
+NumModifiedRows: 7
+====
+---- QUERY
+# Full partition spec.
+ALTER TABLE part_tbl DROP PARTITION (dt='d1', hh=1);
+---- RESULTS
+'Dropped 1 partition(s).'
+====
+---- QUERY
+SELECT id, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+2,'d1',2
+3,'d2',1
+4,'d2',2
+5,'d3',1
+6,'NULL',NULL
+7,'d4',NULL
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+# A partial partition spec drops all matching partitions.
+ALTER TABLE part_tbl DROP PARTITION (dt='d2');
+---- RESULTS
+'Dropped 2 partition(s).'
+====
+---- QUERY
+# NULL partition values.
+ALTER TABLE part_tbl DROP PARTITION (dt IS NULL, hh IS NULL);
+ALTER TABLE part_tbl DROP PARTITION (hh=NULL);
+SELECT id, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+2,'d1',2
+5,'d3',1
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+SHOW PARTITIONS part_tbl;
+---- RESULTS
+'dt=d1/hh=2',1,1,regex:\d+,regex:\d+
+'dt=d3/hh=1',1,1,regex:\d+,regex:\d+
+---- TYPES
+STRING, BIGINT, BIGINT, BIGINT, BIGINT
+====
+---- QUERY
+ALTER TABLE part_tbl DROP PARTITION (dt='d9');
+---- CATCH
+AnalysisException: No matching partition(s) found.
+====
+---- QUERY
+ALTER TABLE part_tbl DROP IF EXISTS PARTITION (dt='d9');
+---- RESULTS
+'Dropped 0 partition(s).'
+====
+---- QUERY
+ALTER TABLE part_tbl DROP PARTITION (id=2);
+---- CATCH
+AnalysisException: Partition exprs cannot contain non-partition column(s): id = 2.
+====
+---- QUERY
+ALTER TABLE part_tbl DROP PARTITION (dt='d1') PURGE;
+---- CATCH
+AnalysisException: Partition purge is not supported for Paimon tables
+====
+---- QUERY
+# Dropped partitions can be written again.
+INSERT INTO part_tbl PARTITION (dt='d2', hh=1) VALUES (30, 'cc');
+SELECT id, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+2,'d1',2
+5,'d3',1
+30,'d2',1
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+CREATE TABLE pk_tbl (id INT, name STRING)
+PARTITIONED BY (part INT)
+STORED AS PAIMON
+TBLPROPERTIES ('primary-key'='id,part', 'bucket'='2');
+INSERT INTO pk_tbl PARTITION (part) VALUES (1, 'a', 1), (2, 'b', 1), (3, 'c', 2);
+INSERT INTO pk_tbl PARTITION (part) VALUES (2, 'bb', 1), (4, 'd', 2);
+ALTER TABLE pk_tbl DROP PARTITION (part=1);
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+3,'c',2
+4,'d',2
+---- TYPES
+INT, STRING, INT
+====
