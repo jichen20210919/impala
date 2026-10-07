@@ -120,9 +120,11 @@ Status PaimonNativeScanner::CreateTableRead(RuntimeState* state,
   read_context_builder.WithFileSystem(file_system_);
   read_context_builder.WithMemoryPool(pool_);
   std::vector<int32_t> read_field_ids = project_field_ids_;
-  if (read_field_ids.empty() && read_row_kind_) {
+  if (num_table_columns_ == 0 && (read_row_kind_ || !read_field_ids.empty())) {
     // paimon-cpp reads all columns if none is given, so read a single column when only
-    // the row kind is needed. It is removed from the batches by NormalizeBatch().
+    // the row kind or row tracking fields are needed. The row tracking fields are
+    // computed from the file metadata, so a physical column is read for them too. It
+    // is removed from the batches by NormalizeBatch().
     read_field_ids.push_back(PickExtraColumnFieldId());
     has_extra_column_ = true;
   }

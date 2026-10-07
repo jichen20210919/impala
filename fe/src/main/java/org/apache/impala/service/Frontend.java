@@ -1460,7 +1460,8 @@ public class Frontend {
 
     List<String> metadataTblNames;
     if (catalogTbl instanceof FePaimonTable) {
-      metadataTblNames = PaimonMetaTable.getSupportedMetaTableNames();
+      metadataTblNames = PaimonMetaTable.getSupportedMetaTableNames(
+          (FePaimonTable) catalogTbl);
     } else {
       metadataTblNames = Arrays.stream(MetadataTableType.values())
         .map(tblType -> tblType.toString().toLowerCase())

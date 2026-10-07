@@ -378,10 +378,48 @@ select * from functional_parquet.paimon_partitioned.not_a_metadata_table;
 AnalysisException: Could not resolve table reference: 'functional_parquet.paimon_partitioned.not_a_metadata_table'
 ====
 ---- QUERY
-# Change-log and row-tracking system tables are not exposed.
+# The binlog system table is not exposed.
 select * from functional_parquet.paimon_partitioned.binlog;
 ---- CATCH
 AnalysisException: Could not resolve table reference: 'functional_parquet.paimon_partitioned.binlog'
+====
+---- QUERY
+# The row_tracking system table only exists for tables with row tracking enabled.
+show metadata tables in functional_parquet.qm_07_data_evolution like 'r*';
+---- RESULTS
+'row_tracking'
+---- TYPES
+STRING
+====
+---- QUERY
+show metadata tables in functional_parquet.paimon_partitioned like 'r*';
+---- RESULTS
+====
+---- QUERY
+describe functional_parquet.qm_07_data_evolution.row_tracking;
+---- RESULTS
+'id','int',''
+'payload','string',''
+'_row_id','bigint',''
+'_sequence_number','bigint',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+select id, _row_id, _sequence_number
+from functional_parquet.qm_07_data_evolution.row_tracking
+where id in (1, 35, 100) order by id;
+---- RESULTS
+1,0,1
+35,34,2
+100,99,3
+---- TYPES
+INT, BIGINT, BIGINT
+====
+---- QUERY
+select * from functional_parquet.paimon_partitioned.row_tracking;
+---- CATCH
+AnalysisException: Could not resolve table reference: 'functional_parquet.paimon_partitioned.row_tracking'
 ====
 ---- QUERY
 select * from functional_parquet.paimon_pk_mor.snapshots for system_version as of 1;

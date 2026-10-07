@@ -43,10 +43,13 @@ import java.util.stream.Collectors;
  */
 public class PaimonMetaTable extends SchemaAwareForwardingFePaimonTable
     implements FePaimonMetaSupport {
-  // System tables that cannot be queried: 'ro' and 'row_tracking' are data views
-  // rather than metadata, and 'binlog' only has array columns.
+  // The row_tracking system table, which only exists for tables with row tracking
+  // enabled.
+  private static final String ROW_TRACKING_META_TABLE = "row_tracking";
+  // System tables that cannot be queried: 'ro' is a data view rather than metadata, and
+  // 'binlog' only has array columns.
   private static final Set<String> UNSUPPORTED_META_TABLES =
-      ImmutableSet.of("ro", "row_tracking", "binlog");
+      ImmutableSet.of("ro", "binlog");
 
   private final String metaTableName_;
   private final Table table_;
@@ -60,6 +63,11 @@ public class PaimonMetaTable extends SchemaAwareForwardingFePaimonTable
     if (!(baseApiTable instanceof FileStoreTable)) {
       throw new AnalysisException(String.format(
           "Metadata tables are not supported for Paimon table %s", base.getFullName()));
+    }
+    if (!isAvailableFor(metaTableName_, baseApiTable)) {
+      throw new AnalysisException(String.format(
+          "Metadata table %s is not available for Paimon table %s", metaTableName_,
+          base.getFullName()));
     }
     try {
       table_ = SystemTableLoader.load(metaTableName_, (FileStoreTable) baseApiTable);
@@ -99,13 +107,25 @@ public class PaimonMetaTable extends SchemaAwareForwardingFePaimonTable
   public TTableStats getTTableStats() { return new TTableStats(getNumRows()); }
 
   /**
-   * Returns the sorted names of the metadata tables that can be queried.
+   * Returns the sorted names of the metadata tables of the given Paimon table that can
+   * be queried.
    */
-  public static List<String> getSupportedMetaTableNames() {
+  public static List<String> getSupportedMetaTableNames(FePaimonTable base) {
+    Table baseApiTable = base.getPaimonApiTable();
     return SystemTableLoader.SYSTEM_TABLES.stream()
         .filter(PaimonMetaTable::isSupportedMetaTableName)
+        .filter(name -> isAvailableFor(name, baseApiTable))
         .sorted()
         .collect(Collectors.toList());
+  }
+
+  /**
+   * Returns false if the metadata table does not exist for the given table. The
+   * row_tracking table needs row tracking to be enabled.
+   */
+  private static boolean isAvailableFor(String metaTableName, Table baseApiTable) {
+    return !ROW_TRACKING_META_TABLE.equals(metaTableName)
+        || PaimonUtil.isRowTrackingEnabled(baseApiTable);
   }
 
   private static boolean isSupportedMetaTableName(String name) {

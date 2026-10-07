@@ -30,6 +30,7 @@ import org.apache.paimon.arrow.vector.ArrowCStruct;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.reader.RecordReaderIterator;
+import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
@@ -103,10 +104,15 @@ public class PaimonJniScanner implements AutoCloseable {
     // projection field ids
     int[] projectionFieldIds =
         paimonJniScanParam.getProjection().stream().mapToInt(Integer::intValue).toArray();
-    // projected fields and schema
+    // projected fields and schema. The row tracking fields _ROW_ID and _SEQUENCE_NUMBER
+    // are not part of the table's row type.
+    final RowType tableRowType = table_.rowType();
+    final RowType readRowType =
+        Arrays.stream(projectionFieldIds).allMatch(tableRowType::containsField) ?
+        tableRowType : SpecialFields.rowTypeWithRowTracking(tableRowType);
     DataField[] projectedFields =
         Arrays.stream(projectionFieldIds)
-            .mapToObj(fieldId -> table_.rowType().getField(fieldId))
+            .mapToObj(readRowType::getField)
             .toArray(DataField[] ::new);
     projectedSchema_ = RowType.of(projectedFields);
     if (paimonJniScanParam.isSetPaimon_read_filters()) {
