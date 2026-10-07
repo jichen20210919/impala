@@ -179,7 +179,14 @@ Status PaimonNativeScanner::CreateTableRead(RuntimeState* state,
   paimon::ReadContextBuilder read_context_builder(setting.table_location);
   read_context_builder.WithFileSystem(file_system_);
   read_context_builder.WithMemoryPool(pool_);
-  read_context_builder.SetReadFieldIds(project_field_ids_);
+  std::vector<int32_t> read_field_ids = project_field_ids_;
+  if (read_field_ids.empty() && read_row_kind_) {
+    // paimon-cpp reads all columns if none is given, so read a single column when only
+    // the row kind is needed. It is removed from the batches by the scan node.
+    read_field_ids.push_back(PickExtraColumnFieldId());
+    has_extra_column_ = true;
+  }
+  read_context_builder.SetReadFieldIds(read_field_ids);
   if (setting.__isset.table_schema_json && !setting.table_schema_json.empty()) {
     read_context_builder.SetTableSchema(setting.table_schema_json);
   }
@@ -203,6 +210,16 @@ Status PaimonNativeScanner::CreateTableRead(RuntimeState* state,
   IMPALA_PAIMON_ASSIGN_OR_RETURN(
       table_read_, paimon::TableRead::Create(std::move(read_context)));
   return Status::OK();
+}
+
+int32_t PaimonNativeScanner::PickExtraColumnFieldId() const {
+  const vector<ColumnDescriptor>& col_descs = tuple_desc_->table_desc()->col_descs();
+  DCHECK(!col_descs.empty());
+  for (const ColumnDescriptor& col_desc : col_descs) {
+    const ColumnType& type = col_desc.type();
+    if (!type.IsComplexType() && !type.IsVarLenStringType()) return col_desc.field_id();
+  }
+  return col_descs[0].field_id();
 }
 
 Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,

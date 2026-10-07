@@ -149,6 +149,17 @@ SELECT * FROM pk_tbl ORDER BY id;
 INT, STRING, DECIMAL
 ====
 ---- QUERY
+# Inserted rows are '+I', also after an upsert of the same key.
+SELECT id, row__kind FROM pk_tbl ORDER BY id;
+---- RESULTS
+1,'+I'
+2,'+I'
+3,'+I'
+4,'+I'
+---- TYPES
+INT, STRING
+====
+---- QUERY
 INSERT OVERWRITE pk_tbl VALUES (5, 'e', 5.50);
 SELECT * FROM pk_tbl ORDER BY id;
 ---- RESULTS

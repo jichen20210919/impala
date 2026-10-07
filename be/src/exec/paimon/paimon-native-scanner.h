@@ -62,6 +62,10 @@ class PaimonNativeScanner : public PaimonScannerBase {
   Status CreateTableRead(RuntimeState* state, const TPaimonNativeScanSetting& setting,
       const std::shared_ptr<paimon::Predicate>& predicate);
 
+  /// Returns the field id of the column read when no table column is projected but the
+  /// row kind is needed. Prefers a fixed length scalar column.
+  int32_t PickExtraColumnFieldId() const;
+
   /// Returns a MemLimitExceeded error if 'mem_tracker_' or any of its ancestors is
   /// over its limit. paimon-cpp allocations never fail on the limit, so this must be
   /// called after each call into paimon-cpp that may allocate.

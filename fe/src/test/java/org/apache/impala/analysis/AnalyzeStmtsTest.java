@@ -5244,6 +5244,26 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void testPaimonRowKind() throws ImpalaException {
+    AnalyzesOk("select row__kind, id from functional_parquet.paimon_pk_mor");
+    AnalyzesOk("select row__kind, count(*) from functional_parquet.paimon_partitioned " +
+        "group by row__kind");
+    AnalyzesOk("select id from functional_parquet.paimon_pk_mor " +
+        "where row__kind = '+I'");
+    // ROW__KIND is not part of SELECT *.
+    SelectStmt stmt = (SelectStmt) AnalyzesOk(
+        "select * from functional_parquet.paimon_pk_mor");
+    for (String label : stmt.getColLabels()) {
+      assertFalse(label.equalsIgnoreCase("row__kind"));
+    }
+    // Only Paimon data tables have ROW__KIND.
+    AnalysisError("select row__kind from functional.alltypes",
+        "Could not resolve column/field reference: 'row__kind'");
+    AnalysisError("select row__kind from functional_parquet.iceberg_non_partitioned",
+        "Could not resolve column/field reference: 'row__kind'");
+  }
+
+  @Test
   public void testIcebergDescribeHistory() throws ImpalaException {
     TableName iceT = new TableName("functional_parquet", "iceberg_non_partitioned");
     TableName nonIceT = new TableName("functional", "allcomplextypes");

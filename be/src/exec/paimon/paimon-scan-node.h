@@ -106,6 +106,10 @@ class PaimonScanNode : public ScanNode {
   /// Sets *is_empty_batch to true when no more batches are available.
   Status GetNextBatch(RuntimeState* state, bool* is_empty_batch);
 
+  /// Writes ROW__KIND STRING slots from 'row_kind_array_' into 'num_rows' tuples
+  /// starting at 'tuple_mem', using rows [start_row, start_row + num_rows).
+  Status WriteRowKindSlots(int64_t start_row, int num_rows, uint8_t* tuple_mem);
+
   /// Returns false if any runtime filter rejects 'row'.
   bool EvalRuntimeFilters(TupleRow* row);
 
@@ -123,6 +127,9 @@ class PaimonScanNode : public ScanNode {
 
   /// current unconsumed arrow record batch.
   std::shared_ptr<arrow::RecordBatch> paimon_arrow_record_batch_holder_;
+  /// INT8 '_VALUE_KIND' column extracted from the current batch when ROW__KIND is
+  /// selected. Null when the batch has no row kind column for materialization.
+  std::shared_ptr<arrow::Array> row_kind_array_;
   /// Index of the first row in 'paimon_arrow_record_batch_holder_' that has not been
   /// converted into 'scratch_batch_' yet.
   int arrow_batch_row_idx_ = 0;

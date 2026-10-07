@@ -73,6 +73,9 @@ public class VirtualColumn extends Column {
           TVirtualColumnType.PARTITION_VALUE_SERIALIZED);
   public static VirtualColumn BUCKET_ID = new VirtualColumn("BUCKET_ID",
       Type.INT, TVirtualColumnType.BUCKET_ID);
+  // Row kind of the record: '+I', '-U', '+U' or '-D'.
+  public static VirtualColumn ROW_KIND = new VirtualColumn("ROW__KIND",
+      Type.STRING, TVirtualColumnType.PAIMON_ROW_KIND);
 
   // Virtual columns of Iceberg V1 and V2 tables.
   private static final List<VirtualColumn> ICEBERG_BASE_VIRTUAL_COLUMNS =
@@ -99,6 +102,7 @@ public class VirtualColumn extends Column {
       case ICEBERG_DATA_SEQUENCE_NUMBER: return ICEBERG_DATA_SEQUENCE_NUMBER;
       case PARTITION_VALUE_SERIALIZED: return PARTITION_VALUE_SERIALIZED;
       case BUCKET_ID: return BUCKET_ID;
+      case PAIMON_ROW_KIND: return ROW_KIND;
       case ICEBERG_FIRST_ROW_ID: return ICEBERG_FIRST_ROW_ID;
       case ICEBERG_ROW_ID: return ICEBERG_ROW_ID;
       case ICEBERG_LAST_UPDATED_SEQUENCE_NUMBER:

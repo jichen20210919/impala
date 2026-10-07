@@ -169,6 +169,9 @@ struct TPaimonJniScanParam {
   6: optional i32 batch_size
   // fragment id, for logging.
   7: optional Types.TUniqueId fragment_id;
+  // If true, the batches start with a '_VALUE_KIND' TINYINT column holding the row
+  // kind of each record, like the batches of paimon-cpp readers.
+  8: optional bool read_row_kind
 }
 
 struct TPaimonSplit {
