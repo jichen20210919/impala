@@ -24,6 +24,7 @@ import java.util.Map;
 import org.apache.hadoop.hive.common.StatsSetupConst;
 import org.apache.hadoop.hive.metastore.api.hive_metastoreConstants;
 import org.apache.hadoop.hive.serde.serdeConstants;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.authorization.AuthorizationConfig;
 import org.apache.impala.catalog.DataSourceTable;
 import org.apache.impala.catalog.FeDataSourceTable;
@@ -39,6 +40,7 @@ import org.apache.impala.catalog.HdfsStorageDescriptor;
 import org.apache.impala.catalog.IcebergTable;
 import org.apache.impala.catalog.KuduTable;
 import org.apache.impala.catalog.local.LocalCatalogException;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.Pair;
 import org.apache.impala.thrift.TAlterTableParams;
@@ -117,6 +119,9 @@ public class AlterTableSetTblProperties extends AlterTableSetStmt {
       analyzeIcebergTable(analyzer);
     } else if (getTargetTable() instanceof FeDataSourceTable) {
       analyzeDataSourceTable(analyzer);
+    } else if (getTargetTable() instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableProperties(tblProperties_.keySet(),
+          tblProperties_, partitionSet_, targetProperty_);
     }
 
     // Check avro schema when it is set in avro.schema.url or avro.schema.literal to

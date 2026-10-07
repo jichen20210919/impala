@@ -1272,6 +1272,12 @@ public class CatalogOpExecutor {
           modification.validateInProgressModificationComplete();
           return;
         }
+      } else if (tbl instanceof PaimonTable &&
+          altersPaimonTable(params.getAlter_type())) {
+        alterPaimonTable(params, response, (PaimonTable) tbl, wantMinimalResult,
+            debugAction, catalogTimeline, modification);
+        modification.validateInProgressModificationComplete();
+        return;
       }
 
       boolean reloadMetadata = true;
@@ -1586,6 +1592,71 @@ public class CatalogOpExecutor {
         || type == TAlterTableType.SET_TBL_PROPERTIES
         || type == TAlterTableType.UNSET_TBL_PROPERTIES
         || type == TAlterTableType.DROP_PARTITION;
+  }
+
+  /**
+   * Returns true if the given alteration type is supported for Paimon tables. These
+   * change the Paimon table schema in addition to the HMS table.
+   */
+  private boolean altersPaimonTable(TAlterTableType type) {
+    return type == TAlterTableType.ADD_COLUMNS
+        || type == TAlterTableType.DROP_COLUMN
+        || type == TAlterTableType.ALTER_COLUMN
+        || type == TAlterTableType.SET_TBL_PROPERTIES
+        || type == TAlterTableType.UNSET_TBL_PROPERTIES;
+  }
+
+  /**
+   * Executes the ALTER TABLE command for a Paimon table. The Paimon schema is the source
+   * of truth, so the change is committed to Paimon first. Then the HMS table is updated
+   * with the new columns and properties, and the table is reloaded.
+   */
+  private void alterPaimonTable(TAlterTableParams params, TDdlExecResponse response,
+      PaimonTable tbl, boolean wantMinimalResult, @Nullable String debugAction,
+      EventSequence catalogTimeline, InProgressTableModification modification)
+      throws ImpalaException {
+    Preconditions.checkState(tbl.isWriteLockedByCurrentThread());
+    Preconditions.checkState(tbl.getPaimonApiTable() instanceof FileStoreTable);
+    org.apache.hadoop.hive.metastore.api.Table msTbl =
+        tbl.getMetaStoreTable().deepCopy();
+    String summary;
+    switch (params.getAlter_type()) {
+      case ADD_COLUMNS:
+        summary = params.getAdd_cols_params() != null
+            && params.getAdd_cols_params().getColumnsSize() > 0 ?
+            "Column(s) have been added." :
+            "No new column(s) have been added to the table.";
+        break;
+      case DROP_COLUMN: summary = "Column has been dropped."; break;
+      case ALTER_COLUMN: summary = "Column has been altered."; break;
+      case SET_TBL_PROPERTIES:
+        msTbl.getParameters().putAll(
+            params.getSet_tbl_properties_params().getProperties());
+        summary = "Updated table.";
+        break;
+      case UNSET_TBL_PROPERTIES:
+        TAlterTableUnSetTblPropertiesParams unsetParams =
+            params.getUnset_tbl_properties_params();
+        removeKeys(unsetParams.getProperty_keys(), unsetParams.isIf_exists(),
+            msTbl.getParameters().keySet(), tbl.getFullName(),
+            ALTER_TBL_UNSET_NON_EXIST_PROPERTY);
+        summary = "Updated table.";
+        break;
+      default:
+        throw new UnsupportedOperationException(
+            "Unsupported ALTER TABLE operation for Paimon tables: " +
+            params.getAlter_type());
+    }
+    FileStoreTable newPaimonTable = PaimonCatalogOpExecutor.alterTable(
+        (FileStoreTable) tbl.getPaimonApiTable(), params, debugAction, catalogTimeline);
+    PaimonCatalogOpExecutor.populateExternalTableSchemaFromPaimonTable(
+        msTbl, newPaimonTable);
+    applyAlterAndInProgressTableModification(msTbl, catalogTimeline, modification);
+    loadTableMetadata(tbl, modification.newVersionNumber(), false, true,
+        "ALTER Paimon TABLE " + params.getAlter_type().name(), debugAction,
+        catalogTimeline);
+    addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
+    addSummary(response, summary);
   }
 
   /**

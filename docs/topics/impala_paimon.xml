@@ -372,6 +372,71 @@ DROP TABLE test_create_managed_bucket_paimon_table;
     </conbody>
   </concept>
 
+  <concept id="paimon_alter">
+    <title>Altering Paimon tables</title>
+    <conbody>
+      <p>
+        <codeph>ALTER TABLE</codeph> changes the Paimon schema of the table. Each statement
+        is committed as a new Paimon schema version, so other engines reading the table see
+        the change too. The Hive Metastore table definition is updated afterwards. The
+        following statements are supported:
+        <codeblock>
+ALTER TABLE paimon_tbl ADD [IF NOT EXISTS] COLUMNS (col_name data_type [COMMENT 'comment'], ...);
+ALTER TABLE paimon_tbl ADD [IF NOT EXISTS] COLUMN col_name data_type [COMMENT 'comment'];
+ALTER TABLE paimon_tbl DROP [COLUMN] col_name;
+ALTER TABLE paimon_tbl CHANGE [COLUMN] col_name new_name new_type [COMMENT 'comment'];
+ALTER TABLE paimon_tbl ALTER [COLUMN] col_name SET COMMENT 'comment';
+ALTER TABLE paimon_tbl SET TBLPROPERTIES ('key'='value', ...);
+ALTER TABLE paimon_tbl UNSET TBLPROPERTIES [IF EXISTS] ('key', ...);
+        </codeblock>
+      </p>
+      <p>
+        Added columns are nullable, and rows written before the column was added return
+        <codeph>NULL</codeph> for it. Renaming a column keeps its data. Partition columns
+        and primary key columns can't be dropped, renamed or retyped. <codeph>CHANGE
+        COLUMN</codeph> only allows the following type changes, which never lose data:
+      </p>
+      <ul>
+        <li>
+          <codeph>TINYINT</codeph> to <codeph>SMALLINT</codeph>, <codeph>INT</codeph> or
+          <codeph>BIGINT</codeph>, <codeph>SMALLINT</codeph> to <codeph>INT</codeph> or
+          <codeph>BIGINT</codeph>, and <codeph>INT</codeph> to <codeph>BIGINT</codeph>.
+        </li>
+        <li>
+          <codeph>FLOAT</codeph> to <codeph>DOUBLE</codeph>.
+        </li>
+        <li>
+          <codeph>DECIMAL(p,s)</codeph> to <codeph>DECIMAL(p2,s)</codeph> with
+          <codeph>p2 &gt;= p</codeph>.
+        </li>
+        <li>
+          <codeph>CHAR</codeph> and <codeph>VARCHAR</codeph> to <codeph>STRING</codeph>, or
+          to a <codeph>VARCHAR</codeph> that is at least as long.
+        </li>
+      </ul>
+      <p>
+        <codeph>SET TBLPROPERTIES</codeph> and <codeph>UNSET TBLPROPERTIES</codeph> set and
+        remove Paimon table options, for example
+        <codeph>snapshot.num-retained.max</codeph>. Paimon rejects invalid values and
+        options that can't be changed. The <codeph>comment</codeph> property sets the
+        comment of the Paimon table. Hive Metastore and Impala specific properties, such
+        as <codeph>external.table.purge</codeph>, table statistics and properties starting
+        with <codeph>impala.</codeph>, are only stored in the Hive Metastore. The
+        <codeph>path</codeph>, <codeph>primary-key</codeph>, <codeph>partition</codeph>,
+        <codeph>storage_handler</codeph> and <codeph>paimon.*</codeph> catalog properties
+        can't be changed, and <codeph>external.table.purge</codeph> can't be set to true.
+      </p>
+      <p>
+        Other <codeph>ALTER TABLE</codeph> statements, such as <codeph>REPLACE
+        COLUMNS</codeph>, <codeph>ADD PARTITION</codeph>, <codeph>DROP PARTITION</codeph>,
+        <codeph>SET LOCATION</codeph>, <codeph>SET FILEFORMAT</codeph>, <codeph>SET
+        SERDEPROPERTIES</codeph> and statements with a <codeph>PARTITION</codeph> clause,
+        are not supported. <codeph>ALTER TABLE</codeph> is also not supported on metadata
+        tables.
+      </p>
+    </conbody>
+  </concept>
+
   <concept id="paimon_incremental">
     <title>Incremental reads of Paimon tables</title>
     <conbody>

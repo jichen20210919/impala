@@ -383,10 +383,10 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     String paimon_partitioned =
         "ALTER TABLE functional_parquet.paimon_partitioned";
     AnalysisError(paimon_partitioned + " ADD PARTITION (userid = 3) ",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE ADD PARTITION not allowed on PAIMON table: " +
          "functional_parquet.paimon_partitioned");
     AnalysisError(paimon_partitioned + " DROP PARTITION (userid = 3) ",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE DROP PARTITION not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
   }
 
@@ -531,8 +531,12 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     String paimon_partitioned =
         "ALTER TABLE functional_parquet.paimon_partitioned";
     AnalysisError(paimon_partitioned + " add column new_col int not null",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+        "The specified column options are only supported in Kudu and Iceberg tables: " +
+        "new_col INT NOT NULL");
+    AnalyzesOk(paimon_partitioned + " add column new_col int comment 'c'");
+    AnalyzesOk(paimon_partitioned + " add column if not exists movieid int");
+    AnalysisError(paimon_partitioned + " add column movieid int",
+        "Column already exists: movieid");
   }
 
   @Test
@@ -713,8 +717,12 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     String paimon_partitioned =
         "ALTER TABLE functional_parquet.paimon_partitioned";
     AnalysisError(paimon_partitioned + " add columns(new_col int not null)",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+        "The specified column options are only supported in Kudu and Iceberg tables: " +
+        "new_col INT NOT NULL");
+    AnalyzesOk(paimon_partitioned + " add columns(c1 int, c2 array<string>, " +
+        "c3 struct<f:decimal(10,2)>)");
+    AnalysisError(paimon_partitioned + " add columns(userid int)",
+        "Column name conflicts with existing partition column: userid");
 
     // Geometry type is not supported yet in tables, including nested in a complex type.
     AnalysisError("alter table functional.alltypes add columns (geometry_col geometry)",
@@ -788,7 +796,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     String paimon_partitioned =
         "ALTER TABLE functional_parquet.paimon_partitioned";
     AnalysisError(paimon_partitioned + " replace columns (i int)",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE REPLACE COLUMNS not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
 
     // Geometry type not supported yet in tables, including nested in a complex type.
@@ -840,8 +848,55 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     String paimon_partitioned =
         "ALTER TABLE functional_parquet.paimon_partitioned";
     AnalysisError(paimon_partitioned + " drop column userid",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+        "Cannot drop partition column: userid");
+    AnalyzesOk(paimon_partitioned + " drop column rating");
+    AnalysisError("alter table functional_parquet.paimon_pk_mor drop column id",
+        "Cannot drop primary key column: id");
+    AnalyzesOk("alter table functional_parquet.paimon_pk_mor drop column name");
+  }
+
+  @Test
+  public void TestAlterPaimonTable() {
+    String tbl = "alter table functional_parquet.paimon_partitioned ";
+    String fullName = "functional_parquet.paimon_partitioned";
+    // Paimon options and HMS properties.
+    AnalyzesOk(tbl + "set tblproperties ('snapshot.num-retained.max'='10')");
+    AnalyzesOk(tbl + "set tblproperties ('comment'='c', 'external.table.purge'='false')");
+    AnalyzesOk(tbl + "unset tblproperties ('snapshot.num-retained.max')");
+    AnalyzesOk(tbl + "unset tblproperties if exists ('comment')");
+    for (String key : new String[] {"path", "paimon.catalog", "paimon.catalog_location",
+        "paimon.table_identifier", "paimon_location", "primary-key", "partition"}) {
+      AnalysisError(tbl + "set tblproperties ('" + key + "'='x')",
+          "Changing the '" + key + "' table property is not supported for Paimon " +
+          "table.");
+      AnalysisError(tbl + "unset tblproperties ('" + key + "')",
+          "Changing the '" + key + "' table property is not supported for Paimon " +
+          "table.");
+    }
+    AnalysisError(tbl + "set tblproperties ('storage_handler'='x')",
+        "Changing the 'storage_handler' table property is not supported to protect " +
+        "against metadata corruption.");
+    AnalysisError(tbl + "set tblproperties ('external.table.purge'='true')",
+        "Table property 'external.table.purge' cannot be set to true for Paimon " +
+        "tables.");
+    AnalysisError(tbl + "set serdeproperties ('k'='v')",
+        "SERDEPROPERTIES are not supported for Paimon tables.");
+    AnalysisError(tbl + "unset serdeproperties ('k')",
+        "SERDEPROPERTIES are not supported for Paimon tables.");
+    AnalysisError(tbl + "partition (userid=1) set tblproperties ('k'='v')",
+        "Partition clause is not supported for ALTER TABLE on Paimon tables.");
+    AnalysisError(tbl + "partition (userid=1) unset tblproperties ('k')",
+        "Partition clause is not supported for ALTER TABLE on Paimon tables.");
+
+    // Statements that are not supported on Paimon tables.
+    AnalysisError(tbl + "set fileformat parquet",
+        "ALTER TABLE SET FILEFORMAT not allowed on PAIMON table: " + fullName);
+    AnalysisError(tbl + "set location '/tmp/x'",
+        "ALTER TABLE SET LOCATION not allowed on PAIMON table: " + fullName);
+    AnalysisError(tbl + "recover partitions",
+        "ALTER TABLE RECOVER PARTITIONS not allowed on PAIMON table: " + fullName);
+    AnalysisError(tbl + "sort by (movieid)",
+        "ALTER TABLE SORT BY not allowed on PAIMON table: " + fullName);
   }
 
   @Test
@@ -900,8 +955,45 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     String paimon_partitioned =
         "ALTER TABLE functional_parquet.paimon_partitioned";
     AnalysisError(paimon_partitioned + " change column userid user_id bigint",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+        "Cannot modify partition column: userid");
+    // Rename, comment and type widening.
+    AnalyzesOk(paimon_partitioned + " change column movieid movie_id int");
+    AnalyzesOk(paimon_partitioned + " change column movieid movieid int comment 'c'");
+    AnalyzesOk(paimon_partitioned + " change column movieid movieid bigint");
+    AnalyzesOk(paimon_partitioned + " change column rating rating double");
+    AnalyzesOk(paimon_partitioned + " alter column movieid set comment 'c'");
+    String paimon_types = "alter table functional_parquet.paimon_primitive_alltypes ";
+    AnalyzesOk(paimon_types + "change tiny_value tiny_value smallint");
+    AnalyzesOk(paimon_types + "change small_value small_value bigint");
+    AnalyzesOk(paimon_types + "change decimal_value decimal_value decimal(12,2)");
+    AnalyzesOk(paimon_types + "change char_value char_value varchar(10)");
+    AnalyzesOk(paimon_types + "change varchar_value varchar_value varchar(200)");
+    AnalyzesOk(paimon_types + "change varchar_value varchar_value string");
+    // Narrowing and lossy type changes.
+    String typeErr = "Cannot change the type of column '%s' from %s to %s in a " +
+        "Paimon table. Only widening of integer, FLOAT, DECIMAL, CHAR and VARCHAR " +
+        "types is supported.";
+    AnalysisError(paimon_types + "change int_value int_value smallint",
+        String.format(typeErr, "int_value", "INT", "SMALLINT"));
+    AnalysisError(paimon_types + "change int_value int_value string",
+        String.format(typeErr, "int_value", "INT", "STRING"));
+    AnalysisError(paimon_types + "change double_value double_value float",
+        String.format(typeErr, "double_value", "DOUBLE", "FLOAT"));
+    AnalysisError(paimon_types + "change decimal_value decimal_value decimal(12,3)",
+        String.format(typeErr, "decimal_value", "DECIMAL(10,2)", "DECIMAL(12,3)"));
+    AnalysisError(paimon_types + "change varchar_value varchar_value varchar(50)",
+        String.format(typeErr, "varchar_value", "VARCHAR(100)", "VARCHAR(50)"));
+    AnalysisError(paimon_types + "change char_value char_value char(20)",
+        String.format(typeErr, "char_value", "CHAR(10)", "CHAR(20)"));
+    // Primary key columns can only change their comment.
+    String paimon_pk = "alter table functional_parquet.paimon_pk_mor ";
+    AnalyzesOk(paimon_pk + "change id id int comment 'pk'");
+    AnalysisError(paimon_pk + "change id id2 int",
+        "Cannot rename or change the type of primary key column: id");
+    AnalysisError(paimon_pk + "change id id bigint",
+        "Cannot rename or change the type of primary key column: id");
+    AnalysisError(paimon_pk + "alter column name set default 'x'",
+        "Unsupported column options for non-Kudu table");
 
     // Geometry type is not supported yet in tables, including nested in a complex type.
     AnalysisError("alter table functional.alltypes change column int_col g geometry",
@@ -947,7 +1039,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "ALTER TABLE functional_parquet.paimon_partitioned";
     AnalysisError(paimon_partitioned + " set row format " +
         "delimited fields terminated by ' '",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE SET ROW FORMAT not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
   }
 
@@ -1225,26 +1317,21 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "ALTER TABLE SET not currently supported on HBase tables.");
     // Cannot ALTER TABLE SET on an Paimon table.
     AnalysisError("alter table functional_parquet.paimon_partitioned set " +
-        "serdeproperties ('a'='2')","ALTER TABLE not allowed " +
-        "on PAIMON table: functional_parquet.paimon_partitioned");
+        "serdeproperties ('a'='2')",
+        "SERDEPROPERTIES are not supported for Paimon tables.");
     AnalysisError("alter table functional_parquet.paimon_partitioned " +
         "PARTITION (year=2010) set tblproperties ('a'='2')",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
-    AnalysisError("alter table functional_parquet.paimon_partitioned set tblproperties" +
-        " ('__IMPALA_DATA_SOURCE_NAME'='test')","ALTER TABLE not allowed on" +
-        " PAIMON table: functional_parquet.paimon_partitioned");
+        "Partition clause is not supported for ALTER TABLE on Paimon tables.");
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned set tblproperties" +
+        " ('__IMPALA_DATA_SOURCE_NAME'='test')");
     AnalysisError("alter table functional_parquet.paimon_partitioned unset " +
-        "serdeproperties ('a')","ALTER TABLE not allowed on PAIMON table:" +
-        " functional_parquet.paimon_partitioned");
+        "serdeproperties ('a')",
+        "SERDEPROPERTIES are not supported for Paimon tables.");
     AnalysisError("alter table functional_parquet.paimon_partitioned PARTITION " +
         "(year=2010) unset tblproperties ('a')",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
-    AnalysisError("alter table functional_parquet.paimon_partitioned " +
-        "unset tblproperties ('__IMPALA_DATA_SOURCE_NAME')",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+        "Partition clause is not supported for ALTER TABLE on Paimon tables.");
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned " +
+        "unset tblproperties ('__IMPALA_DATA_SOURCE_NAME')");
     // serialization.encoding
     AnalyzesOk("alter table functional.alltypes set serdeproperties(" +
         "'serialization.encoding'='GBK')");
@@ -1393,7 +1480,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     // Cannot ALTER TABLE to set cached for PAIMON tables.
     AnalysisError("alter table functional_parquet.paimon_partitioned set cached in " +
             "'testPool'",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE SET CACHED not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
   }
 
@@ -1543,7 +1630,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     // Cannot ALTER TABLE to set column stats for PAIMON tables.
     AnalysisError("alter table functional_parquet.paimon_partitioned set column stats" +
             " userid ('avgSize'='8')",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE SET COLUMN STATS not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
   }
 
@@ -1714,7 +1801,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "functional_hbase.alltypes");
     // Cannot ALTER TABLE recover partitions for PAIMON tables.
     AnalysisError("alter table functional_parquet.paimon_partitioned RECOVER PARTITIONS",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE RECOVER PARTITIONS not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
   }
 
@@ -1736,7 +1823,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "functional.alltypes_jdbc_datasource");
     // Cannot ALTER TABLE to sort by  for PAIMON tables.
     AnalysisError("alter table functional_parquet.paimon_partitioned sort by (userid)",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE SORT BY not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
   }
 
@@ -1762,7 +1849,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "functional.alltypes_jdbc_datasource");
     // Cannot ALTER TABLE to sort by  for PAIMON tables.
     AnalysisError("alter table functional_parquet.paimon_partitioned sort by (userid)",
-        "ALTER TABLE not allowed on PAIMON table: " +
+        "ALTER TABLE SORT BY not allowed on PAIMON table: " +
             "functional_parquet.paimon_partitioned");
   }
 
@@ -2020,17 +2107,17 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "default", "Unsupported column option for non-Kudu table: DROP DEFAULT");
     AnalysisError("alter table functional.alltypes_jdbc_datasource alter int_col drop " +
         "default", "Unsupported column option for non-Kudu table: DROP DEFAULT");
-
     // DROP DEFAULT / SET DEFAULT NULL on TIMESTAMP columns (Kudu).
     AnalyzesOk("alter table functional_kudu.alltypes alter timestamp_col drop default");
     AnalyzesOk("alter table functional_kudu.alltypes alter timestamp_col " +
         "set default null");
 
-    // Cannot ALTER TABLE after drop for PAIMON tables.
-    AnalysisError("alter table functional_parquet.paimon_partitioned alter int_col" +
-            " set comment 'a' ",
-        "ALTER TABLE not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+    // ALTER COLUMN SET COMMENT is supported for PAIMON tables, other options are not.
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned alter movieid" +
+        " set comment 'a' ");
+    AnalysisError("alter table functional_parquet.paimon_partitioned alter movieid" +
+            " set encoding plain_encoding",
+        "Unsupported column options for non-Kudu table: ");
   }
 
   ComputeStatsStmt checkComputeStatsStmt(String stmt) throws AnalysisException {

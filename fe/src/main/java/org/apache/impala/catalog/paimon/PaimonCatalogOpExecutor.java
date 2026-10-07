@@ -23,7 +23,11 @@ import com.google.common.collect.Lists;
 import org.apache.hadoop.hive.metastore.api.AlreadyExistsException;
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
 import org.apache.impala.catalog.TableLoadingException;
+import org.apache.impala.catalog.Type;
 import org.apache.impala.common.ImpalaRuntimeException;
+import org.apache.impala.thrift.TAlterTableAddColsParams;
+import org.apache.impala.thrift.TAlterTableAlterColParams;
+import org.apache.impala.thrift.TAlterTableParams;
 import org.apache.impala.thrift.TColumn;
 import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.thrift.TDropTableOrViewParams;
@@ -37,6 +41,7 @@ import org.apache.paimon.fs.FileIO;
 import org.apache.paimon.fs.Path;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.FileSystemSchemaManager;
+import org.apache.paimon.schema.SchemaChange;
 import org.apache.paimon.schema.SchemaManager;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.FileStoreTable;
@@ -46,6 +51,8 @@ import org.apache.paimon.table.sink.CommitMessage;
 import org.apache.paimon.table.sink.CommitMessageSerializer;
 import org.apache.paimon.table.sink.TableCommitImpl;
 import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.DataType;
+import org.apache.paimon.types.RowType;
 import org.apache.paimon.utils.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +65,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -284,6 +292,121 @@ public class PaimonCatalogOpExecutor {
         LOG.warn("Failed to close Paimon commit for table {}", table.name(), e);
       }
     }
+  }
+
+  /**
+   * Applies an ALTER TABLE ADD/DROP/CHANGE COLUMN or SET/UNSET TBLPROPERTIES statement to
+   * the schema of the Paimon table 'table'. All changes of the statement are committed
+   * as one new Paimon schema version. HMS-only table properties are skipped unless they
+   * are also stored as Paimon options. Returns the table with the latest schema.
+   */
+  public static FileStoreTable alterTable(FileStoreTable table, TAlterTableParams params,
+      @Nullable String debugAction, EventSequence catalogTimeline)
+      throws ImpalaRuntimeException {
+    List<SchemaChange> changes = buildSchemaChanges(table, params);
+    if (changes.isEmpty()) return table;
+    try {
+      if (debugAction != null) {
+        DebugUtils.executeDebugAction(debugAction, DebugUtils.PAIMON_ALTER);
+      }
+      table.schemaManager().commitChanges(changes);
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(String.format(
+          "Failed to ALTER Paimon table %s: %s", table.name(), e.getMessage()), e);
+    }
+    catalogTimeline.markEvent("Committed Paimon schema change");
+    return table.copyWithLatestSchema();
+  }
+
+  private static List<SchemaChange> buildSchemaChanges(FileStoreTable table,
+      TAlterTableParams params) throws ImpalaRuntimeException {
+    List<SchemaChange> changes = new ArrayList<>();
+    RowType rowType = table.rowType();
+    switch (params.getAlter_type()) {
+      case ADD_COLUMNS: {
+        TAlterTableAddColsParams addParams = params.getAdd_cols_params();
+        if (addParams == null) break;
+        for (TColumn col : addParams.getColumns()) {
+          String name = col.getColumnName().toLowerCase();
+          if (PaimonUtil.getFieldIndexByNameIgnoreCase(rowType, name) >= 0) {
+            if (addParams.isIf_not_exists()) continue;
+            throw new ImpalaRuntimeException("Column already exists: " + name);
+          }
+          DataType type = PaimonImpalaTypeUtils.fromImpalaType(
+              Type.fromThrift(col.getColumnType())).copy(true);
+          changes.add(SchemaChange.addColumn(name, type, col.getComment()));
+        }
+        break;
+      }
+      case DROP_COLUMN:
+        changes.add(SchemaChange.dropColumn(
+            getFieldName(rowType, params.getDrop_col_params().getCol_name())));
+        break;
+      case ALTER_COLUMN: {
+        TAlterTableAlterColParams alterParams = params.getAlter_col_params();
+        DataField field = rowType.getFields().get(
+            getFieldIndex(rowType, alterParams.getCol_name()));
+        TColumn newCol = alterParams.getNew_col_def();
+        String name = field.name();
+        String newName = newCol.getColumnName().toLowerCase();
+        if (!name.equalsIgnoreCase(newName)) {
+          changes.add(SchemaChange.renameColumn(name, newName));
+          name = newName;
+        }
+        // Compare Impala types, so the Paimon type of an unchanged column is kept even
+        // if Impala maps it back differently, e.g. the precision of TIMESTAMP(3).
+        Type newType = Type.fromThrift(newCol.getColumnType());
+        if (!PaimonImpalaTypeUtils.toImpalaType(field.type()).equals(newType)) {
+          changes.add(SchemaChange.updateColumnType(
+              name, PaimonImpalaTypeUtils.fromImpalaType(newType), true));
+        }
+        String newComment = newCol.isSetComment() ? newCol.getComment() : null;
+        if (!Objects.equals(field.description(), newComment)) {
+          changes.add(SchemaChange.updateColumnComment(name, newComment));
+        }
+        break;
+      }
+      case SET_TBL_PROPERTIES:
+        for (Map.Entry<String, String> e :
+            params.getSet_tbl_properties_params().getProperties().entrySet()) {
+          String key = e.getKey();
+          if (PaimonUtil.TBL_PROP_COMMENT.equals(key)) {
+            changes.add(SchemaChange.updateComment(e.getValue()));
+          } else if (!PaimonUtil.isHmsOnlyProperty(key)
+              || table.options().containsKey(key)) {
+            changes.add(SchemaChange.setOption(key, e.getValue()));
+          }
+        }
+        break;
+      case UNSET_TBL_PROPERTIES:
+        for (String key : params.getUnset_tbl_properties_params().getProperty_keys()) {
+          if (PaimonUtil.TBL_PROP_COMMENT.equals(key)) {
+            changes.add(SchemaChange.updateComment(null));
+          } else if (table.options().containsKey(key)) {
+            changes.add(SchemaChange.removeOption(key));
+          }
+        }
+        break;
+      default:
+        throw new ImpalaRuntimeException(
+            "Unsupported ALTER TABLE operation for Paimon tables: " +
+            params.getAlter_type());
+    }
+    return changes;
+  }
+
+  private static int getFieldIndex(RowType rowType, String colName)
+      throws ImpalaRuntimeException {
+    int idx = PaimonUtil.getFieldIndexByNameIgnoreCase(rowType, colName);
+    if (idx < 0) {
+      throw new ImpalaRuntimeException("Column does not exist: " + colName);
+    }
+    return idx;
+  }
+
+  private static String getFieldName(RowType rowType, String colName)
+      throws ImpalaRuntimeException {
+    return rowType.getFields().get(getFieldIndex(rowType, colName)).name();
   }
 
   private static List<CommitMessage> deserializeCommitMessages(

@@ -19,6 +19,7 @@ package org.apache.impala.analysis;
 
 import java.util.List;
 
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.FeDataSourceTable;
 import org.apache.impala.catalog.FeTable;
@@ -120,10 +121,25 @@ public abstract class AlterTableStmt extends StatementBase implements SingleTabl
           "ALTER TABLE %s not allowed on a table %s: %s", getOperation(),
           (storedByJdbc ? "STORED BY JDBC": "PRODUCED BY DATA SOURCE"), tableName_));
     }
-    if (table_ instanceof FePaimonTable) {
+    if (table_ instanceof FePaimonTable) analyzePaimonTable();
+  }
+
+  private void analyzePaimonTable() throws AnalysisException {
+    if (!(this instanceof AlterTableAddColsStmt
+        || this instanceof AlterTableDropColStmt
+        || this instanceof AlterTableAlterColStmt
+        || this instanceof AlterTableSetTblProperties
+        || this instanceof AlterTableUnSetTblProperties)) {
       throw new AnalysisException(String.format(
-          "ALTER TABLE not allowed on PAIMON table: %s", table_.getFullName()));
+          "ALTER TABLE %s not allowed on PAIMON table: %s", getOperation(),
+          table_.getFullName()));
     }
+    if (this instanceof AlterTableSetStmt
+        && ((AlterTableSetStmt) this).getPartitionSet() != null) {
+      throw new AnalysisException(
+          "Partition clause is not supported for ALTER TABLE on Paimon tables.");
+    }
+    PaimonAnalyzer.analyzeAlterTableTarget((FePaimonTable) table_);
   }
 
   protected void checkTransactionalTable() throws AnalysisException {
