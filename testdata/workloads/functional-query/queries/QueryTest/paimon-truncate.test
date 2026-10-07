@@ -1,0 +1,71 @@
+====
+---- QUERY
+CREATE TABLE append_tbl (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO append_tbl VALUES (1, 'a'), (2, 'b');
+TRUNCATE TABLE append_tbl;
+---- RESULTS
+'Table has been truncated.'
+====
+---- QUERY
+SELECT count(*) FROM append_tbl;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Truncating an empty table also works.
+TRUNCATE TABLE append_tbl;
+INSERT INTO append_tbl VALUES (3, 'c');
+SELECT * FROM append_tbl;
+---- RESULTS
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+CREATE TABLE pk_tbl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO pk_tbl PARTITION (dt='d1') VALUES (1, 'a'), (2, 'b');
+INSERT INTO pk_tbl PARTITION (dt='d2') VALUES (3, 'c');
+TRUNCATE pk_tbl;
+SELECT count(*) FROM pk_tbl;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+SHOW PARTITIONS pk_tbl;
+---- RESULTS
+---- TYPES
+STRING, BIGINT, BIGINT, BIGINT, BIGINT
+====
+---- QUERY
+# The truncation is committed as an OVERWRITE snapshot.
+SELECT commit_kind FROM $DATABASE.pk_tbl.snapshots ORDER BY snapshot_id DESC LIMIT 1;
+---- RESULTS
+'OVERWRITE'
+---- TYPES
+STRING
+====
+---- QUERY
+# Rows with keys of truncated rows are new rows.
+INSERT INTO pk_tbl PARTITION (dt='d1') VALUES (2, 'bb');
+SELECT id, name, dt FROM pk_tbl;
+---- RESULTS
+2,'bb','d1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+TRUNCATE TABLE IF EXISTS no_such_tbl;
+---- RESULTS
+'Table does not exist.'
+====

@@ -2558,10 +2558,9 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     // Cannot truncate a non hdfs table.
     AnalysisError("truncate table functional.alltypes_view",
         "TRUNCATE TABLE not supported on non-HDFS table: functional.alltypes_view");
-    // Cannot TRUNCATE for PAIMON tables.
-    AnalysisError("truncate table functional_parquet.paimon_partitioned",
-        "TRUNCATE TABLE not supported on non-HDFS table: " +
-            "functional_parquet.paimon_partitioned");
+    // PAIMON tables can be truncated.
+    AnalyzesOk("truncate table functional_parquet.paimon_partitioned");
+    AnalyzesOk("truncate table if exists functional_parquet.paimon_pk_mor");
   }
 
   @Test
