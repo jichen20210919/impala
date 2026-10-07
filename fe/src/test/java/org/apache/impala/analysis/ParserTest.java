@@ -677,10 +677,20 @@ public class ParserTest extends FrontendTestBase {
       ParserError("select * from a for system_version as of 34 + 34" + alias);
       ParserError("select * from a for system_version as of b" + alias);
       ParserError("select * from a for system_version as of b + 4" + alias);
+      // 'system_version between' only takes numeric literals
+      ParsesOk("select * from a for system_version between 1 and 3" + alias);
+      ParserError("select * from a for system_version between -1 and 3" + alias);
+      ParserError("select * from a for system_version between 1 and '3'" + alias);
+      ParserError("select * from a for system_version between 1 + 1 and 3" + alias);
+      ParserError("select * from a for system_version between b and 3" + alias);
     }
 
     ParserError("select * from t for system_time as of");
     ParserError("select * from t for system_version as of");
+    ParserError("select * from t for system_version between");
+    ParserError("select * from t for system_version between 1");
+    ParserError("select * from t for system_version between 1 and");
+    ParserError("select * from t for system_time between 1 and 3");
   }
 
   @Test

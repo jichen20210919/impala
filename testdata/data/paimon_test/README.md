@@ -127,6 +127,10 @@ It has several commits that update and delete keys.
 ## paimon_pk_dv
 Primary key table (id) with 'deletion-vectors.enabled'='true', with an update and a
 delete.
+## paimon_pk_changelog
+Primary key table (id) with 'changelog-producer'='lookup', with an update and a
+delete, so its changelog contains '+I', '-U', '+U' and '-D' rows. It is used to test
+incremental reads (FOR SYSTEM_VERSION BETWEEN).
 ## paimon_append_dv
 Append table with 'deletion-vectors.enabled'='true'. Rows with id 2 and 4 are
 deleted through a deletion vector.
@@ -135,7 +139,7 @@ Table whose schema changed between writes: column 'added' was added, 'old_name' 
 renamed to 'new_name', 'small_value' was widened from int to bigint, and 'dropped'
 was dropped. Data files are written with schema-0 and schema-4.
 
-The four tables above are generated with Spark 3.5 and paimon-spark using a Paimon
+The five tables above are generated with Spark 3.5 and paimon-spark using a Paimon
 filesystem catalog:
 ```
 spark-sql \
@@ -162,6 +166,12 @@ INSERT INTO paimon_pk_dv VALUES
   (1, 'a', 10), (2, 'b', 20), (3, 'c', 30), (4, 'd', 40);
 INSERT INTO paimon_pk_dv VALUES (2, 'b2', 200), (5, 'e', 50);
 DELETE FROM paimon_pk_dv WHERE id = 3;
+
+CREATE TABLE paimon_pk_changelog (id INT, name STRING, amount BIGINT)
+TBLPROPERTIES ('primary-key' = 'id', 'bucket' = '1', 'changelog-producer' = 'lookup');
+INSERT INTO paimon_pk_changelog VALUES (1, 'a', 10), (2, 'b', 20), (3, 'c', 30);
+INSERT INTO paimon_pk_changelog VALUES (2, 'b2', 200), (4, 'd', 40);
+DELETE FROM paimon_pk_changelog WHERE id = 3;
 
 CREATE TABLE paimon_append_dv (id INT, name STRING)
 TBLPROPERTIES ('deletion-vectors.enabled' = 'true');

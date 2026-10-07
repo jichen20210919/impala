@@ -1855,6 +1855,16 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks paimon scans of the changes between two snapshots with
+   * FOR SYSTEM_VERSION BETWEEN.
+   */
+  @Test
+  public void testPaimonIncremental() {
+    runPlannerTestFile("paimon-incremental", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks the exchanges and the sink of INSERT statements into paimon tables.
    */
   @Test
