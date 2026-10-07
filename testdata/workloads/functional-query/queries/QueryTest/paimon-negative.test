@@ -28,84 +28,79 @@ CREATE TABLE paimon_test_ctas LIKE functional_parquet.paimon_non_partitioned;
 AnalysisException: CREATE TABLE LIKE is not supported for PAIMON tables.
 ====
 ---- QUERY
-ALTER TABLE paimon_test ADD COLUMN event_time TIMESTAMP
+ALTER TABLE paimon_test REPLACE COLUMNS (level STRING)
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
-====
----- QUERY
-ALTER TABLE paimon_test ADD COLUMN event_time TIMESTAMP
----- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
-====
----- QUERY
-ALTER TABLE paimon_test ADD COLUMNS (event_time TIMESTAMP, event_type STRING)
----- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
-====
----- QUERY
-ALTER TABLE paimon_test DROP COLUMN event_time
----- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
-====
----- QUERY
-ALTER TABLE paimon_test CHANGE COLUMN old_column new_column STRING
----- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
-====
----- QUERY
-ALTER TABLE paimon_test SET TBLPROPERTIES ('key'='value')
----- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
-====
----- QUERY
-ALTER TABLE paimon_test UNSET TBLPROPERTIES ('key')
----- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE REPLACE COLUMNS not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test SET FILEFORMAT PARQUET
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE SET FILEFORMAT not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test SET LOCATION '/new/location/path'
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE SET LOCATION not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test RECOVER PARTITIONS
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE RECOVER PARTITIONS not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test ADD PARTITION (dt='2023-01-01')
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test DROP PARTITION (dt='2023-01-01')
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE DROP PARTITION not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test PARTITION (dt='2023-01-01') SET FILEFORMAT TEXTFILE
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE SET FILEFORMAT not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test PARTITION (dt='2023-01-01') SET LOCATION '/specific/partition/path'
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE SET LOCATION not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test SET CACHED IN 'pool_name'
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE SET CACHED not allowed on PAIMON table: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test SET UNCACHED
 ---- CATCH
-AnalysisException: ALTER TABLE not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE SET UNCACHED not allowed on PAIMON table: $DATABASE.paimon_test
+====
+---- QUERY
+ALTER TABLE paimon_test SORT BY (level)
+---- CATCH
+AnalysisException: ALTER TABLE SORT BY not allowed on PAIMON table: $DATABASE.paimon_test
+====
+---- QUERY
+ALTER TABLE paimon_test SET TBLPROPERTIES ('primary-key'='level')
+---- CATCH
+AnalysisException: Changing the 'primary-key' table property is not supported for Paimon table.
+====
+---- QUERY
+ALTER TABLE paimon_test UNSET TBLPROPERTIES ('path')
+---- CATCH
+AnalysisException: Changing the 'path' table property is not supported for Paimon table.
+====
+---- QUERY
+ALTER TABLE paimon_test SET SERDEPROPERTIES ('k'='v')
+---- CATCH
+AnalysisException: SERDEPROPERTIES are not supported for Paimon tables.
+====
+---- QUERY
+ALTER TABLE paimon_test CHANGE COLUMN level level INT
+---- CATCH
+AnalysisException: Cannot change the type of column 'level' from STRING to INT in a Paimon table. Only widening of integer, FLOAT, DECIMAL, CHAR and VARCHAR types is supported.
 ====
 ---- QUERY
 COMPUTE STATS paimon_test;

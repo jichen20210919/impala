@@ -1,0 +1,256 @@
+====
+---- QUERY
+CREATE TABLE append_tbl (
+  id INT,
+  name STRING,
+  small_val SMALLINT,
+  f FLOAT,
+  d DECIMAL(5,2),
+  vc VARCHAR(5)
+)
+STORED AS PAIMON;
+INSERT INTO append_tbl VALUES
+  (1, 'a', 10, 1.5, 1.25, CAST('v1' AS VARCHAR(5))),
+  (2, 'b', 20, 2.5, 2.50, CAST('v2' AS VARCHAR(5)));
+---- RUNTIME_PROFILE
+NumModifiedRows: 2
+====
+---- QUERY
+ALTER TABLE append_tbl ADD COLUMNS (new_int INT COMMENT 'added', new_str STRING);
+---- RESULTS
+'Column(s) have been added.'
+====
+---- QUERY
+# Rows written before ADD COLUMNS return NULL for the new columns.
+INSERT INTO append_tbl VALUES
+  (3, 'c', 30, 3.5, 3.75, CAST('v3' AS VARCHAR(5)), 300, 'x');
+SELECT id, name, new_int, new_str FROM append_tbl ORDER BY id;
+---- RESULTS
+1,'a',NULL,'NULL'
+2,'b',NULL,'NULL'
+3,'c',300,'x'
+---- TYPES
+INT, STRING, INT, STRING
+====
+---- QUERY
+ALTER TABLE append_tbl ADD IF NOT EXISTS COLUMNS (new_int INT, new_bool BOOLEAN);
+SELECT id, new_int, new_bool FROM append_tbl ORDER BY id;
+---- RESULTS
+1,NULL,NULL
+2,NULL,NULL
+3,300,NULL
+---- TYPES
+INT, INT, BOOLEAN
+====
+---- QUERY
+ALTER TABLE append_tbl ADD COLUMN new_int INT;
+---- CATCH
+AnalysisException: Column already exists: new_int
+====
+---- QUERY
+ALTER TABLE append_tbl DROP COLUMN new_bool;
+---- RESULTS
+'Column has been dropped.'
+====
+---- QUERY
+ALTER TABLE append_tbl DROP COLUMN new_str;
+SELECT * FROM append_tbl ORDER BY id;
+---- RESULTS
+1,'a',10,1.5,1.25,'v1',NULL
+2,'b',20,2.5,2.50,'v2',NULL
+3,'c',30,3.5,3.75,'v3',300
+---- TYPES
+INT, STRING, SMALLINT, FLOAT, DECIMAL, VARCHAR, INT
+====
+---- QUERY
+# Renaming a column keeps its data.
+ALTER TABLE append_tbl CHANGE COLUMN name full_name STRING COMMENT 'renamed';
+---- RESULTS
+'Column has been altered.'
+====
+---- QUERY
+SELECT id, full_name FROM append_tbl ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+SELECT name FROM append_tbl;
+---- CATCH
+AnalysisException: Could not resolve column/field reference: 'name'
+====
+---- QUERY
+# Widening type changes. Old data files are read with the new types.
+ALTER TABLE append_tbl CHANGE COLUMN small_val small_val BIGINT;
+ALTER TABLE append_tbl CHANGE COLUMN f f DOUBLE;
+ALTER TABLE append_tbl CHANGE COLUMN d d DECIMAL(10,2);
+ALTER TABLE append_tbl CHANGE COLUMN vc vc STRING;
+INSERT INTO append_tbl VALUES (4, 'd', 4000000000, 4.25, 12345678.99, 'long string', 400);
+SELECT * FROM append_tbl ORDER BY id;
+---- RESULTS
+1,'a',10,1.5,1.25,'v1',NULL
+2,'b',20,2.5,2.50,'v2',NULL
+3,'c',30,3.5,3.75,'v3',300
+4,'d',4000000000,4.25,12345678.99,'long string',400
+---- TYPES
+INT, STRING, BIGINT, DOUBLE, DECIMAL, STRING, INT
+====
+---- QUERY
+ALTER TABLE append_tbl CHANGE COLUMN small_val small_val INT;
+---- CATCH
+AnalysisException: Cannot change the type of column 'small_val' from BIGINT to INT in a Paimon table.
+====
+---- QUERY
+ALTER TABLE append_tbl ALTER COLUMN id SET COMMENT 'the id';
+DESCRIBE append_tbl;
+---- RESULTS
+'id','int','the id'
+'full_name','string','renamed'
+'small_val','bigint',''
+'f','double',''
+'d','decimal(10,2)',''
+'vc','string',''
+'new_int','int','added'
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+# Paimon options are committed to the Paimon schema.
+ALTER TABLE append_tbl SET TBLPROPERTIES (
+  'snapshot.num-retained.max'='20', 'comment'='table comment');
+---- RESULTS
+'Updated table.'
+====
+---- QUERY
+SELECT * FROM $DATABASE.append_tbl.`options` WHERE key = 'snapshot.num-retained.max';
+---- RESULTS
+'snapshot.num-retained.max','20'
+---- TYPES
+STRING, STRING
+====
+---- QUERY
+DESCRIBE FORMATTED append_tbl;
+---- RESULTS: VERIFY_IS_SUBSET
+'','comment             ','table comment       '
+'','snapshot.num-retained.max','20                  '
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+ALTER TABLE append_tbl UNSET TBLPROPERTIES ('snapshot.num-retained.max', 'comment');
+SELECT count(*) FROM $DATABASE.append_tbl.`options` WHERE key = 'snapshot.num-retained.max';
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+DESCRIBE FORMATTED append_tbl;
+---- RESULTS: VERIFY_IS_NOT_IN
+'','comment             ','table comment       '
+'','snapshot.num-retained.max','20                  '
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+ALTER TABLE append_tbl UNSET TBLPROPERTIES ('snapshot.num-retained.max');
+---- CATCH
+Please use the following syntax if not sure whether the property existed or not
+====
+---- QUERY
+ALTER TABLE append_tbl UNSET TBLPROPERTIES IF EXISTS ('snapshot.num-retained.max');
+---- RESULTS
+'Updated table.'
+====
+---- QUERY
+# Invalid option values are rejected by Paimon.
+ALTER TABLE append_tbl SET TBLPROPERTIES ('snapshot.num-retained.max'='abc');
+---- CATCH
+Failed to ALTER Paimon table
+====
+---- QUERY
+CREATE TABLE part_tbl (
+  id INT,
+  name STRING
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO part_tbl PARTITION (dt='2024-01-01') VALUES (1, 'a'), (2, 'b');
+ALTER TABLE part_tbl ADD COLUMN amount DECIMAL(10,2);
+ALTER TABLE part_tbl CHANGE COLUMN name label STRING;
+INSERT INTO part_tbl PARTITION (dt='2024-01-02') VALUES (3, 'c', 3.30);
+SELECT id, label, amount, dt FROM part_tbl ORDER BY id;
+---- RESULTS
+1,'a',NULL,'2024-01-01'
+2,'b',NULL,'2024-01-01'
+3,'c',3.30,'2024-01-02'
+---- TYPES
+INT, STRING, DECIMAL, STRING
+====
+---- QUERY
+SELECT id, label FROM part_tbl WHERE dt = '2024-01-02';
+---- RESULTS
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+ALTER TABLE part_tbl DROP COLUMN dt;
+---- CATCH
+AnalysisException: Cannot drop partition column: dt
+====
+---- QUERY
+ALTER TABLE part_tbl CHANGE COLUMN dt dt2 STRING;
+---- CATCH
+AnalysisException: Cannot modify partition column: dt
+====
+---- QUERY
+CREATE TABLE pk_tbl (
+  id INT,
+  name STRING,
+  qty INT,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO pk_tbl VALUES (1, 'a', 10), (2, 'b', 20);
+ALTER TABLE pk_tbl ADD COLUMN note STRING;
+ALTER TABLE pk_tbl CHANGE COLUMN qty qty BIGINT;
+INSERT INTO pk_tbl VALUES (2, 'bb', 22, 'updated'), (3, 'c', 30, 'new');
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+1,'a',10,'NULL'
+2,'bb',22,'updated'
+3,'c',30,'new'
+---- TYPES
+INT, STRING, BIGINT, STRING
+====
+---- QUERY
+ALTER TABLE pk_tbl DROP COLUMN name;
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+1,10,'NULL'
+2,22,'updated'
+3,30,'new'
+---- TYPES
+INT, BIGINT, STRING
+====
+---- QUERY
+ALTER TABLE pk_tbl DROP COLUMN id;
+---- CATCH
+AnalysisException: Cannot drop primary key column: id
+====
+---- QUERY
+ALTER TABLE pk_tbl CHANGE COLUMN id new_id INT;
+---- CATCH
+AnalysisException: Cannot rename or change the type of primary key column: id
+====
+---- QUERY
+# Switching a fixed bucket table to dynamic bucket mode is rejected by Paimon.
+ALTER TABLE pk_tbl SET TBLPROPERTIES ('bucket'='-1');
+---- CATCH
+Failed to ALTER Paimon table
+====

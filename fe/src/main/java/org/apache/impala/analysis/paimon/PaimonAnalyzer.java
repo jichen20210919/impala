@@ -19,6 +19,7 @@
 package org.apache.impala.analysis.paimon;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
 
 import org.apache.impala.analysis.AnalysisUtils;
@@ -27,11 +28,16 @@ import org.apache.impala.analysis.ColumnDef;
 import org.apache.impala.analysis.CreateTableStmt;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.NullLiteral;
+import org.apache.impala.analysis.PartitionSet;
 import org.apache.impala.analysis.ShowStatsStmt;
 import org.apache.impala.analysis.SlotRef;
+import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.HdfsFileFormat;
+import org.apache.impala.catalog.PrimitiveType;
+import org.apache.impala.catalog.ScalarType;
 import org.apache.impala.catalog.Table;
+import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonImpalaTypeUtils;
 import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
@@ -41,13 +47,16 @@ import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TBucketType;
 import org.apache.impala.thrift.TPaimonCatalog;
 import org.apache.impala.thrift.TShowStatsParams;
+import org.apache.impala.thrift.TTablePropertyType;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.options.OptionsUtils;
 import org.apache.paimon.table.FileStoreTable;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 /**
  * Paimon analyzer utils to perform paimon-related analyze tasks.
@@ -150,6 +159,132 @@ public class PaimonAnalyzer {
           "are supported", e.toSql(), e.getType().toSql()));
     }
   }
+
+  /**
+   * Check that 'table' is a Paimon table whose schema and options ALTER TABLE can change.
+   */
+  public static void analyzeAlterTableTarget(FePaimonTable table)
+      throws AnalysisException {
+    if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
+        || table instanceof PaimonIncrementalTable) {
+      throw new AnalysisException(String.format(
+          "ALTER TABLE not allowed on Paimon system or time travel table: %s",
+          table.getFullName()));
+    }
+    if (PaimonWriteUtil.getFileStoreTable(table) == null) {
+      throw new AnalysisException(String.format(
+          "ALTER TABLE not allowed on Paimon table %s: not a file store table",
+          table.getFullName()));
+    }
+  }
+
+  /**
+   * Check a column added by ALTER TABLE ADD COLUMNS.
+   */
+  public static void analyzeAlterTableAddColumn(ColumnDef col) throws AnalysisException {
+    throwIfColumnTypeIsNotSupported(col);
+  }
+
+  /**
+   * Check that column 'colName' can be dropped by ALTER TABLE DROP COLUMN.
+   */
+  public static void analyzeAlterTableDropColumn(FePaimonTable table, String colName)
+      throws AnalysisException {
+    if (isPrimaryKeyColumn(table, colName)) {
+      throw new AnalysisException("Cannot drop primary key column: " + colName);
+    }
+  }
+
+  /**
+   * Check ALTER TABLE CHANGE COLUMN / ALTER COLUMN SET of column 'oldCol' to 'newCol'.
+   * Primary key columns can only change their comment, other columns can also be
+   * renamed and widened to a type that the Paimon readers convert without loss.
+   */
+  public static void analyzeAlterTableChangeColumn(FePaimonTable table, Column oldCol,
+      ColumnDef newCol) throws AnalysisException {
+    throwIfColumnTypeIsNotSupported(newCol);
+    String oldName = oldCol.getName();
+    boolean renamed = !oldName.equalsIgnoreCase(newCol.getColName());
+    boolean retyped = !oldCol.getType().equals(newCol.getType());
+    if ((renamed || retyped) && isPrimaryKeyColumn(table, oldName)) {
+      throw new AnalysisException(String.format(
+          "Cannot rename or change the type of primary key column: %s", oldName));
+    }
+    if (retyped && !isAllowedTypeChange(oldCol.getType(), newCol.getType())) {
+      throw new AnalysisException(String.format(
+          "Cannot change the type of column '%s' from %s to %s in a Paimon table. " +
+          "Only widening of integer, FLOAT, DECIMAL, CHAR and VARCHAR types is " +
+          "supported.", oldName, oldCol.getType().toSql(), newCol.getType().toSql()));
+    }
+  }
+
+  /**
+   * Check the table property keys set or unset by ALTER TABLE SET/UNSET TBLPROPERTIES.
+   * 'props' holds the new values for SET and is null for UNSET.
+   */
+  public static void analyzeAlterTableProperties(Collection<String> keys,
+      @Nullable Map<String, String> props, PartitionSet partitionSet,
+      TTablePropertyType target) throws AnalysisException {
+    if (partitionSet != null) {
+      throw new AnalysisException(
+          "Partition clause is not supported for ALTER TABLE on Paimon tables.");
+    }
+    if (target != TTablePropertyType.TBL_PROPERTY) {
+      throw new AnalysisException(
+          "SERDEPROPERTIES are not supported for Paimon tables.");
+    }
+    for (String key : keys) {
+      if (PaimonUtil.ALTER_PROTECTED_PROPERTIES.contains(key)) {
+        throw new AnalysisException(String.format(
+            "Changing the '%s' table property is not supported for Paimon table.", key));
+      }
+    }
+    if (props != null && Boolean.parseBoolean(
+        props.get(Table.TBL_PROP_EXTERNAL_TABLE_PURGE))) {
+      throw new AnalysisException(String.format(
+          "Table property '%s' cannot be set to true for Paimon tables.",
+          Table.TBL_PROP_EXTERNAL_TABLE_PURGE));
+    }
+  }
+
+  private static boolean isPrimaryKeyColumn(FePaimonTable table, String colName) {
+    for (String pk : table.getPaimonApiTable().primaryKeys()) {
+      if (pk.equalsIgnoreCase(colName)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a column of type 'from' can be changed to type 'to': integer
+   * widening, FLOAT to DOUBLE, DECIMAL precision increase with the same scale, and
+   * CHAR/VARCHAR to a VARCHAR that is not shorter or to STRING.
+   */
+  public static boolean isAllowedTypeChange(Type from, Type to) {
+    if (from.equals(to)) return true;
+    if (!from.isScalarType() || !to.isScalarType()) return false;
+    PrimitiveType f = from.getPrimitiveType();
+    PrimitiveType t = to.getPrimitiveType();
+    if (from.isIntegerType() && to.isIntegerType()) {
+      return INTEGER_WIDTHS.indexOf(f) <= INTEGER_WIDTHS.indexOf(t);
+    }
+    if (f == PrimitiveType.FLOAT) return t == PrimitiveType.DOUBLE;
+    if (f == PrimitiveType.DECIMAL && t == PrimitiveType.DECIMAL) {
+      ScalarType fd = (ScalarType) from;
+      ScalarType td = (ScalarType) to;
+      return fd.decimalScale() == td.decimalScale()
+          && fd.decimalPrecision() <= td.decimalPrecision();
+    }
+    if (f == PrimitiveType.CHAR || f == PrimitiveType.VARCHAR) {
+      if (t == PrimitiveType.STRING) return true;
+      return t == PrimitiveType.VARCHAR
+          && ((ScalarType) from).getLength() <= ((ScalarType) to).getLength();
+    }
+    return false;
+  }
+
+  private static final List<PrimitiveType> INTEGER_WIDTHS = ImmutableList.of(
+      PrimitiveType.TINYINT, PrimitiveType.SMALLINT, PrimitiveType.INT,
+      PrimitiveType.BIGINT);
 
   /**
    *  Setup paimon related property.

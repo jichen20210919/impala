@@ -19,12 +19,14 @@ package org.apache.impala.analysis;
 
 import org.apache.hadoop.hive.metastore.api.hive_metastoreConstants;
 import org.apache.hadoop.hive.serde2.avro.AvroSerdeUtils;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.DataSourceTable;
 import org.apache.impala.catalog.FeDataSourceTable;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.IcebergTable;
 import org.apache.impala.catalog.KuduTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TAlterTableParams;
 import org.apache.impala.thrift.TAlterTableUnSetTblPropertiesParams;
@@ -102,6 +104,9 @@ public class AlterTableUnSetTblProperties extends AlterTableStmt {
       analyzeIcebergTable(analyzer);
     } else if (getTargetTable() instanceof FeDataSourceTable) {
       analyzeDataSourceTable(analyzer);
+    } else if (getTargetTable() instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableProperties(tblPropertyKeys_, null, partitionSet_,
+          targetProperty_);
     }
 
     // Unsetting avro.schema.url or avro.schema.literal are not allowed to
