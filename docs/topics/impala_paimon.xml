@@ -434,11 +434,24 @@ ALTER TABLE paimon_tbl UNSET TBLPROPERTIES [IF EXISTS] ('key', ...);
         identified by their path in the catalog.
       </p>
       <p>
+        <codeph>ALTER TABLE paimon_tbl DROP [IF EXISTS] PARTITION (spec)</codeph> removes
+        the rows of the matching partitions by committing a new Paimon snapshot. The
+        partition spec is a list of <codeph>col = literal</codeph> and <codeph>col IS
+        NULL</codeph> predicates on partition columns, and it can specify only some of
+        the partition columns to drop all matching partitions:
+        <codeblock>
+ALTER TABLE paimon_tbl DROP PARTITION (dt='2024-01-01', hh=1);
+ALTER TABLE paimon_tbl DROP PARTITION (dt='2024-01-01');
+ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
+        </codeblock>
+        <codeph>PURGE</codeph> is not supported. The data files are removed when the
+        snapshots that reference them expire.
+      </p>
+      <p>
         Other <codeph>ALTER TABLE</codeph> statements, such as <codeph>REPLACE
-        COLUMNS</codeph>, <codeph>ADD PARTITION</codeph>, <codeph>DROP PARTITION</codeph>,
-        <codeph>SET LOCATION</codeph>, <codeph>SET FILEFORMAT</codeph>, <codeph>SET
-        SERDEPROPERTIES</codeph> and statements with a <codeph>PARTITION</codeph> clause,
-        are not supported. <codeph>ALTER TABLE</codeph> is also not supported on metadata
+        COLUMNS</codeph>, <codeph>ADD PARTITION</codeph>, <codeph>SET LOCATION</codeph>,
+        <codeph>SET FILEFORMAT</codeph>, <codeph>SET SERDEPROPERTIES</codeph> and other
+        statements with a <codeph>PARTITION</codeph> clause, are not supported. <codeph>ALTER TABLE</codeph> is also not supported on metadata
         tables.
       </p>
     </conbody>

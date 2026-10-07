@@ -21,16 +21,20 @@ import com.google.common.base.Preconditions;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import org.apache.iceberg.FileScanTask;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TAlterTableDropPartitionParams;
 import org.apache.impala.thrift.TAlterTableParams;
 import org.apache.impala.thrift.TAlterTableType;
 import org.apache.impala.thrift.TIcebergDropPartitionRequest;
+import org.apache.impala.thrift.TPartitionKeyValue;
 import org.apache.impala.util.IcebergUtil;
 
 /**
@@ -50,6 +54,9 @@ public class AlterTableDropPartitionStmt extends AlterTableStmt {
 
   // Statistics for selected Iceberg partitions
   private long numberOfIcebergPartitions_;
+
+  // Full specs of the Paimon partitions to drop, keyed by Paimon field names.
+  private List<Map<String, String>> paimonPartitions_;
 
   public AlterTableDropPartitionStmt(TableName tableName,
       PartitionSet partitionSet, boolean ifExists, boolean purgePartition) {
@@ -95,6 +102,17 @@ public class AlterTableDropPartitionStmt extends AlterTableStmt {
       request.num_partitions = numberOfIcebergPartitions_;
       dropPartParams.setIceberg_drop_partition_request(request);
       dropPartParams.setPartition_set(Collections.emptyList());
+    } else if (table_ instanceof FePaimonTable) {
+      dropPartParams.setIf_exists(ifExists_);
+      List<List<TPartitionKeyValue>> partitionSet = new ArrayList<>();
+      for (Map<String, String> spec : paimonPartitions_) {
+        List<TPartitionKeyValue> keyValues = new ArrayList<>();
+        for (Map.Entry<String, String> entry : spec.entrySet()) {
+          keyValues.add(new TPartitionKeyValue(entry.getKey(), entry.getValue()));
+        }
+        partitionSet.add(keyValues);
+      }
+      dropPartParams.setPartition_set(partitionSet);
     } else {
       dropPartParams.setPartition_set(partitionSet_.toThrift());
     }
@@ -108,6 +126,15 @@ public class AlterTableDropPartitionStmt extends AlterTableStmt {
     if (table instanceof FeKuduTable) {
       throw new AnalysisException("ALTER TABLE DROP PARTITION is not supported for " +
           "Kudu tables: " + partitionSet_.toSql());
+    }
+    if (table instanceof FePaimonTable) {
+      if (purgePartition_) {
+        throw new AnalysisException(
+            "Partition purge is not supported for Paimon tables");
+      }
+      paimonPartitions_ = PaimonAnalyzer.analyzeDropPartition(analyzer,
+          (FePaimonTable) table, partitionSet_.getPartitionExprs(), ifExists_);
+      return;
     }
     if (!ifExists_) partitionSet_.setPartitionShouldExist();
     partitionSet_.setPrivilegeRequirement(Privilege.ALTER);
