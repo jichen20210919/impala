@@ -632,6 +632,10 @@ public class ImpalaExprConverter {
       throw new ImpalaRuntimeException(
           "can't push down predicate on nested field " + expr.toSql());
     }
+    if (slotRef.getDesc().isVirtualColumn()) {
+      throw new ImpalaRuntimeException(
+          "can't push down predicate on virtual column " + expr.toSql());
+    }
     return slotRef;
   }
 

@@ -65,6 +65,8 @@ public class PaimonJniScanner implements AutoCloseable {
   private PaimonJniReadFilter readFilters_;
   // Paimon schema after projection.
   private RowType projectedSchema_;
+  // Whether the batches start with the row kind of each row.
+  private boolean readRowKind_ = false;
   // Paimon data record iterator.
   private RecordReaderIterator<InternalRow> iterator_;
   // batch size;
@@ -113,6 +115,7 @@ public class PaimonJniScanner implements AutoCloseable {
     } else {
       readFilters_ = PaimonJniReadFilter.empty();
     }
+    readRowKind_ = paimonJniScanParam.isRead_row_kind();
     // get batch size
     batchSize_ = paimonJniScanParam.getBatch_size();
     if (batchSize_ <= 0) { batchSize_ = DEFAULT_ROWBATCH_SIZE; }
@@ -143,7 +146,7 @@ public class PaimonJniScanner implements AutoCloseable {
     // methods.
     JniUtil.setContextClassLoaderForThisThread(this.getClass().getClassLoader());
     writer_ = new PaimonArrowFormatNativeWriter(
-        projectedSchema_, batchSize_, false, bufferAllocator_);
+        projectedSchema_, batchSize_, false, bufferAllocator_, readRowKind_);
     // Create and scan the metadata table. A failure must surface to the backend;
     // a null iterator would fail later as a generic NPE.
     initReader();

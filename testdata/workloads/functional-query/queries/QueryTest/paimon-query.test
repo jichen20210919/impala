@@ -184,6 +184,69 @@ select id, struct_val.bool_col, struct_val.string_col from functional_parquet.al
 INT,BOOLEAN,STRING
 ====
 ---- QUERY
+# ROW__KIND of a primary key table. Merged reads drop deleted rows.
+select row__kind, count(*) from functional_parquet.paimon_pk_mor group by row__kind
+---- RESULTS
+'+I',5
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+# ROW__KIND together with table columns.
+select id, row__kind from functional_parquet.paimon_pk_mor order by id limit 3
+---- RESULTS
+1,'+I'
+2,'+I'
+4,'+I'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# ROW__KIND of a partitioned append table.
+select row__kind, count(*) from functional_parquet.paimon_partitioned group by row__kind
+---- RESULTS
+'+I',452
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+# Predicates on ROW__KIND are evaluated by Impala.
+select count(*) from functional_parquet.paimon_pk_mor where row__kind = '+I'
+union all
+select count(*) from functional_parquet.paimon_pk_mor where row__kind != '+I'
+---- RESULTS
+5
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# ROW__KIND with deletion vectors.
+select row__kind, count(*) from functional_parquet.paimon_pk_dv group by row__kind
+---- RESULTS
+'+I',4
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+# ROW__KIND with nested fields.
+select row__kind, struct_val.int_col from functional_parquet.alltypes_structs_paimon
+order by id limit 2
+---- RESULTS
+'+I',0
+'+I',1
+---- TYPES
+STRING, INT
+====
+---- QUERY
+# ROW__KIND is not part of SELECT *.
+select * from functional_parquet.paimon_pk_mor order by id limit 1
+---- RESULTS
+1,'a',1.10,0
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
 select INPUT__FILE__NAME from functional_parquet.alltypes_structs_paimon where year=2009 and month=1 and id > 300
 ---- CATCH
 AnalysisException: Could not resolve column/field reference: 'input__file__name'

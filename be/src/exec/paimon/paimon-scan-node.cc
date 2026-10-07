@@ -27,16 +27,28 @@
 #include "gen-cpp/PaimonObjects_types.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-filter.inline.h"
+#include "gutil/strings/substitute.h"
 #include "runtime/runtime-state.h"
+#include "runtime/string-value.inline.h"
 #include "runtime/tuple-row.h"
 #include "util/runtime-profile-counters.h"
 
+#include <arrow/array.h>
 #include <arrow/c/bridge.h>
+#include <boost/algorithm/string/predicate.hpp>
 #include <glog/logging.h>
 
 #include "common/names.h"
 
 namespace impala {
+
+/// Name of the row kind column that holds the row kind of each record. The JNI scanner
+/// may lower case it, so it is compared case insensitively.
+static const char* VALUE_KIND_COLUMN = "_VALUE_KIND";
+
+/// Values of ROW__KIND, indexed by the Paimon row kind byte value.
+constexpr int NUM_ROW_KINDS = 4;
+static const char* ROW_KIND_NAMES[NUM_ROW_KINDS] = {"+I", "-U", "+U", "-D"};
 
 PaimonScanNode::PaimonScanNode(
     ObjectPool* pool, const PaimonScanPlanNode& pnode, const DescriptorTbl& descs)
@@ -114,14 +126,64 @@ Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
       return Status(import_result.status().message());
     }
     paimon_arrow_record_batch_holder_ = import_result.ValueUnsafe();
+    RETURN_IF_ERROR(ExtractRowKind());
     RETURN_IF_ERROR(scanner_->NormalizeBatch(&paimon_arrow_record_batch_holder_));
     DCHECK_EQ(row_count, paimon_arrow_record_batch_holder_->num_rows());
   } else {
     /// No more batches to fetch.
     paimon_arrow_record_batch_holder_ = nullptr;
+    row_kind_array_ = nullptr;
   }
 
   *is_empty_batch = row_count == 0;
+  return Status::OK();
+}
+
+Status PaimonScanNode::ExtractRowKind() {
+  row_kind_array_ = nullptr;
+  if (!scanner_->read_row_kind()) return Status::OK();
+  const std::shared_ptr<arrow::RecordBatch>& batch = paimon_arrow_record_batch_holder_;
+  if (batch->num_columns() == 0
+      || !boost::iequals(batch->column_name(0), VALUE_KIND_COLUMN)) {
+    return Status(Substitute("Paimon batch for table $0 should start with a row kind "
+        "column '$1'", table_name_, VALUE_KIND_COLUMN));
+  }
+  if (batch->column(0)->type_id() != arrow::Type::INT8) {
+    return Status(Substitute("Paimon batch for table $0 should start with an INT8 row "
+        "kind column '$1', got Arrow type $2", table_name_, VALUE_KIND_COLUMN,
+        batch->column(0)->type()->ToString()));
+  }
+  row_kind_array_ = batch->column(0);
+  // Strip the column so that ArrowToTupleConverter only sees table columns.
+  auto remove_result = batch->RemoveColumn(0);
+  if (!remove_result.ok()) return Status(remove_result.status().message());
+  paimon_arrow_record_batch_holder_ = remove_result.ValueUnsafe();
+  return Status::OK();
+}
+
+Status PaimonScanNode::WriteRowKindSlots(
+    int64_t start_row, int num_rows, uint8_t* tuple_mem) {
+  DCHECK(row_kind_array_ != nullptr);
+  DCHECK_EQ(row_kind_array_->type_id(), arrow::Type::INT8);
+  const int8_t* values =
+      static_cast<const arrow::Int8Array&>(*row_kind_array_).raw_values();
+  const int tuple_size = tuple_desc_->byte_size();
+  for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
+    if (slot_desc->virtual_column_type() != TVirtualColumnType::PAIMON_ROW_KIND) {
+      continue;
+    }
+    DCHECK_EQ(slot_desc->type().type, TYPE_STRING);
+    for (int i = 0; i < num_rows; ++i) {
+      const int8_t kind = values[start_row + i];
+      if (UNLIKELY(kind < 0 || kind >= NUM_ROW_KINDS)) {
+        return Status(Substitute("Invalid Paimon row kind $0", static_cast<int>(kind)));
+      }
+      Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+      // The values are stored inline, so the tuple doesn't point to static memory.
+      *reinterpret_cast<StringValue*>(tuple->GetSlot(slot_desc->tuple_offset())) =
+          StringValue::MakeSmallStringFrom(StringValue(ROW_KIND_NAMES[kind]));
+    }
+  }
   return Status::OK();
 }
 
@@ -149,6 +211,10 @@ Status PaimonScanNode::FillScratchBatch(RuntimeState* state, bool* eos) {
   RETURN_IF_ERROR(arrow_converter_->Convert(*paimon_arrow_record_batch_holder_,
       arrow_batch_row_idx_, end_row_idx, scratch_batch_->tuple_mem,
       &scratch_batch_->aux_mem_pool));
+  if (row_kind_array_ != nullptr) {
+    RETURN_IF_ERROR(
+        WriteRowKindSlots(arrow_batch_row_idx_, num_rows, scratch_batch_->tuple_mem));
+  }
 
   arrow_batch_row_idx_ = end_row_idx;
   scratch_batch_->num_tuples = num_rows;
