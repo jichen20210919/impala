@@ -386,6 +386,43 @@ DROP TABLE test_create_managed_bucket_paimon_table;
     </conbody>
   </concept>
 
+  <concept id="paimon_incremental">
+    <title>Incremental reads of Paimon tables</title>
+    <conbody>
+      <p>
+        The <codeph>FOR SYSTEM_VERSION BETWEEN <varname>start</varname> AND
+        <varname>end</varname></codeph> clause reads the changes committed by the snapshots
+        after snapshot <varname>start</varname> (exclusive) up to snapshot
+        <varname>end</varname> (inclusive). The bounds are snapshot ids, and
+        <varname>start</varname> must be less than <varname>end</varname>. The snapshot
+        ids are listed by the <codeph>snapshots</codeph> metadata table. To read the changes
+        from the first snapshot, use the id right before the earliest snapshot, e.g. 0.
+        The columns are resolved against the schema of the <varname>end</varname> snapshot.
+        <codeblock>
+SELECT ROW__KIND, * FROM paimon_tbl FOR SYSTEM_VERSION BETWEEN 2 AND 4;
+SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
+        </codeblock>
+      </p>
+      <p>
+        The rows are changelog rows: the <codeph>ROW__KIND</codeph> virtual column returns
+        <codeph>+I</codeph> for inserted rows, <codeph>-U</codeph> and <codeph>+U</codeph>
+        for the old and new values of updated rows, and <codeph>-D</codeph> for deleted
+        rows. If the table has a <codeph>changelog-producer</codeph> (for example
+        <codeph>lookup</codeph>), its changelog files are read. Otherwise the newly written
+        data files are read, so updates of primary key tables are returned as
+        <codeph>+I</codeph> rows without the old values. Primary key tables with deletion
+        vectors require a <codeph>changelog-producer</codeph> to be read incrementally.
+        Impala doesn't write changelog files, so the changes made by Impala
+        <codeph>INSERT</codeph> statements into tables with a
+        <codeph>changelog-producer</codeph> are not returned by incremental reads.
+      </p>
+      <p>
+        Incremental reads always use the JNI scanner. They are not supported for metadata
+        tables, in <codeph>SHOW FILES</codeph>, or in the target of DML statements.
+      </p>
+    </conbody>
+  </concept>
+
   <concept id="paimon_types">
     <title>Supported Data Types for Paimon Columns</title>
     <conbody>

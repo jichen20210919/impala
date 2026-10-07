@@ -459,6 +459,11 @@ table_name:paimon_primitive_alltypes, constraint:restrict_to, table_format:parqu
 table_name:paimon_aggregation_pk, constraint:restrict_to, table_format:parquet/none/none
 table_name:paimon_decimal_tbl, constraint:restrict_to, table_format:parquet/none/none
 table_name:alltypes_paimon, constraint:restrict_to, table_format:parquet/none/none
+table_name:paimon_pk_mor, constraint:restrict_to, table_format:parquet/none/none
+table_name:paimon_pk_dv, constraint:restrict_to, table_format:parquet/none/none
+table_name:paimon_pk_changelog, constraint:restrict_to, table_format:parquet/none/none
+table_name:paimon_append_dv, constraint:restrict_to, table_format:parquet/none/none
+table_name:paimon_schema_evolution, constraint:restrict_to, table_format:parquet/none/none
 table_name:alltypes_structs_paimon, constraint:restrict_to, table_format:parquet/none/none
 table_name:qm_01_append_parquet, constraint:restrict_to, table_format:parquet/none/none
 table_name:qm_02_pk_fixed_bucket, constraint:restrict_to, table_format:parquet/none/none

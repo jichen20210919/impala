@@ -37,17 +37,27 @@ public class TimeTravelSpec extends StmtNode {
 
   public enum Kind {
     TIME_AS_OF,
-    VERSION_AS_OF
+    VERSION_AS_OF,
+    // 'FOR SYSTEM_VERSION BETWEEN <start> AND <end>': the changes made after the start
+    // version (exclusive) up to the end version (inclusive). Only supported for Paimon.
+    VERSION_BETWEEN
   }
 
   // Time travel can be time-based or version-based.
   private Kind kind_;
 
-  // Expression used in the 'FOR SYSTEM_* AS OF' clause.
+  // Expression used in the 'FOR SYSTEM_* AS OF' clause, or the start version of the
+  // 'FOR SYSTEM_VERSION BETWEEN' clause.
   private Expr asOfExpr_;
 
-  // For Iceberg tables this is the snapshot id.
+  // End version expression of the 'FOR SYSTEM_VERSION BETWEEN' clause, null otherwise.
+  private Expr endExpr_;
+
+  // For Iceberg tables this is the snapshot id. Start version for VERSION_BETWEEN.
   private long asOfVersion_ = -1;
+
+  // End version for VERSION_BETWEEN.
+  private long endVersion_ = -1;
 
   // Iceberg uses millis, Kudu uses micros for time travel, so using micros here.
   private long asOfMicros_ = -1;
@@ -62,20 +72,42 @@ public class TimeTravelSpec extends StmtNode {
 
   public long getAsOfVersion() { return asOfVersion_; }
 
+  public long getStartVersion() {
+    Preconditions.checkState(kind_ == Kind.VERSION_BETWEEN);
+    return asOfVersion_;
+  }
+
+  public long getEndVersion() {
+    Preconditions.checkState(kind_ == Kind.VERSION_BETWEEN);
+    return endVersion_;
+  }
+
   public long getAsOfMillis() { return asOfMicros_ == -1 ? -1 : asOfMicros_ / 1000; }
 
   public long getAsOfMicros() { return asOfMicros_; }
 
   public TimeTravelSpec(Kind kind, Expr asOfExpr) {
     Preconditions.checkNotNull(asOfExpr);
+    Preconditions.checkArgument(kind != Kind.VERSION_BETWEEN);
     kind_ = kind;
     asOfExpr_ = asOfExpr;
+  }
+
+  // Creates a 'FOR SYSTEM_VERSION BETWEEN <startExpr> AND <endExpr>' spec.
+  public TimeTravelSpec(Expr startExpr, Expr endExpr) {
+    Preconditions.checkNotNull(startExpr);
+    Preconditions.checkNotNull(endExpr);
+    kind_ = Kind.VERSION_BETWEEN;
+    asOfExpr_ = startExpr;
+    endExpr_ = endExpr;
   }
 
   protected TimeTravelSpec(TimeTravelSpec other) {
     kind_ = other.kind_;
     asOfExpr_ = other.asOfExpr_.clone();
+    endExpr_ = other.endExpr_ != null ? other.endExpr_.clone() : null;
     asOfVersion_ = other.asOfVersion_;
+    endVersion_ = other.endVersion_;
     asOfMicros_ = other.asOfMicros_;
     timeString_ = other.timeString_;
   }
@@ -89,6 +121,7 @@ public class TimeTravelSpec extends StmtNode {
     switch (kind_) {
       case TIME_AS_OF: analyzeTimeBased(analyzer); break;
       case VERSION_AS_OF: analyzeVersionBased(analyzer); break;
+      case VERSION_BETWEEN: analyzeVersionRange(analyzer); break;
     }
     analyzed_ = true;
   }
@@ -160,13 +193,47 @@ public class TimeTravelSpec extends StmtNode {
     LOG.debug("FOR SYSTEM_VERSION AS OF version: " + String.valueOf(asOfVersion_));
   }
 
+  private void analyzeVersionRange(Analyzer analyzer) throws AnalysisException {
+    Preconditions.checkNotNull(endExpr_);
+    asOfVersion_ = analyzeVersionBound(analyzer, asOfExpr_);
+    endVersion_ = analyzeVersionBound(analyzer, endExpr_);
+    if (asOfVersion_ >= endVersion_) {
+      throw new AnalysisException(String.format(
+          "The start version must be less than the end version in " +
+          "FOR SYSTEM_VERSION BETWEEN: %d >= %d", asOfVersion_, endVersion_));
+    }
+    LOG.debug("FOR SYSTEM_VERSION BETWEEN versions: {}, {}", asOfVersion_,
+        endVersion_);
+  }
+
+  private long analyzeVersionBound(Analyzer analyzer, Expr expr)
+      throws AnalysisException {
+    expr.analyze(analyzer);
+    if (!(expr instanceof LiteralExpr) || !expr.getType().isIntegerType()) {
+      throw new AnalysisException(
+          "FOR SYSTEM_VERSION BETWEEN bounds must be integer literals: " + toSql());
+    }
+    long version = expr.evalToInteger(analyzer, "SYSTEM_VERSION BETWEEN");
+    if (version < 0) {
+      throw new AnalysisException(
+          "Invalid version number has been given to SYSTEM_VERSION BETWEEN: " +
+          String.valueOf(version));
+    }
+    return version;
+  }
+
   public void reset() {
     asOfVersion_ = -1;
+    endVersion_ = -1;
     asOfMicros_ = -1;
   }
 
   @Override
   public String toSql(ToSqlOptions options) {
+    if (kind_ == Kind.VERSION_BETWEEN) {
+      return String.format("FOR SYSTEM_VERSION BETWEEN %s AND %s", asOfExpr_.toSql(),
+          endExpr_.toSql());
+    }
     return String.format("FOR %s AS OF %s",
         kind_ == Kind.TIME_AS_OF ? "SYSTEM_TIME" : "SYSTEM_VERSION",
         asOfExpr_.toSql());

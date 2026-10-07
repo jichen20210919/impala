@@ -78,6 +78,7 @@ import org.apache.impala.catalog.VirtualTable;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.local.LocalKuduTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.AnalysisException;
@@ -1622,7 +1623,16 @@ public class Analyzer {
           // Ignore to allow path resolution to continue.
         }
         if (tbl != null) {
-          if (timeTravelSpec != null) {
+          if (timeTravelSpec != null
+              && timeTravelSpec.getKind() == TimeTravelSpec.Kind.VERSION_BETWEEN) {
+            if (!(tbl instanceof FePaimonTable) || tbl instanceof PaimonMetaTable) {
+              throw new AnalysisException(String.format(
+                  "FOR SYSTEM_VERSION BETWEEN clause is only supported for Paimon " +
+                  "tables. %s is not a Paimon table.", tbl.getFullName()));
+            }
+            timeTravelSpec.analyze(this);
+            tbl = new PaimonIncrementalTable((FePaimonTable) tbl, timeTravelSpec);
+          } else if (timeTravelSpec != null) {
             if (!(tbl instanceof FeIcebergTable) && (!(tbl instanceof FePaimonTable)
                 || tbl instanceof PaimonMetaTable)) {
               throw new AnalysisException(String.format(
