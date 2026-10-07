@@ -767,6 +767,11 @@ ArrowToTupleConverter::ArrowToTupleConverter(const TupleDescriptor* tuple_desc) 
   std::unordered_map<int, int> col_to_column;
   const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
   for (int i = 0; i < slots.size(); ++i) {
+    // Virtual columns are not present in the Arrow batch; callers materialize them.
+    if (slots[i]->IsVirtual()) {
+      slot_columns_.push_back(-1);
+      continue;
+    }
     // Slots without a path (unit tests) map one-to-one onto batch columns.
     const int col_key = slots[i]->col_path().empty() ? i : slots[i]->col_path()[0];
     auto it = col_to_column.emplace(col_key, num_columns_).first;
@@ -782,7 +787,7 @@ Status ArrowToTupleConverter::Init(RuntimeState* state) {
   state_ = state;
   slot_writers_.reserve(tuple_desc_->slots().size());
   for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
-    if (slot_desc->type().IsComplexType()) {
+    if (slot_desc->IsVirtual() || slot_desc->type().IsComplexType()) {
       slot_writers_.emplace_back();
       continue;
     }
@@ -805,9 +810,10 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
   DCHECK_LE(start_row_idx, end_row_idx);
   DCHECK_LE(end_row_idx, record_batch.num_rows());
   const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
-  // Allow extra Arrow columns when no slots are materialized (e.g. count(*) on a
-  // Paimon native scan, where paimon-cpp returns all columns for an empty projection).
-  if (!slots.empty() && UNLIKELY(record_batch.num_columns() != num_columns_)) {
+  // Allow extra Arrow columns when no non-virtual slots are materialized (e.g. count(*)
+  // on a Paimon native scan, where paimon-cpp returns all columns for an empty
+  // projection, or when only virtual columns such as ROW__KIND are selected).
+  if (num_columns_ > 0 && UNLIKELY(record_batch.num_columns() != num_columns_)) {
     return Status(Substitute("Arrow record batch has $0 columns, expected $1.",
         record_batch.num_columns(), num_columns_));
   }
@@ -817,6 +823,7 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
   // value in a slot, the flag doesn't have to be cleared.
   memset(tuple_mem, 0, num_rows * tuple_size);
   for (int i = 0; i < slots.size(); ++i) {
+    if (slots[i]->IsVirtual()) continue;
     std::shared_ptr<arrow::Array> array;
     RETURN_IF_ERROR(GetNestedArray(
         record_batch.column(slot_columns_[i]), slots[i]->col_path(), 1, &array));

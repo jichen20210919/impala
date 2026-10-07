@@ -64,6 +64,8 @@ public class PaimonJniScanner implements AutoCloseable {
   private List<Predicate> predicates_;
   // Paimon schema after projection.
   private RowType projectedSchema_;
+  // Whether the batches start with the row kind of each row.
+  private boolean readRowKind_ = false;
   // Paimon data record iterator.
   private RecordReaderIterator<InternalRow> iterator_;
   // batch size;
@@ -111,6 +113,7 @@ public class PaimonJniScanner implements AutoCloseable {
             .mapToObj(fieldId -> table_.rowType().getField(fieldId))
             .toArray(DataField[] ::new);
     projectedSchema_ = RowType.of(projectedFields);
+    readRowKind_ = paimonJniScanParam.isRead_row_kind();
     // get batch size
     batchSize_ = paimonJniScanParam.getBatch_size();
     if (batchSize_ <= 0) { batchSize_ = DEFAULT_ROWBATCH_SIZE; }
@@ -141,7 +144,7 @@ public class PaimonJniScanner implements AutoCloseable {
     // methods.
     JniUtil.setContextClassLoaderForThisThread(this.getClass().getClassLoader());
     writer_ = new PaimonArrowFormatNativeWriter(
-        projectedSchema_, batchSize_, false, bufferAllocator_);
+        projectedSchema_, batchSize_, false, bufferAllocator_, readRowKind_);
     // Create and scan the metadata table
     initReader();
   }

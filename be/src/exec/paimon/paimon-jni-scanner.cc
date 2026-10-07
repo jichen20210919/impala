@@ -156,6 +156,7 @@ Status PaimonJniScanner::Prepare(RuntimeState * state) {
   /// update projection id, will get the top-level field ids of each tuple.
 
   paimon_jni_scan_param_.__set_projection(project_field_ids_);
+  paimon_jni_scan_param_.__set_read_row_kind(read_row_kind_);
   paimon_jni_scan_param_.__set_mem_limit_bytes(
       arrow_batch_mem_tracker_->GetLowestLimit(MemLimit::HARD));
   paimon_jni_scan_param_.__set_batch_size(state->batch_size());

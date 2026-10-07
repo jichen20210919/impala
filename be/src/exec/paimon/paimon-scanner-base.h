@@ -61,11 +61,20 @@ class PaimonScannerBase {
   /// Prepare() failed or was never called.
   virtual void Close(RuntimeState* state);
 
+  /// Returns true if the batches end with a column that is not read by any slot and
+  /// must be removed before materialization.
+  bool has_extra_column() const { return has_extra_column_; }
+
+  /// Returns true if the batches start with a '_VALUE_KIND' column that must be kept
+  /// for ROW__KIND slots.
+  bool read_row_kind() const { return read_row_kind_; }
+
  protected:
   /// Fills 'project_field_ids_' and 'project_field_names_' with the top-level columns
   /// read by the slots of 'tuple_desc_', each once, in the order of their first slot.
   /// Nested slots, e.g. 's.f', read their whole top-level column. This is the column
   /// order of the batches read by the scanners, see ArrowToTupleConverter.
+  /// Also sets 'read_row_kind_' if the tuple has a ROW__KIND slot.
   Status CollectProjection();
 
   PaimonScanNode& scan_node_;
@@ -74,6 +83,10 @@ class PaimonScannerBase {
   const std::string table_name_;
   std::vector<int32_t> project_field_ids_;
   std::vector<std::string> project_field_names_;
+  /// True if the batches must keep the '_VALUE_KIND' row kind column.
+  bool read_row_kind_ = false;
+  /// See has_extra_column().
+  bool has_extra_column_ = false;
 };
 
 } // namespace impala

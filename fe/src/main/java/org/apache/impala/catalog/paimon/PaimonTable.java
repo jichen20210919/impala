@@ -136,8 +136,7 @@ public class PaimonTable extends Table implements FePaimonTable {
   public void loadSchemaFromPaimon()
       throws TableLoadingException, ImpalaRuntimeException {
     loadSchema();
-    // TODO: add virtual column later if it is supported.
-    // addVirtualColumns();
+    addVirtualColumns();
   }
 
   /**
@@ -201,18 +200,15 @@ public class PaimonTable extends Table implements FePaimonTable {
   }
 
   /**
-   * Add virtual columns for Paimon table, Paimon table has 4 metadata
-   * columns: paimon_file_path,paimon_row_index,__paimon_partition,__paimon_bucket.
-   * in these metadata columns,paimon_file_path,and paimon_row_index,__paimon_partition
-   * will be mapped to existing virtual column INPUT_FILE_NAME, FILE_POSITION.
-   * __paimon_partition,__paimon_bucket will be mapped to newly added
-   * PARTITION_VALUE_SERIALIZED, BUCKET_ID separately.
+   * Add virtual columns for Paimon table. Only ROW__KIND, the row kind of each record,
+   * is supported for now.
+   * TODO: Paimon tables also have 4 metadata columns: paimon_file_path,
+   * paimon_row_index, __paimon_partition, __paimon_bucket. They could be mapped to
+   * INPUT_FILE_NAME, FILE_POSITION, PARTITION_VALUE_SERIALIZED and BUCKET_ID once the
+   * scanners support them.
    */
   private void addVirtualColumns() {
-    addVirtualColumn(VirtualColumn.INPUT_FILE_NAME);
-    addVirtualColumn(VirtualColumn.FILE_POSITION);
-    addVirtualColumn(VirtualColumn.PARTITION_VALUE_SERIALIZED);
-    addVirtualColumn(VirtualColumn.BUCKET_ID);
+    addVirtualColumn(VirtualColumn.ROW_KIND);
   }
 
   @Override

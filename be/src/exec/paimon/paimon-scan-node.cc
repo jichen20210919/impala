@@ -21,25 +21,37 @@
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
 #include "exec/filter-context.h"
+#include "exec/paimon/paimon-scanner-base.h"
 #include "exec/paimon/paimon-scanner-factory.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/scratch-tuple-batch.h"
+#include "gen-cpp/CatalogObjects_types.h"
 #include "gen-cpp/PaimonObjects_types.h"
+#include "gutil/strings/substitute.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-filter.inline.h"
 #include "runtime/runtime-state.h"
+#include "runtime/string-value.h"
+#include "runtime/tuple.h"
 #include "runtime/tuple-row.h"
 #include "util/runtime-profile-counters.h"
 
+#include <arrow/api.h>
 #include <arrow/c/bridge.h>
+#include <boost/algorithm/string/predicate.hpp>
 #include <glog/logging.h>
 
 #include "common/names.h"
 
 using namespace impala;
+using strings::Substitute;
 
 /// Name of the row kind column that paimon-cpp batch readers prepend to every batch.
 static const char* VALUE_KIND_COLUMN = "_VALUE_KIND";
+
+/// Values of ROW__KIND, indexed by the Paimon row kind byte value.
+constexpr int NUM_ROW_KINDS = 4;
+static const char* ROW_KIND_NAMES[NUM_ROW_KINDS] = {"+I", "-U", "+U", "-D"};
 
 /// Paimon readers export empty nested arrays of offset based types (lists, maps and
 /// strings), e.g. the items of a batch of NULL ARRAY<ARRAY<INT>> values, without an
@@ -127,6 +139,7 @@ Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
       state, &array, &schema, &row_count, scanner_->GetNextBatchArg(state)));
 
   *is_empty_batch = false;
+  row_kind_array_.reset();
   if (row_count > 0) {
     FillMissingOffsets(schema, array);
     auto import_result = arrow::ImportRecordBatch(array, schema);
@@ -136,17 +149,43 @@ Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
       return Status(import_result.status().message());
     }
     paimon_arrow_record_batch_holder_ = import_result.ValueUnsafe();
-    // paimon-cpp prepends a row kind column to every batch.
+    // paimon-cpp prepends a row kind column to every batch. Keep it only for ROW__KIND
+    // slots, then strip it so ArrowToTupleConverter sees only table columns.
     if (paimon_arrow_record_batch_holder_->num_columns() > 0
-        && paimon_arrow_record_batch_holder_->column_name(0) == VALUE_KIND_COLUMN) {
+        && boost::iequals(
+            paimon_arrow_record_batch_holder_->column_name(0), VALUE_KIND_COLUMN)) {
+      if (scanner_->read_row_kind()) {
+        if (paimon_arrow_record_batch_holder_->column(0)->type_id()
+            != arrow::Type::INT8) {
+          return Status(Substitute(
+              "Paimon batch for table $0 should start with an INT8 row kind column "
+              "'$1', got Arrow type $2",
+              table_name_, VALUE_KIND_COLUMN,
+              paimon_arrow_record_batch_holder_->column(0)->type()->ToString()));
+        }
+        row_kind_array_ = paimon_arrow_record_batch_holder_->column(0);
+      }
       auto remove_result = paimon_arrow_record_batch_holder_->RemoveColumn(0);
       if (!remove_result.ok()) return Status(remove_result.status().message());
       paimon_arrow_record_batch_holder_ = remove_result.ValueUnsafe();
+    } else if (scanner_->read_row_kind()) {
+      return Status(Substitute(
+          "Paimon batch for table $0 should start with an INT8 row kind column '$1'",
+          table_name_, VALUE_KIND_COLUMN));
     }
     // With no materialized slots (e.g. count(*)) only the row count is used, and
     // paimon-cpp returns all columns for an empty projection. Nested slots share a
     // top-level column, so the batch width matches ArrowToTupleConverter::num_columns().
-    if (!tuple_desc_->slots().empty()
+    // When only ROW__KIND is selected the native scanner may add one extra column that
+    // must be removed before materialization.
+    const int num_columns = paimon_arrow_record_batch_holder_->num_columns();
+    if (scanner_->has_extra_column() && num_columns > 0) {
+      auto remove_result =
+          paimon_arrow_record_batch_holder_->RemoveColumn(num_columns - 1);
+      if (!remove_result.ok()) return Status(remove_result.status().message());
+      paimon_arrow_record_batch_holder_ = remove_result.ValueUnsafe();
+    }
+    if (arrow_converter_->num_columns() > 0
         && paimon_arrow_record_batch_holder_->num_columns()
             != arrow_converter_->num_columns()) {
       return Status(Substitute("Paimon batch for table $0 has $1 columns, expected $2",
@@ -160,6 +199,32 @@ Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
   }
 
   *is_empty_batch = row_count == 0;
+  return Status::OK();
+}
+
+Status PaimonScanNode::WriteRowKindSlots(
+    int64_t start_row, int num_rows, uint8_t* tuple_mem) {
+  DCHECK(row_kind_array_ != nullptr);
+  DCHECK_EQ(row_kind_array_->type_id(), arrow::Type::INT8);
+  const int8_t* values =
+      static_cast<const arrow::Int8Array&>(*row_kind_array_).raw_values();
+  const int tuple_size = tuple_desc_->byte_size();
+  for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
+    if (slot_desc->virtual_column_type() != TVirtualColumnType::PAIMON_ROW_KIND) {
+      continue;
+    }
+    DCHECK_EQ(slot_desc->type().type, TYPE_STRING);
+    for (int i = 0; i < num_rows; ++i) {
+      const int8_t kind = values[start_row + i];
+      if (UNLIKELY(kind < 0 || kind >= NUM_ROW_KINDS)) {
+        return Status(Substitute("Invalid Paimon row kind $0", static_cast<int>(kind)));
+      }
+      Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+      // The values are stored inline, so the tuple doesn't point to static memory.
+      *reinterpret_cast<StringValue*>(tuple->GetSlot(slot_desc->tuple_offset())) =
+          StringValue::MakeSmallStringFrom(StringValue(ROW_KIND_NAMES[kind]));
+    }
+  }
   return Status::OK();
 }
 
@@ -213,6 +278,10 @@ Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* e
       RETURN_IF_ERROR(arrow_converter_->Convert(*paimon_arrow_record_batch_holder_,
           arrow_batch_row_idx_, end_row_idx, scratch_batch_->tuple_mem,
           &scratch_batch_->aux_mem_pool));
+      if (row_kind_array_ != nullptr) {
+        RETURN_IF_ERROR(WriteRowKindSlots(
+            arrow_batch_row_idx_, num_rows, scratch_batch_->tuple_mem));
+      }
 
       arrow_batch_row_idx_ = end_row_idx;
       scratch_batch_->num_tuples = num_rows;
@@ -278,6 +347,7 @@ void PaimonScanNode::Close(RuntimeState* state) {
   /// Eagerly release arrow batch before closing the scanner, in case of
   /// mem leak. Leak was observed when query was canceled.
   paimon_arrow_record_batch_holder_.reset();
+  row_kind_array_.reset();
   /// 'scanner_' is only created in Open(), and only if there are splits. Close()
   /// is also called if Prepare() or Open() failed before that, or Open() was not called.
   if (scanner_ != nullptr) scanner_->Close(state);

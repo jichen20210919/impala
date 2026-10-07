@@ -20,14 +20,20 @@ package org.apache.impala.util.paimon;
 
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.vector.TinyIntVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.util.OversizedAllocationException;
 import org.apache.paimon.arrow.ArrowFieldTypeConversion;
 import org.apache.paimon.arrow.writer.ArrowFieldWriter;
 import org.apache.paimon.arrow.writer.ArrowFieldWriterFactoryVisitor;
 import org.apache.paimon.data.InternalRow;
+import org.apache.paimon.table.SpecialFields;
+import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.RowType;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +59,8 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
   private final VectorSchemaRoot vectorSchemaRoot_;
   // arrow field writers
   private final ArrowFieldWriter[] fieldWriters_;
+  // vector of the '_VALUE_KIND' column, null if row kinds are not written.
+  private final TinyIntVector rowKindVector_;
   // arrow RecordBatch batch size
   private final int batchSize_;
   // buffer allocator.
@@ -71,19 +79,50 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
   }
 
   public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
+      boolean caseSensitive, BufferAllocator allocator, boolean writeRowKind) {
+    this(rowType, writeBatchSize, caseSensitive, allocator, FIELD_WRITER_FACTORY,
+        writeRowKind);
+  }
+
+  public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
       boolean caseSensitive, BufferAllocator allocator,
       ArrowFieldWriterFactoryVisitor fieldWriterFactory) {
+    this(rowType, writeBatchSize, caseSensitive, allocator, fieldWriterFactory, false);
+  }
+
+  /**
+   * If 'writeRowKind' is true, the batches start with a '_VALUE_KIND' TINYINT column
+   * holding the row kind of each row, followed by the fields of 'rowType'.
+   */
+  public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
+      boolean caseSensitive, BufferAllocator allocator,
+      ArrowFieldWriterFactoryVisitor fieldWriterFactory, boolean writeRowKind) {
     this.allocator_ = allocator;
 
+    RowType schemaType = rowType;
+    if (writeRowKind) {
+      List<DataField> fields = new ArrayList<>();
+      fields.add(SpecialFields.VALUE_KIND);
+      fields.addAll(rowType.getFields());
+      schemaType = new RowType(fields);
+    }
     vectorSchemaRoot_ = PaimonArrowUtils.createVectorSchemaRoot(
-        rowType, allocator, caseSensitive, FIELD_TYPE_FACTORY);
+        schemaType, allocator, caseSensitive, FIELD_TYPE_FACTORY);
+
+    int firstFieldVector = 0;
+    if (writeRowKind) {
+      rowKindVector_ = (TinyIntVector) vectorSchemaRoot_.getVector(0);
+      firstFieldVector = 1;
+    } else {
+      rowKindVector_ = null;
+    }
 
     fieldWriters_ = new ArrowFieldWriter[rowType.getFieldCount()];
 
     for (int i = 0; i < fieldWriters_.length; i++) {
       DataType type = rowType.getFields().get(i).type();
-      fieldWriters_[i] = type.accept(fieldWriterFactory)
-                             .create(vectorSchemaRoot_.getVector(i), type.isNullable());
+      fieldWriters_[i] = type.accept(fieldWriterFactory).create(
+          vectorSchemaRoot_.getVector(i + firstFieldVector), type.isNullable());
     }
 
     this.batchSize_ = writeBatchSize;
@@ -102,6 +141,14 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
         return false;
       }
     }
+    if (rowKindVector_ != null) {
+      try {
+        rowKindVector_.setSafe(rowId_, currentRow.getRowKind().toByteValue());
+      } catch (OversizedAllocationException | IndexOutOfBoundsException e) {
+        LOG.warn("Arrow row kind writer failed while writing", e);
+        return false;
+      }
+    }
 
     rowId_++;
     return true;
@@ -111,6 +158,7 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
 
   public void reset() {
     for (ArrowFieldWriter fieldWriter : fieldWriters_) { fieldWriter.reset(); }
+    if (rowKindVector_ != null) { rowKindVector_.reset(); }
     rowId_ = 0;
   }
 
