@@ -1,0 +1,94 @@
+====
+---- QUERY
+CREATE TABLE rt_tbl (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON
+TBLPROPERTIES ('row-tracking.enabled'='true');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO rt_tbl VALUES (1, 'a'), (2, 'b'), (3, 'c');
+INSERT INTO rt_tbl VALUES (4, 'd'), (5, 'e');
+# The row lineage columns are not part of SELECT *.
+SELECT * FROM rt_tbl ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+4,'d'
+5,'e'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# Each committed row gets a unique row id, in commit order.
+SELECT id, row_id FROM rt_tbl ORDER BY id;
+---- RESULTS
+1,0
+2,1
+3,2
+4,3
+5,4
+---- TYPES
+INT, BIGINT
+====
+---- QUERY
+# Only the row lineage columns are read.
+SELECT row_id FROM rt_tbl ORDER BY row_id;
+---- RESULTS
+0
+1
+2
+3
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The rows of each commit share a sequence number, which grows with each commit.
+SELECT count(DISTINCT sequence_number),
+    max(if(id <= 3, sequence_number, NULL)) < min(if(id > 3, sequence_number, NULL))
+FROM rt_tbl;
+---- RESULTS
+2,true
+---- TYPES
+BIGINT, BOOLEAN
+====
+---- QUERY
+SELECT row__kind, row_id, id, name FROM rt_tbl WHERE row_id >= 3 ORDER BY row_id;
+---- RESULTS
+'+I',3,4,'d'
+'+I',4,5,'e'
+---- TYPES
+STRING, BIGINT, INT, STRING
+====
+---- QUERY
+SELECT count(*) FROM rt_tbl a JOIN rt_tbl b ON a.row_id = b.row_id
+WHERE a.sequence_number = b.sequence_number;
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# A table column named row_id hides the virtual column.
+CREATE TABLE shadow_tbl (id INT, row_id STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('row-tracking.enabled'='true');
+INSERT INTO shadow_tbl VALUES (1, 'x');
+SELECT id, row_id, sequence_number IS NOT NULL FROM shadow_tbl;
+---- RESULTS
+1,'x',true
+---- TYPES
+INT, STRING, BOOLEAN
+====
+---- QUERY
+CREATE TABLE plain_tbl (id INT) STORED AS PAIMON;
+INSERT INTO plain_tbl VALUES (1);
+SELECT row_id FROM plain_tbl;
+---- CATCH
+Could not resolve column/field reference: 'row_id'
+====

@@ -21,7 +21,6 @@ import com.google.common.base.Preconditions;
 
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.TableLoadingException;
-import org.apache.impala.catalog.VirtualColumn;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.thrift.TTableDescriptor;
@@ -66,7 +65,7 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
       MetaProvider.TableMetaRef ref, ColumnMap columnMap, Table table) {
     super(db, msTbl, ref, columnMap);
     table_ = table;
-    addVirtualColumn(VirtualColumn.ROW_KIND);
+    addVirtualColumns(PaimonUtil.getVirtualColumns(table));
     applyPaimonTableStatsIfPresent();
     applyPaimonColumnStatsIfPresent();
   }

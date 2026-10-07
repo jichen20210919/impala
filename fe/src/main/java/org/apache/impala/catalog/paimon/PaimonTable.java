@@ -200,15 +200,17 @@ public class PaimonTable extends Table implements FePaimonTable {
   }
 
   /**
-   * Add virtual columns for Paimon table. Only ROW__KIND, the row kind of each record,
-   * is supported for now.
+   * Add virtual columns for Paimon table: ROW__KIND, the row kind of each record, and
+   * row_id / sequence_number for tables with row tracking enabled.
    * TODO: Paimon tables also have 4 metadata columns: paimon_file_path,
    * paimon_row_index, __paimon_partition, __paimon_bucket. They could be mapped to
    * INPUT_FILE_NAME, FILE_POSITION, PARTITION_VALUE_SERIALIZED and BUCKET_ID once the
    * scanners support them.
    */
   private void addVirtualColumns() {
-    addVirtualColumn(VirtualColumn.ROW_KIND);
+    for (VirtualColumn vCol : PaimonUtil.getVirtualColumns(getPaimonApiTable())) {
+      addVirtualColumn(vCol);
+    }
   }
 
   @Override

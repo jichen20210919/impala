@@ -99,7 +99,9 @@ enum TVirtualColumnType {
   ICEBERG_FIRST_ROW_ID,
   ICEBERG_ROW_ID,
   ICEBERG_LAST_UPDATED_SEQUENCE_NUMBER,
-  PAIMON_ROW_KIND
+  PAIMON_ROW_KIND,
+  PAIMON_ROW_ID,
+  PAIMON_SEQUENCE_NUMBER
 }
 
 // TODO: Since compression is also enabled for Kudu columns, we should

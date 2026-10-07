@@ -106,6 +106,10 @@ class TestPaimonScan(ImpalaTestSuite):
     self.run_test_case('QueryTest/paimon-complex-types', vector)
 
 
+  def test_paimon_row_tracking(self, vector, unique_database):
+    """row_id and sequence_number virtual columns of tables with row tracking enabled."""
+    self.run_test_case('QueryTest/paimon-row-tracking', vector, unique_database)
+
   @pytest.mark.execute_serially
   def test_paimon_mem_limit(self, vector):
     """A scan that exceeds the memory limit fails cleanly. The native reader checks the
