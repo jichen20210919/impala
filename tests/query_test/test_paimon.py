@@ -103,6 +103,10 @@ class TestPaimonScan(ImpalaTestSuite):
     """CREATE TABLE LIKE from Paimon and HDFS tables, and writing the new tables."""
     self.run_test_case('QueryTest/paimon-create-like', vector, unique_database)
 
+  def test_paimon_ctas(self, vector, unique_database):
+    """CREATE TABLE AS SELECT into managed Paimon tables."""
+    self.run_test_case('QueryTest/paimon-ctas', vector, unique_database)
+
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
 

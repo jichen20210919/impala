@@ -112,6 +112,23 @@ public class PaimonAnalyzer {
   }
 
   /**
+   * Check a CREATE TABLE AS SELECT statement that creates a Paimon table.
+   */
+  public static void analyzeCreateTableAsSelect(CreateTableStmt stmt)
+      throws AnalysisException {
+    if (stmt.isExternal()) {
+      throw new AnalysisException(
+          "CREATE TABLE AS SELECT is not supported for external PAIMON tables.");
+    }
+    if (PaimonUtil.getTPaimonCatalog(stmt.getTblProperties())
+        == TPaimonCatalog.HADOOP_CATALOG) {
+      throw new AnalysisException(
+          "CREATE TABLE AS SELECT is not supported for Paimon tables with hadoop " +
+          "catalog.");
+    }
+  }
+
+  /**
    *  Check Paimon Show Table Stats statement.
    * @param statsOp
    * @param analyzer
