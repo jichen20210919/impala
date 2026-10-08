@@ -1,0 +1,71 @@
+====
+---- QUERY
+CREATE TABLE tbl (id INT, name STRING)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+---- RUNTIME_PROFILE
+NumModifiedRows: 0
+====
+---- QUERY
+COMMENT ON TABLE tbl IS 'table comment';
+---- RESULTS
+'Updated table.'
+====
+---- QUERY
+COMMENT ON COLUMN tbl.id IS 'id comment';
+COMMENT ON COLUMN tbl.dt IS 'partition comment';
+---- RESULTS
+'Column has been altered.'
+====
+---- QUERY
+DESCRIBE tbl;
+---- RESULTS
+'dt','string','partition comment'
+'id','int','id comment'
+'name','string',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+DESCRIBE FORMATTED tbl;
+---- RESULTS: VERIFY_IS_SUBSET
+'','comment             ','table comment       '
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+INVALIDATE METADATA tbl;
+DESCRIBE tbl;
+---- RESULTS
+'dt','string','partition comment'
+'id','int','id comment'
+'name','string',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+COMMENT ON TABLE tbl IS NULL;
+---- RESULTS
+'Updated table.'
+====
+---- QUERY
+COMMENT ON COLUMN tbl.id IS NULL;
+---- RESULTS
+'Column has been altered.'
+====
+---- QUERY
+SELECT schema_id, `comment` FROM $DATABASE.tbl.`schemas` ORDER BY schema_id DESC LIMIT 1;
+---- RESULTS
+regex:\d+,'NULL'
+---- TYPES
+BIGINT, STRING
+====
+---- QUERY
+DESCRIBE tbl;
+---- RESULTS
+'dt','string',''
+'id','int',''
+'name','string',''
+---- TYPES
+STRING, STRING, STRING
+====
