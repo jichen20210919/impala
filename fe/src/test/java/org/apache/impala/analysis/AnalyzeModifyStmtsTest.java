@@ -618,8 +618,15 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
             + "where userid = 1",
         "Impala does not support UPDATE on Paimon table "
             + "functional_parquet.paimon_non_partitioned without a primary key");
-    AnalysisError("delete from functional_parquet.paimon_pk_mor where id = 1",
-        "Impala only supports UPDATE on Paimon tables, not DeleteStmt: "
-            + "functional_parquet.paimon_pk_mor");
+  }
+
+  @Test
+  public void TestPaimonDelete() {
+    AnalyzesOk("delete from functional_parquet.paimon_pk_mor where id = 1");
+    AnalysisError("delete from functional_parquet.paimon_non_partitioned where userid = 1",
+        "Impala does not support DELETE on Paimon table "
+            + "functional_parquet.paimon_non_partitioned without a primary key");
+    AnalysisError("delete from functional_parquet.paimon_pk_mor",
+        "For deleting every row, please use TRUNCATE.");
   }
 }

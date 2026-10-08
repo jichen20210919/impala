@@ -132,7 +132,8 @@ public abstract class TableSink extends DataSink {
     Preconditions.checkNotNull(referencedColumns);
     Preconditions.checkNotNull(sortProperties.first);
     if (table instanceof FePaimonTable) {
-      Preconditions.checkState(sinkAction == Op.INSERT || sinkAction == Op.UPDATE);
+      Preconditions.checkState(sinkAction == Op.INSERT || sinkAction == Op.UPDATE
+          || sinkAction == Op.DELETE);
       return new PaimonTableSink(table, partitionKeyExprs, outputExprs, overwrite,
           inputIsClustered, sinkAction);
     }

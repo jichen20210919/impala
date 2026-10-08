@@ -115,7 +115,7 @@ AnalysisException: COMPUTE STATS not supported for PAIMON table: paimon_test
 ---- QUERY
 DELETE FROM functional_parquet.paimon_non_partitioned WHERE userid = 101;
 ---- CATCH
-AnalysisException: Impala only supports UPDATE on Paimon tables, not DeleteStmt: functional_parquet.paimon_non_partitioned
+AnalysisException: Impala does not support DELETE on Paimon table functional_parquet.paimon_non_partitioned without a primary key
 ====
 ---- QUERY
 UPDATE functional_parquet.paimon_non_partitioned SET movieid = 1 WHERE userid = 101;

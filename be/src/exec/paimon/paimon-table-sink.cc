@@ -291,6 +291,10 @@ Status PaimonTableSink::WriteRows(const vector<TupleRow*>& rows,
     vector<paimon::RecordBatch::RowKind> row_kinds(
         rows.size(), paimon::RecordBatch::RowKind::UPDATE_AFTER);
     builder.SetRowKinds(row_kinds);
+  } else if (sink_action_ == TSinkAction::DELETE) {
+    vector<paimon::RecordBatch::RowKind> row_kinds(
+        rows.size(), paimon::RecordBatch::RowKind::DELETE);
+    builder.SetRowKinds(row_kinds);
   }
   std::unique_ptr<paimon::RecordBatch> record_batch;
   IMPALA_PAIMON_ASSIGN_OR_RETURN(record_batch, builder.Finish());

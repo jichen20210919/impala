@@ -22,6 +22,7 @@ import java.util.List;
 
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.planner.DataSink;
 
 
@@ -55,7 +56,13 @@ public class DeleteStmt extends ModifyStmt {
       modifyImpl_ = new KuduDeleteImpl(this);
     } else if (table_ instanceof FeIcebergTable) {
       modifyImpl_ = new IcebergDeleteImpl(this);
+    } else if (table_ instanceof FePaimonTable) {
+      modifyImpl_ = new PaimonDeleteImpl(this);
     }
+  }
+
+  public boolean isTargetTablePaimonTable() {
+    return table_ instanceof FePaimonTable;
   }
 
   @Override

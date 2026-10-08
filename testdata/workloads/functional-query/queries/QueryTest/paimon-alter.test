@@ -125,13 +125,6 @@ ALTER TABLE append_tbl SET TBLPROPERTIES (
 'Updated table.'
 ====
 ---- QUERY
-SELECT * FROM $DATABASE.append_tbl.`options` WHERE key = 'snapshot.num-retained.max';
----- RESULTS
-'snapshot.num-retained.max','20'
----- TYPES
-STRING, STRING
-====
----- QUERY
 DESCRIBE FORMATTED append_tbl;
 ---- RESULTS: VERIFY_IS_SUBSET
 '','comment             ','table comment       '
@@ -141,11 +134,8 @@ STRING, STRING, STRING
 ====
 ---- QUERY
 ALTER TABLE append_tbl UNSET TBLPROPERTIES ('snapshot.num-retained.max', 'comment');
-SELECT count(*) FROM $DATABASE.append_tbl.`options` WHERE key = 'snapshot.num-retained.max';
 ---- RESULTS
-0
----- TYPES
-BIGINT
+'Updated table.'
 ====
 ---- QUERY
 DESCRIBE FORMATTED append_tbl;

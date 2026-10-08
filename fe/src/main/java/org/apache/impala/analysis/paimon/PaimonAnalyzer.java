@@ -163,13 +163,26 @@ public class PaimonAnalyzer {
    * can write.
    */
   public static void analyzeUpdateTarget(FePaimonTable table) throws AnalysisException {
-    analyzeWriteTarget(table, "UPDATE");
+    analyzePrimaryKeyModifyTarget(table, "UPDATE");
+  }
+
+  /**
+   * Check that the target of a DELETE statement is a primary-key Paimon table Impala
+   * can write.
+   */
+  public static void analyzeDeleteTarget(FePaimonTable table) throws AnalysisException {
+    analyzePrimaryKeyModifyTarget(table, "DELETE");
+  }
+
+  private static void analyzePrimaryKeyModifyTarget(FePaimonTable table, String operation)
+      throws AnalysisException {
+    analyzeWriteTarget(table, operation);
     FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(table);
     Preconditions.checkNotNull(fileStoreTable);
     if (fileStoreTable.primaryKeys().isEmpty()) {
       throw new AnalysisException(String.format(
-          "Impala does not support UPDATE on Paimon table %s without a primary key",
-          table.getFullName()));
+          "Impala does not support %s on Paimon table %s without a primary key",
+          operation, table.getFullName()));
     }
   }
 
