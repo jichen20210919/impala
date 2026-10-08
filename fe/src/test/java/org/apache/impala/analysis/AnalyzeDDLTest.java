@@ -5317,6 +5317,8 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "expire_snapshots(now() - interval 20 years);");
     AnalyzesOk("alter table functional_parquet.iceberg_partitioned execute " +
         "expire_snapshots('2022-01-04 10:00:00');");
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned execute " +
+        "expire_snapshots(now() - interval 20 years);");
 
     // Negative tests
     AnalysisError("alter table functional_parquet.iceberg_partitioned execute " +
@@ -5347,6 +5349,10 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     AnalyzesOk("alter table functional_parquet.iceberg_partitioned execute " +
         "rollback(cast('2021-08-09 15:52:45' as timestamp) - interval 2 days + " +
         "interval 3 hours);");
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned execute " +
+        "rollback('2022-01-04 10:00:00');");
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned execute " +
+        "rollback(1);");
 
     // Negative tests
     AnalysisError("alter table nodb.alltypes execute " +
@@ -5354,7 +5360,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
        "Could not resolve table reference: 'nodb.alltypes'");
     AnalysisError("alter table functional.alltypes execute " +
         "rollback('2022-01-04 10:00:00');",
-       "ALTER TABLE EXECUTE ROLLBACK is only supported for Iceberg tables: " +
+       "ALTER TABLE EXECUTE is only supported for Iceberg and Paimon tables: " +
            "functional.alltypes");
     AnalysisError("alter table functional_parquet.iceberg_partitioned execute "
             + "rollback(id);",
@@ -5390,6 +5396,8 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         + "remove_orphan_files(now() - interval 20 years);");
     AnalyzesOk("alter table functional_parquet.iceberg_partitioned execute "
         + "remove_orphan_files('2022-01-04 10:00:00');");
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned execute "
+        + "remove_orphan_files(now() - interval 20 years);");
 
     // Negative tests
     AnalysisError("alter table nodb.alltypes execute "
@@ -5397,7 +5405,7 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "Could not resolve table reference: 'nodb.alltypes'");
     AnalysisError("alter table functional.alltypes execute "
             + "remove_orphan_files('2022-01-04 10:00:00');",
-        "ALTER TABLE EXECUTE REMOVE_ORPHAN_FILES is only supported for Iceberg tables: "
+        "ALTER TABLE EXECUTE is only supported for Iceberg and Paimon tables: "
             + "functional.alltypes");
     AnalysisError("alter table functional_parquet.iceberg_partitioned execute "
             + "remove_orphan_files();",

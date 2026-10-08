@@ -19,8 +19,6 @@ package org.apache.impala.analysis;
 
 import com.google.common.base.Preconditions;
 
-import org.apache.impala.catalog.FeIcebergTable;
-import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.InternalException;
@@ -58,12 +56,7 @@ public class AlterTableExecuteRemoveOrphanFilesStmt extends AlterTableExecuteStm
   @Override
   public void analyze(Analyzer analyzer) throws AnalysisException {
     super.analyze(analyzer);
-    FeTable table = getTargetTable();
-    if (!(table instanceof FeIcebergTable)) {
-      throw new AnalysisException(
-          "ALTER TABLE EXECUTE REMOVE_ORPHAN_FILES is only supported "
-          + "for Iceberg tables: " + table.getTableName());
-    }
+    ensureIcebergOrPaimonMaintenanceTarget();
     analyzeFunctionCallExpr(analyzer, USAGE);
     analyzeParameter(analyzer);
   }

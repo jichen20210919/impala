@@ -17,9 +17,6 @@
 
 package org.apache.impala.analysis;
 
-import com.google.common.base.Preconditions;
-
-import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.InternalException;
@@ -51,7 +48,7 @@ public class AlterTableExecuteExpireSnapshotsStmt extends AlterTableExecuteStmt 
   @Override
   public void analyze(Analyzer analyzer) throws AnalysisException {
     super.analyze(analyzer);
-    Preconditions.checkState(getTargetTable() instanceof FeIcebergTable);
+    ensureIcebergOrPaimonMaintenanceTarget();
     analyzeFunctionCallExpr(analyzer, USAGE);
     analyzeOlderThan(analyzer);
   }
@@ -70,7 +67,7 @@ public class AlterTableExecuteExpireSnapshotsStmt extends AlterTableExecuteStmt 
   }
 
   protected void analyzeOlderThan(Analyzer analyzer) throws AnalysisException {
-    Preconditions.checkNotNull(fnParamValue_);
+    com.google.common.base.Preconditions.checkNotNull(fnParamValue_);
     fnParamValue_.analyze(analyzer);
     if (!fnParamValue_.isConstant()) {
       throw new AnalysisException(

@@ -28,7 +28,11 @@ import org.apache.impala.catalog.Type;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.thrift.TAlterTableAddColsParams;
 import org.apache.impala.thrift.TAlterTableAlterColParams;
+import org.apache.impala.thrift.TAlterTableExecuteExpireSnapshotsParams;
+import org.apache.impala.thrift.TAlterTableExecuteRemoveOrphanFilesParams;
+import org.apache.impala.thrift.TAlterTableExecuteRollbackParams;
 import org.apache.impala.thrift.TAlterTableParams;
+import org.apache.impala.thrift.TRollbackType;
 import org.apache.impala.thrift.TColumn;
 import org.apache.impala.thrift.TCreateTableLikeParams;
 import org.apache.impala.thrift.TCreateTableParams;
@@ -38,6 +42,7 @@ import org.apache.impala.thrift.TPaimonOperationParam;
 import org.apache.impala.util.DebugUtils;
 import org.apache.impala.util.EventSequence;
 import org.apache.paimon.CoreOptions;
+import org.apache.paimon.Snapshot;
 import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.fs.FileIO;
@@ -45,9 +50,13 @@ import org.apache.paimon.fs.Path;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.FileSystemSchemaManager;
 import org.apache.paimon.schema.SchemaChange;
+import org.apache.paimon.operation.CleanOrphanFilesResult;
+import org.apache.paimon.operation.LocalOrphanFilesClean;
+import org.apache.paimon.options.ExpireConfig;
 import org.apache.paimon.schema.SchemaManager;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.utils.SnapshotManager;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.sink.BatchTableCommit;
 import org.apache.paimon.table.sink.BatchWriteBuilder;
@@ -63,6 +72,8 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.concurrent.ExecutionException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -368,6 +379,100 @@ public class PaimonCatalogOpExecutor {
       } catch (Exception e) {
         LOG.warn("Failed to close Paimon commit for table {}", table.name(), e);
       }
+    }
+  }
+
+  /**
+   * Executes ALTER TABLE EXECUTE EXPIRE_SNAPSHOTS on a Paimon table.
+   */
+  public static String alterTableExecuteExpireSnapshots(FileStoreTable table,
+      TAlterTableExecuteExpireSnapshotsParams params) throws ImpalaRuntimeException {
+    Preconditions.checkState(params.isSetOlder_than_millis());
+    long olderThanMillis = params.getOlder_than_millis();
+    ExpireConfig base = table.coreOptions().expireConfig();
+    Duration snapshotTimeRetain = Duration.ofMillis(
+        Math.max(0, System.currentTimeMillis() - olderThanMillis));
+    ExpireConfig config = ExpireConfig.builder()
+        .snapshotRetainMax(base.getSnapshotRetainMax())
+        .snapshotRetainMin(base.getSnapshotRetainMin())
+        .snapshotTimeRetain(snapshotTimeRetain)
+        .snapshotMaxDeletes(base.getSnapshotMaxDeletes())
+        .changelogRetainMax(base.getChangelogRetainMax())
+        .changelogRetainMin(base.getChangelogRetainMin())
+        .changelogTimeRetain(base.getChangelogTimeRetain())
+        .changelogMaxDeletes(base.getChangelogMaxDeletes())
+        .build();
+    try {
+      int expired = table.newExpireSnapshots().config(config).expire();
+      return String.format("Expired %d snapshot(s).", expired);
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(String.format(
+          "Failed to expire snapshots for Paimon table %s: %s", table.name(),
+          e.getMessage()), e);
+    }
+  }
+
+  /**
+   * Executes ALTER TABLE EXECUTE ROLLBACK on a Paimon table.
+   */
+  public static String alterTableExecuteRollback(FileStoreTable table,
+      TAlterTableExecuteRollbackParams params) throws ImpalaRuntimeException {
+    TRollbackType kind = params.getKind();
+    SnapshotManager snapshotManager = table.snapshotManager();
+    try {
+      switch (kind) {
+        case TIME_ID:
+          Preconditions.checkState(params.isSetTimestamp_millis());
+          long timestampMillis = params.getTimestamp_millis();
+          LOG.info("Rollback Paimon table {} to snapshot before timestamp {}",
+              table.name(), timestampMillis);
+          Snapshot snapshot = snapshotManager.earlierOrEqualTimeMills(timestampMillis);
+          if (snapshot == null) {
+            throw new ImpalaRuntimeException(String.format(
+                "Cannot find a snapshot at or before timestamp %d for Paimon table %s",
+                timestampMillis, table.name()));
+          }
+          table.rollbackTo(snapshot.id());
+          break;
+        case VERSION_ID:
+          Preconditions.checkState(params.isSetSnapshot_id());
+          long snapshotId = params.getSnapshot_id();
+          LOG.info("Rollback Paimon table {} to snapshot id {}", table.name(), snapshotId);
+          if (!snapshotManager.snapshotExists(snapshotId)) {
+            throw new ImpalaRuntimeException(String.format(
+                "Cannot find snapshot with id %d for Paimon table %s", snapshotId,
+                table.name()));
+          }
+          table.rollbackTo(snapshotId);
+          break;
+        default:
+          throw new IllegalStateException("Bad kind of execute rollback " + kind);
+      }
+    } catch (ImpalaRuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(String.format(
+          "Failed to rollback Paimon table %s: %s", table.name(), e.getMessage()), e);
+    }
+    return "Rollback executed.";
+  }
+
+  /**
+   * Executes ALTER TABLE EXECUTE REMOVE_ORPHAN_FILES on a Paimon table.
+   */
+  public static String alterTableExecuteRemoveOrphanFiles(FileStoreTable table,
+      TAlterTableExecuteRemoveOrphanFilesParams params) throws ImpalaRuntimeException {
+    Preconditions.checkState(params.isSetOlder_than_millis());
+    long olderThanMillis = params.getOlder_than_millis();
+    try {
+      CleanOrphanFilesResult result =
+          new LocalOrphanFilesClean(table, olderThanMillis, false).clean();
+      return String.format("Remove orphan files executed. Deleted %d file(s).",
+          result.getDeletedFileCount());
+    } catch (IOException | InterruptedException | ExecutionException e) {
+      throw new ImpalaRuntimeException(String.format(
+          "Failed to remove orphan files for Paimon table %s: %s", table.name(),
+          e.getMessage()), e);
     }
   }
 
