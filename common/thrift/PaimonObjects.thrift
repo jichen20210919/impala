@@ -221,6 +221,7 @@ struct TPaimonTableSink {
 enum TPaimonOperation {
   INSERT = 0
   UPDATE = 1
+  DELETE = 2
 }
 
 // Paimon-specific part of TFinalizeParams.

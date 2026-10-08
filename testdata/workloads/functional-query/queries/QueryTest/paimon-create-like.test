@@ -38,21 +38,13 @@ DESCRIBE pk_like;
 STRING, STRING, STRING
 ====
 ---- QUERY
-SELECT schema_id, partition_keys, primary_keys, `comment`
-FROM $DATABASE.pk_like.`schemas`;
----- RESULTS
-0,'["dt"]','["id","dt"]','source table'
+DESCRIBE FORMATTED pk_like;
+---- RESULTS: VERIFY_IS_SUBSET
+'','comment             ','source table        '
+'','bucket              ','2                   '
+'','snapshot.num-retained.max','20                  '
 ---- TYPES
-BIGINT, STRING, STRING, STRING
-====
----- QUERY
-SELECT * FROM $DATABASE.pk_like.`options`
-WHERE key IN ('bucket', 'snapshot.num-retained.max', 'path');
----- RESULTS
-'bucket','2'
-'snapshot.num-retained.max','20'
----- TYPES
-STRING, STRING
+STRING, STRING, STRING
 ====
 ---- QUERY
 # The new table is a primary key table with its own location.

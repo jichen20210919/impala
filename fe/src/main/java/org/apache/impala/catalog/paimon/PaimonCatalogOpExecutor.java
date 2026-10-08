@@ -362,9 +362,14 @@ public class PaimonCatalogOpExecutor {
       Map<Long, List<CommitMessage>> committables = new HashMap<>();
       committables.put(BatchWriteBuilder.COMMIT_IDENTIFIER, messages);
       int numCommitted = commit.filterAndCommit(committables);
-      String opLabel = param.getOperation() == TPaimonOperation.UPDATE
-          ? "UPDATE"
-          : (param.isIs_overwrite() ? "INSERT OVERWRITE" : "INSERT");
+      String opLabel;
+      if (param.getOperation() == TPaimonOperation.UPDATE) {
+        opLabel = "UPDATE";
+      } else if (param.getOperation() == TPaimonOperation.DELETE) {
+        opLabel = "DELETE";
+      } else {
+        opLabel = param.isIs_overwrite() ? "INSERT OVERWRITE" : "INSERT";
+      }
       catalogTimeline.markEvent("Committed Paimon " + opLabel);
       return numCommitted;
     } catch (Exception e) {

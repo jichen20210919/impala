@@ -1,0 +1,53 @@
+# Paimon DELETE on primary-key tables.
+====
+---- QUERY
+CREATE TABLE pk_del_tbl (
+  id INT,
+  name STRING,
+  amount DECIMAL(10,2),
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO pk_del_tbl VALUES (1, 'a', 1.10), (2, 'b', 2.20), (3, 'c', 3.30);
+DELETE FROM pk_del_tbl WHERE id = 1;
+DELETE FROM pk_del_tbl WHERE id = 2 AND name = 'b';
+SELECT * FROM pk_del_tbl ORDER BY id;
+---- RESULTS
+3,'c',3.30
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+CREATE TABLE part_pk_del_tbl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO part_pk_del_tbl PARTITION(dt='2024-01-01')
+  VALUES (1, 'a'), (2, 'b');
+INSERT INTO part_pk_del_tbl PARTITION(dt='2024-01-02') VALUES (3, 'c');
+DELETE FROM part_pk_del_tbl WHERE id = 1 AND dt = '2024-01-01';
+SELECT id, name, dt FROM part_pk_del_tbl ORDER BY id, dt;
+---- RESULTS
+2,'b','2024-01-01'
+3,'c','2024-01-02'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+DELETE FROM pk_del_tbl;
+---- CATCH
+AnalysisException: For deleting every row, please use TRUNCATE.
+====
+---- QUERY
+DELETE FROM pk_del_tbl WHERE true;
+---- CATCH
+AnalysisException: For deleting every row, please use TRUNCATE.

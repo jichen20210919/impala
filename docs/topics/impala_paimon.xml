@@ -503,9 +503,27 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
         Impala writes one <codeph>UPDATE_AFTER</codeph> (<codeph>+U</codeph>) row per
         updated record with the full row image after applying the assignments. On
         fixed-bucket tables, rows are hash-partitioned on the partition keys and bucket
-        keys before the write, like <codeph>INSERT</codeph>. <codeph>DELETE</codeph>,
-        <codeph>MERGE</codeph>, and <codeph>UPDATE</codeph> on append-only tables are
-        not supported yet.
+        keys before the write, like <codeph>INSERT</codeph>. <codeph>MERGE</codeph> and
+        <codeph>UPDATE</codeph> on append-only tables are not supported yet.
+      </p>
+    </conbody>
+  </concept>
+
+  <concept id="paimon_delete">
+    <title>Deleting from Paimon tables</title>
+    <conbody>
+      <p>
+        <codeph>DELETE</codeph> is supported on primary-key Paimon tables that Impala can
+        write with the native table sink, with the same restrictions as
+        <codeph>UPDATE</codeph> and <codeph>INSERT</codeph>. Append-only tables without a
+        primary key cannot be deleted with <codeph>DELETE</codeph>. To remove all rows,
+        use <codeph>TRUNCATE</codeph> instead of an unqualified
+        <codeph>DELETE FROM</codeph> statement.
+      </p>
+      <p>
+        Impala writes one <codeph>DELETE</codeph> (<codeph>-D</codeph>) row per removed
+        record with the full existing row image. Rows are hash-partitioned on the partition
+        keys and bucket keys before the write, like <codeph>UPDATE</codeph>.
       </p>
     </conbody>
   </concept>

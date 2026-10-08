@@ -96,6 +96,7 @@ import org.apache.impala.analysis.DropTableOrViewStmt;
 import org.apache.impala.analysis.GrantRevokePrivStmt;
 import org.apache.impala.analysis.GrantRevokeRoleStmt;
 import org.apache.impala.analysis.InsertStmt;
+import org.apache.impala.analysis.DeleteStmt;
 import org.apache.impala.analysis.UpdateStmt;
 import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.ParsedStatement;
@@ -3395,8 +3396,13 @@ public class Frontend {
         result.stmt_type = TStmtType.DML;
         result.query_exec_request.stmt_type = TStmtType.DML;
         if (analysisResult.isDeleteStmt()) {
-          addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
-              analysisResult.getDeleteStmt(), TIcebergOperation.DELETE);
+          DeleteStmt deleteStmt = analysisResult.getDeleteStmt();
+          if (deleteStmt.isTargetTablePaimonTable()) {
+            addFinalizationParamsForPaimonDelete(queryCtx, queryExecRequest, deleteStmt);
+          } else {
+            addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
+                deleteStmt, TIcebergOperation.DELETE);
+          }
         } else if (analysisResult.isUpdateStmt()) {
           UpdateStmt updateStmt = analysisResult.getUpdateStmt();
           if (updateStmt.isTargetTablePaimonTable()) {
@@ -3576,7 +3582,19 @@ public class Frontend {
    */
   private static void addFinalizationParamsForPaimonUpdate(TQueryCtx queryCtx,
       TQueryExecRequest queryExecRequest, UpdateStmt updateStmt) {
-    FePaimonTable table = (FePaimonTable) updateStmt.getTargetTable();
+    addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
+        (FePaimonTable) updateStmt.getTargetTable(), TPaimonOperation.UPDATE);
+  }
+
+  private static void addFinalizationParamsForPaimonDelete(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, DeleteStmt deleteStmt) {
+    addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
+        (FePaimonTable) deleteStmt.getTargetTable(), TPaimonOperation.DELETE);
+  }
+
+  private static void addFinalizationParamsForPaimonModify(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, FePaimonTable table,
+      TPaimonOperation operation) {
     FileStoreTable paimonTable = PaimonWriteUtil.getFileStoreTable(table);
     Preconditions.checkNotNull(paimonTable);
     TFinalizeParams finalizeParams = new TFinalizeParams();
@@ -3588,7 +3606,7 @@ public class Frontend {
     finalizeParams.setTable_db(db == null ? queryCtx.session.database : db);
 
     TPaimonDmlFinalizeParams paimonParams = new TPaimonDmlFinalizeParams();
-    paimonParams.setOperation(TPaimonOperation.UPDATE);
+    paimonParams.setOperation(operation);
     paimonParams.setCommit_user(PrintId(queryCtx.getQuery_id()));
     finalizeParams.setPaimon_params(paimonParams);
     queryExecRequest.setFinalize_params(finalizeParams);
