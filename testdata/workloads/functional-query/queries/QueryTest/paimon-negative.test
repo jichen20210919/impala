@@ -13,14 +13,14 @@ CREATE TABLE paimon_test_ctas STORED AS PAIMON AS SELECT * FROM functional_parqu
 AnalysisException: CREATE TABLE AS SELECT does not support the (PAIMON) file format. Supported formats are: (PARQUET, TEXTFILE, KUDU, ICEBERG)
 ====
 ---- QUERY
-CREATE TABLE paimon_test_ctas LIKE functional_parquet.alltypes STORED AS PAIMON;
+CREATE TABLE paimon_test_like LIKE functional_parquet.iceberg_partitioned STORED AS PAIMON;
 ---- CATCH
-AnalysisException: CREATE TABLE LIKE is not supported for PAIMON tables.
+AnalysisException: CREATE TABLE LIKE is not supported for creating PAIMON table from table functional_parquet.iceberg_partitioned. The source table must be a Paimon or HDFS table.
 ====
 ---- QUERY
-CREATE TABLE paimon_test_ctas LIKE functional_parquet.paimon_non_partitioned;
+CREATE TABLE paimon_test_like LIKE functional_parquet.paimon_non_partitioned STORED AS PARQUET;
 ---- CATCH
-AnalysisException: CREATE TABLE LIKE is not supported for PAIMON tables.
+AnalysisException: CREATE TABLE LIKE is not supported for creating PARQUET table from Paimon table functional_parquet.paimon_non_partitioned.
 ====
 ---- QUERY
 ALTER TABLE paimon_test REPLACE COLUMNS (level STRING)

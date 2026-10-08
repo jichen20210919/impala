@@ -4718,6 +4718,13 @@ public class CatalogOpExecutor {
     }
     Table srcTable = getExistingTable(srcTblName.getDb(), srcTblName.getTbl(),
         "Load source for CREATE TABLE LIKE", queryId, catalogTimeline);
+    if (srcTable instanceof PaimonTable || fileFormat == THdfsFileFormat.PAIMON) {
+      TCreateTableParams createTableParams =
+          PaimonCatalogOpExecutor.getCreateTableLikeParams(params, srcTable);
+      createPaimonTable(createMetaStoreTable(createTableParams), wantMinimalResult,
+          response, catalogTimeline, createTableParams, debugAction);
+      return;
+    }
     org.apache.hadoop.hive.metastore.api.Table tbl =
         srcTable.getMetaStoreTable().deepCopy();
     tbl.setDbName(tblName.getDb());
