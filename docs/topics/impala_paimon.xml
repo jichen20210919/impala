@@ -293,6 +293,13 @@ LOCATION 'underlying_paimon_table_location';
         <codeph>CREATE TABLE LIKE</codeph> from Iceberg, Kudu or JDBC tables are not
         supported.
       </p>
+      <p>
+        <codeph>CREATE TABLE ... STORED AS PAIMON AS SELECT ...</codeph> creates a
+        managed Paimon table and loads it from a query in one statement. You can use
+        <codeph>PARTITIONED BY</codeph> and <codeph>PRIMARY KEY</codeph> the same way as
+        for a regular <codeph>CREATE TABLE</codeph>. External tables and tables that use
+        the Hadoop catalog are not supported for CTAS.
+      </p>
     </conbody>
   </concept>
 

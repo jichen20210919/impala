@@ -1,0 +1,52 @@
+====
+---- QUERY
+CREATE TABLE ctas_append STORED AS PAIMON AS
+SELECT id, int_col, string_col FROM functional.alltypestiny;
+---- RUNTIME_PROFILE
+NumModifiedRows: 8
+====
+---- QUERY
+SELECT count(*) FROM ctas_append;
+---- RESULTS
+8
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT id, int_col, string_col FROM ctas_append ORDER BY id LIMIT 3;
+---- RESULTS
+0,0,'0'
+1,1,'1'
+2,0,'0'
+---- TYPES
+INT, INT, STRING
+====
+---- QUERY
+CREATE TABLE ctas_part PARTITIONED BY (year) STORED AS PAIMON AS
+SELECT id, int_col, string_col, year FROM functional.alltypes LIMIT 100;
+---- RUNTIME_PROFILE
+NumModifiedRows: 100
+====
+---- QUERY
+SELECT count(*) FROM ctas_part;
+---- RESULTS
+100
+---- TYPES
+BIGINT
+====
+---- QUERY
+CREATE TABLE ctas_pk STORED AS PAIMON
+TBLPROPERTIES ('primary-key'='id', 'bucket'='2', 'snapshot.num-retained.max'='20') AS
+SELECT id, int_col FROM functional.alltypestiny;
+---- RUNTIME_PROFILE
+NumModifiedRows: 8
+====
+---- QUERY
+INSERT INTO ctas_pk VALUES (100, 100);
+INSERT INTO ctas_pk VALUES (100, 200);
+SELECT id, int_col FROM ctas_pk WHERE id = 100;
+---- RESULTS
+100,200
+---- TYPES
+INT, INT
+====

@@ -2826,9 +2826,17 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     AnalysisError("create table foo stored as RCFILE as select 1",
         "CREATE TABLE AS SELECT does not support the (RCFILE) file format. " +
          "Supported formats are: (PARQUET, TEXTFILE, KUDU, ICEBERG)");
-    AnalysisError("create table foo stored as PAIMON as select 1",
-         "CREATE TABLE AS SELECT does not support the (PAIMON) file format. " +
-          "Supported formats are: (PARQUET, TEXTFILE, KUDU, ICEBERG)");
+    AnalyzesOk("create table paimon_ctas stored as paimon as select id from " +
+        "functional.alltypestiny");
+    AnalyzesOk("create table paimon_ctas_part partitioned by (year) stored as paimon " +
+        "as select id, int_col, year from functional.alltypes");
+    AnalyzesOk("create table paimon_ctas_pk primary key (id) stored as paimon as " +
+        "select id, int_col from functional.alltypestiny");
+    AnalysisError("create external table paimon_ext_ctas stored as paimon as select 1",
+        "CREATE TABLE AS SELECT is not supported for external PAIMON tables.");
+    AnalysisError("create table paimon_hadoop_ctas stored as paimon tblproperties " +
+        "('paimon.catalog'='hadoop', 'paimon.catalog_location'='/tmp/wh') as select 1",
+        "CREATE TABLE AS SELECT is not supported for Paimon tables with hadoop catalog.");
     // CTAS with a WITH clause and inline view (IMPALA-1100)
     AnalyzesOk("create table test_with as with with_1 as (select 1 as int_col from " +
         "functional.alltypes as t1 right join (select 1 as int_col from " +

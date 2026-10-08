@@ -8614,7 +8614,7 @@ public class CatalogOpExecutor {
   private void alterCommentOn(TDdlExecRequest ddlRequest, TDdlExecResponse response,
       Optional<TTableName> tTableName, boolean wantMinimalResult,
       EventSequence catalogTimeline)
-      throws ImpalaRuntimeException, CatalogException, InternalException {
+      throws ImpalaException {
     Preconditions.checkState(tTableName.isPresent());
     TCommentOnParams params = ddlRequest.getComment_on_params();
     TUniqueId queryId = ddlRequest.isSetHeader() && ddlRequest.header.isSetQuery_id() ?
@@ -8782,7 +8782,7 @@ public class CatalogOpExecutor {
   private void alterCommentOnTableOrView(TableName tableName, String comment,
       boolean wantMinimalResult, TDdlExecResponse response, EventSequence catalogTimeline,
       @Nullable String debugAction, TUniqueId queryId)
-      throws CatalogException, InternalException, ImpalaRuntimeException {
+      throws ImpalaException {
     Table tbl = getExistingTable(tableName.getDb(), tableName.getTbl(),
         "Load for ALTER COMMENT", queryId, catalogTimeline);
     tryWriteLock(tbl, catalogTimeline);
@@ -8821,7 +8821,7 @@ public class CatalogOpExecutor {
   private void alterCommentOnColumn(TableName tableName, String columnName,
       String comment, boolean wantMinimalResult, TDdlExecResponse response,
       EventSequence catalogTimeline, @Nullable String debugAction, TUniqueId queryId)
-      throws CatalogException, InternalException, ImpalaRuntimeException {
+      throws ImpalaException {
     Table tbl = getExistingTable(tableName.getDb(), tableName.getTbl(),
         "Load for ALTER COLUMN COMMENT", queryId, catalogTimeline);
     tryWriteLock(tbl, catalogTimeline);
