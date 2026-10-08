@@ -22,6 +22,7 @@ import com.google.common.collect.Lists;
 
 import org.apache.hadoop.hive.metastore.api.AlreadyExistsException;
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
+import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.TableLoadingException;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.common.ImpalaRuntimeException;
@@ -29,8 +30,10 @@ import org.apache.impala.thrift.TAlterTableAddColsParams;
 import org.apache.impala.thrift.TAlterTableAlterColParams;
 import org.apache.impala.thrift.TAlterTableParams;
 import org.apache.impala.thrift.TColumn;
+import org.apache.impala.thrift.TCreateTableLikeParams;
 import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.thrift.TDropTableOrViewParams;
+import org.apache.impala.thrift.THdfsFileFormat;
 import org.apache.impala.thrift.TPaimonOperationParam;
 import org.apache.impala.util.DebugUtils;
 import org.apache.impala.util.EventSequence;
@@ -147,8 +150,8 @@ public class PaimonCatalogOpExecutor {
       SchemaManager schemaManager = new FileSystemSchemaManager(fileIO, path);
       Optional<TableSchema> tableSchema = schemaManager.latest();
       if (!tableSchema.isPresent()) {
-        Schema schema = PaimonUtil.genPaimonSchema(
-            all_columns, partitionKeys, params.getTable_properties());
+        Schema schema = PaimonUtil.genPaimonSchema(all_columns, partitionKeys,
+            params.getTable_properties(), params.getComment());
         schemaManager.createTable(schema);
         LOG.info("Create paimon table successful.");
       } else {
@@ -159,6 +162,79 @@ public class PaimonCatalogOpExecutor {
     } catch (Exception ex) {
       throw new ImpalaRuntimeException("Failed to create paimon table", ex);
     }
+  }
+
+  /**
+   * Returns the parameters to create the Paimon table of the CREATE TABLE LIKE statement
+   * 'likeParams', whose source table is 'srcTable'. For a Paimon source table, the
+   * fields, partition keys, primary keys, options and comment are copied from its
+   * Paimon schema, except for the options that pin the table location, snapshot or
+   * branch. For an HDFS source table, its columns and partition columns are used.
+   */
+  public static TCreateTableParams getCreateTableLikeParams(
+      TCreateTableLikeParams likeParams, org.apache.impala.catalog.Table srcTable) {
+    TCreateTableParams params = new TCreateTableParams();
+    params.setTable_name(likeParams.getTable_name());
+    params.setOwner(likeParams.getOwner());
+    params.setIs_external(false);
+    params.setIf_not_exists(likeParams.isIf_not_exists());
+    params.setFile_format(THdfsFileFormat.PAIMON);
+    params.setLocation(likeParams.getLocation());
+    params.setServer_name(likeParams.getServer_name());
+    Map<String, String> tblProps = new HashMap<>();
+    List<TColumn> columns = new ArrayList<>();
+    List<TColumn> partitionColumns = new ArrayList<>();
+    String comment = likeParams.getComment();
+    if (srcTable instanceof PaimonTable) {
+      FileStoreTable src = (FileStoreTable) ((PaimonTable) srcTable).getPaimonApiTable();
+      List<String> partitionKeys = lowerCase(src.partitionKeys());
+      for (DataField field : src.rowType().getFields()) {
+        String name = field.name().toLowerCase();
+        TColumn col = srcTable.getColumn(name).toThrift();
+        if (partitionKeys.contains(name)) {
+          partitionColumns.add(col);
+        } else {
+          columns.add(col);
+        }
+      }
+      for (Map.Entry<String, String> option : src.options().entrySet()) {
+        if (!isLocationOrScanOption(option.getKey())) {
+          tblProps.put(option.getKey(), option.getValue());
+        }
+      }
+      if (!src.primaryKeys().isEmpty()) {
+        tblProps.put(CoreOptions.PRIMARY_KEY.key(),
+            StringUtils.join(lowerCase(src.primaryKeys()), ","));
+      }
+      if (comment == null) comment = src.comment().orElse(null);
+    } else {
+      for (Column col : srcTable.getNonClusteringColumns()) {
+        columns.add(col.toThrift());
+      }
+      for (Column col : srcTable.getClusteringColumns()) {
+        partitionColumns.add(col.toThrift());
+      }
+      tblProps.put(CoreOptions.DELETION_VECTORS_ENABLED.key(), "true");
+    }
+    if (!partitionColumns.isEmpty()) params.setPartition_columns(partitionColumns);
+    tblProps.put(PaimonUtil.STORAGE_HANDLER, PaimonUtil.PAIMON_STORAGE_HANDLER);
+    params.setColumns(columns);
+    params.setTable_properties(tblProps);
+    params.setComment(comment);
+    return params;
+  }
+
+  private static boolean isLocationOrScanOption(String key) {
+    return key.equals(CoreOptions.PATH.key())
+        || key.equals(CoreOptions.PARTITION.key())
+        || key.equals(CoreOptions.PRIMARY_KEY.key())
+        || key.equals(CoreOptions.BRANCH.key())
+        || key.startsWith("scan.")
+        || key.startsWith("incremental-between");
+  }
+
+  private static List<String> lowerCase(List<String> names) {
+    return names.stream().map(String::toLowerCase).collect(Collectors.toList());
   }
 
   /**

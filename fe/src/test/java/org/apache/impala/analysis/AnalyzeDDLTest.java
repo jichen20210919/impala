@@ -3132,10 +3132,38 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "functional.alltypes");
     AnalysisError("create table tbl sort by zorder (int_col,foo) like " +
         "functional.alltypes", "Could not find SORT BY column 'foo' in table.");
-    // Cannot support create table like for PAIMON tables.
+    // CREATE TABLE LIKE for PAIMON tables.
+    AnalyzesOk("create table test_like like functional_parquet.paimon_partitioned" +
+        " STORED BY PAIMON");
+    AnalyzesOk("create table test_like like functional_parquet.paimon_pk_mor");
+    AnalyzesOk("create table test_like like functional.alltypes stored as paimon");
+    AnalyzesOk("create table test_like like functional_parquet.complextypestbl " +
+        "stored as paimon location '/test-warehouse/new_paimon_table'");
     AnalysisError("create table test_like like functional_parquet.paimon_partitioned" +
-            " STORED BY PAIMON",
-        "CREATE TABLE LIKE is not supported for PAIMON tables.");
+        " stored as parquet", "CREATE TABLE LIKE is not supported for creating " +
+        "PARQUET table from Paimon table functional_parquet.paimon_partitioned.");
+    AnalysisError("create table test_like like functional_parquet.iceberg_partitioned" +
+        " stored as paimon", "CREATE TABLE LIKE is not supported for creating " +
+        "PAIMON table from table functional_parquet.iceberg_partitioned. The source " +
+        "table must be a Paimon or HDFS table.");
+    AnalysisError("create table test_like like functional_hbase.alltypes" +
+        " stored as paimon", "CREATE TABLE LIKE is not supported for creating " +
+        "PAIMON table from table functional_hbase.alltypes.");
+    AnalysisError("create table test_like like functional.alltypes_view" +
+        " stored as paimon", "CREATE TABLE LIKE is not supported for creating " +
+        "PAIMON table from table functional.alltypes_view.");
+    AnalysisError("create table test_like like functional_kudu.alltypes" +
+        " stored as paimon", "functional_kudu.alltypes cannot be cloned into a " +
+        "PAIMON table");
+    AnalysisError("create table test_like like functional.alltypes_datasource" +
+        " stored as paimon", "CREATE TABLE LIKE is not supported for creating " +
+        "PAIMON table from table functional.alltypes_datasource.");
+    AnalysisError("create external table test_like like " +
+        "functional_parquet.paimon_partitioned",
+        "CREATE EXTERNAL TABLE LIKE is not supported for PAIMON tables.");
+    AnalysisError("create table test_like sort by (movieid) like " +
+        "functional_parquet.paimon_partitioned",
+        "SORT BY is not supported by CREATE TABLE LIKE for PAIMON tables.");
 
     // Test creating Iceberg tables from non-Iceberg sources
     // Non-partitioned table to Iceberg

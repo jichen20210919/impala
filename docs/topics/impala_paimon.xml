@@ -283,6 +283,16 @@ LOCATION 'underlying_paimon_table_location';
           </codeblock>
         </li>
       </ul>
+      <p>
+        <codeph>CREATE TABLE new_tbl LIKE src_tbl [STORED AS PAIMON]</codeph> creates an
+        empty Paimon table with the same columns, partition keys, primary keys, table
+        options and comments as a Paimon source table. When
+        <codeph>STORED AS PAIMON</codeph> is specified, the schema is copied from an HDFS
+        table. The new table gets its own warehouse location. Location, snapshot and branch
+        options from the source table are not copied. External tables and
+        <codeph>CREATE TABLE LIKE</codeph> from Iceberg, Kudu or JDBC tables are not
+        supported.
+      </p>
     </conbody>
   </concept>
 

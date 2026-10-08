@@ -20,6 +20,7 @@ package org.apache.impala.analysis;
 import java.util.List;
 
 import org.apache.hadoop.fs.permission.FsAction;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.IcebergTable;
@@ -177,14 +178,14 @@ public class CreateTableLikeStmt extends StatementBase {
 
     // Validate table format restrictions:
     // - JDBC tables cannot be created with CREATE TABLE LIKE (target restriction)
-    // - Paimon tables cannot be used as source or target
+    // - Paimon tables can only be created from Paimon or HDFS tables
     // - Iceberg tables cannot be used to create non-Iceberg tables
     if (fileFormat_ == THdfsFileFormat.JDBC) {
       throw new AnalysisException("CREATE TABLE LIKE is not supported for JDBC tables.");
     } else if (fileFormat_ == THdfsFileFormat.PAIMON
         || srcTable instanceof FePaimonTable) {
-      throw new AnalysisException("CREATE TABLE LIKE is not supported for " +
-          "PAIMON tables.");
+      PaimonAnalyzer.analyzeCreateTableLike(srcTable, fileFormat_, isExternal(),
+          sortColumns_ != null && !sortColumns_.isEmpty());
     } else if (IcebergTable.isIcebergTable(srcTable.getMetaStoreTable())
         && fileFormat_ != null && fileFormat_ != THdfsFileFormat.ICEBERG) {
       throw new AnalysisException(String.format(

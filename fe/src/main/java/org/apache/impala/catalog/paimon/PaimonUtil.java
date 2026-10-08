@@ -129,6 +129,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 
 /**
  * Utils for common paimon related functions.
@@ -264,14 +265,16 @@ public class PaimonUtil {
    * Generates Paimon schema from given columns.
    */
   public static Schema genPaimonSchema(List<TColumn> columns, List<String> partitionKeys,
-      Map<String, String> options) {
+      Map<String, String> options, @Nullable String comment) {
     Schema.Builder schemaBuilder = Schema.newBuilder();
     for (TColumn column : columns) {
       schemaBuilder.column(column.getColumnName().toLowerCase(),
-          PaimonImpalaTypeUtils.fromImpalaType(Type.fromThrift(column.getColumnType())));
+          PaimonImpalaTypeUtils.fromImpalaType(Type.fromThrift(column.getColumnType())),
+          column.isSetComment() ? column.getComment() : null);
     }
     if (!partitionKeys.isEmpty()) { schemaBuilder.partitionKeys(partitionKeys); }
     if (!options.isEmpty()) { schemaBuilder.options(options); }
+    if (comment != null) { schemaBuilder.comment(comment); }
     return schemaBuilder.build();
   }
 
