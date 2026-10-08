@@ -53,6 +53,7 @@ import org.apache.impala.analysis.UpdateStmt;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.KuduColumn;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.common.ImpalaException;
@@ -211,6 +212,10 @@ public class Planner {
       if (stmt.getTargetTable() instanceof FeIcebergTable) {
         rootFragment = createIcebergDmlPlanFragment(
             rootFragment, distributedPlanner, stmt, fragments);
+      } else if (stmt.getTargetTable() instanceof FePaimonTable
+          && !ctx_.isSingleNodeExec()) {
+        rootFragment = distributedPlanner.createDmlFragment(
+            rootFragment, stmt, ctx_.getRootAnalyzer(), fragments);
       }
       // Set up update sink for root fragment
       rootFragment.setSink(stmt.createDataSink());
@@ -388,12 +393,7 @@ public class Planner {
         // for auto-inc the same is true and we simply skip the auto-inc position.
         alignedSourceExprs.add(outputExprs.get(i));
       }
-    } else {
-      // The only non-Kudu updatable table type is Iceberg. Fail fast if that ever
-      // changes so we revisit the position-based expr alignment below.
-      Preconditions.checkState(targetTable instanceof FeIcebergTable,
-          "UPDATE lineage: expected an Iceberg target table, got %s",
-          targetTable.getClass().getSimpleName());
+    } else if (targetTable instanceof FeIcebergTable) {
       // For Iceberg UPDATE, extract targets from the SET assignments and pair each
       // with its output-expr from the sink.
       for (Pair<SlotRef, Expr> assignment : updateStmt.getAssignments()) {
@@ -408,6 +408,27 @@ public class Planner {
             targetTable.getTableName(),
             ColumnLineageGraph.getTableType(targetTable)));
         alignedSourceExprs.add(outputExprs.get(colIdx));
+      }
+    } else {
+      Preconditions.checkState(targetTable instanceof FePaimonTable,
+          "UPDATE lineage: expected a Paimon target table, got %s",
+          targetTable.getClass().getSimpleName());
+      int numClusteringCols = targetTable.getNumClusteringCols();
+      int numNonClusteringCols = targetTable.getNonClusteringColumns().size();
+      for (Pair<SlotRef, Expr> assignment : updateStmt.getAssignments()) {
+        Column col = assignment.first.getResolvedPath().destColumn();
+        int colIdx = col.getPosition();
+        int outputIdx = colIdx < numClusteringCols
+            ? numNonClusteringCols + colIdx
+            : colIdx - numClusteringCols;
+        Preconditions.checkState(outputIdx < outputExprs.size(),
+            "UPDATE lineage: output index %s out of range for output exprs (size %s)",
+            outputIdx, outputExprs.size());
+        String qualifiedName = targetTable.getTableName() + "." + col.getName();
+        targetColLabels.add(new ColumnLabel(qualifiedName,
+            targetTable.getTableName(),
+            ColumnLineageGraph.getTableType(targetTable)));
+        alignedSourceExprs.add(outputExprs.get(outputIdx));
       }
     }
     return new LineageProjection(currentOperationType(), targetColLabels,

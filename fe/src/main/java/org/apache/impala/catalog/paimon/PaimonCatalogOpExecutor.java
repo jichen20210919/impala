@@ -38,6 +38,7 @@ import org.apache.impala.thrift.TCreateTableLikeParams;
 import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.thrift.TDropTableOrViewParams;
 import org.apache.impala.thrift.THdfsFileFormat;
+import org.apache.impala.thrift.TPaimonOperation;
 import org.apache.impala.thrift.TPaimonOperationParam;
 import org.apache.impala.util.DebugUtils;
 import org.apache.impala.util.EventSequence;
@@ -361,8 +362,10 @@ public class PaimonCatalogOpExecutor {
       Map<Long, List<CommitMessage>> committables = new HashMap<>();
       committables.put(BatchWriteBuilder.COMMIT_IDENTIFIER, messages);
       int numCommitted = commit.filterAndCommit(committables);
-      catalogTimeline.markEvent("Committed Paimon " +
-          (param.isIs_overwrite() ? "INSERT OVERWRITE" : "INSERT"));
+      String opLabel = param.getOperation() == TPaimonOperation.UPDATE
+          ? "UPDATE"
+          : (param.isIs_overwrite() ? "INSERT OVERWRITE" : "INSERT");
+      catalogTimeline.markEvent("Committed Paimon " + opLabel);
       return numCommitted;
     } catch (Exception e) {
       try {

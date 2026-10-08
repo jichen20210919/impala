@@ -34,7 +34,12 @@ import org.apache.paimon.types.MapType;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.types.TimestampType;
 
+import org.apache.impala.analysis.Expr;
+import org.apache.impala.catalog.Column;
+import org.apache.impala.catalog.FeTable;
+
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -203,5 +208,30 @@ public class PaimonWriteUtil {
     Map<String, String> options = new HashMap<>(table.options());
     options.put(CoreOptions.WRITE_ONLY.key(), Boolean.toString(useWriteOnly(table)));
     return options;
+  }
+
+  /**
+   * Returns shuffle expressions for fixed-bucket Paimon tables so rows of the same
+   * primary key reach the same writer. 'rowExprs' must list values in Hive column order
+   * (non-clustering columns first, then partition columns), matching INSERT/UPDATE plans.
+   */
+  public static List<Expr> buildFixedBucketShuffleExprs(FeTable table,
+      List<Expr> partitionKeyExprs, List<Expr> rowExprs) {
+    if (!(table instanceof FePaimonTable)) return Collections.emptyList();
+    FileStoreTable paimonTable = getFileStoreTable((FePaimonTable) table);
+    if (paimonTable == null
+        || paimonTable.bucketMode() != BucketMode.HASH_FIXED) {
+      return Collections.emptyList();
+    }
+    List<Expr> result = new ArrayList<>(partitionKeyExprs);
+    int numClusteringCols = table.getNumClusteringCols();
+    for (String key : getBucketKeys(paimonTable)) {
+      Column col = table.getColumn(key.toLowerCase());
+      Preconditions.checkNotNull(col);
+      result.add(col.getPosition() < numClusteringCols
+          ? partitionKeyExprs.get(col.getPosition())
+          : rowExprs.get(col.getPosition() - numClusteringCols));
+    }
+    return result;
   }
 }

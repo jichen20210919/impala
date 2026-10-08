@@ -82,6 +82,7 @@ PaimonTableSink::PaimonTableSink(TDataSinkId sink_id, const DataSinkConfig& sink
     const TTableSink& table_sink, RuntimeState* state)
   : DataSink(sink_id, sink_config, "PaimonTableSink", state),
     paimon_sink_(table_sink.paimon_table_sink),
+    sink_action_(table_sink.action),
     table_name_(table_sink.paimon_table_sink.table_location) {
   DCHECK(table_sink.__isset.paimon_table_sink);
 }
@@ -286,6 +287,11 @@ Status PaimonTableSink::WriteRows(const vector<TupleRow*>& rows,
   paimon::RecordBatchBuilder builder(&c_array);
   builder.SetPartition(partition);
   if (paimon_sink_.num_buckets > 0) builder.SetBucket(bucket);
+  if (sink_action_ == TSinkAction::UPDATE) {
+    vector<paimon::RecordBatch::RowKind> row_kinds(
+        rows.size(), paimon::RecordBatch::RowKind::UPDATE_AFTER);
+    builder.SetRowKinds(row_kinds);
+  }
   std::unique_ptr<paimon::RecordBatch> record_batch;
   IMPALA_PAIMON_ASSIGN_OR_RETURN(record_batch, builder.Finish());
   SCOPED_TIMER(write_timer_);

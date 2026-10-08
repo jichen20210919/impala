@@ -155,24 +155,44 @@ public class PaimonAnalyzer {
    * Check that the target of an INSERT statement is a Paimon table Impala can write.
    */
   public static void analyzeInsertStmt(FeTable table) throws AnalysisException {
+    analyzeWriteTarget(table, "INSERT into");
+  }
+
+  /**
+   * Check that the target of an UPDATE statement is a primary-key Paimon table Impala
+   * can write.
+   */
+  public static void analyzeUpdateTarget(FePaimonTable table) throws AnalysisException {
+    analyzeWriteTarget(table, "UPDATE");
+    FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(table);
+    Preconditions.checkNotNull(fileStoreTable);
+    if (fileStoreTable.primaryKeys().isEmpty()) {
+      throw new AnalysisException(String.format(
+          "Impala does not support UPDATE on Paimon table %s without a primary key",
+          table.getFullName()));
+    }
+  }
+
+  private static void analyzeWriteTarget(FeTable table, String operation)
+      throws AnalysisException {
     Preconditions.checkState(table instanceof FePaimonTable);
     if (table instanceof PaimonIncrementalTable) {
       throw new AnalysisException(String.format(
-          "Impala does not support INSERT into Paimon system or time travel table: %s",
-          table.getFullName()));
+          "Impala does not support %s Paimon system or time travel table: %s",
+          operation, table.getFullName()));
     }
     FileStoreTable fileStoreTable =
         PaimonWriteUtil.getFileStoreTable((FePaimonTable) table);
     if (fileStoreTable == null) {
       throw new AnalysisException(String.format(
-          "Impala does not support INSERT into Paimon table %s: not a file store table",
-          table.getFullName()));
+          "Impala does not support %s Paimon table %s: not a file store table",
+          operation, table.getFullName()));
     }
     String reason = PaimonWriteUtil.getUnsupportedWriteReason(fileStoreTable);
     if (reason != null) {
       throw new AnalysisException(String.format(
-          "Impala does not support INSERT into Paimon table %s: %s",
-          table.getFullName(), reason));
+          "Impala does not support %s Paimon table %s: %s",
+          operation, table.getFullName(), reason));
     }
   }
 

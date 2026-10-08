@@ -311,10 +311,13 @@ def run_daemon_with_options(daemon_binary, args, output_file, jvm_debug_port=Non
 def build_java_tool_options(jvm_debug_port=None):
   """Construct the value of the JAVA_TOOL_OPTIONS environment variable to pass to
   daemons."""
-  java_tool_options = ""
+  # Native libraries such as paimon-cpp carry large static TLS, which glibc carves out
+  # of every thread stack. Without this, JVM threads with small stacks (e.g. the
+  # "process reaper") overflow immediately.
+  java_tool_options = "-XX:+AdjustStackSizeForTLS"
   # In a Docker container the Java error file location is always fixed.
   if options.docker_network is not None:
-    java_tool_options = "-XX:ErrorFile=/opt/impala/java-error/hs_err_pid_%p.log"
+    java_tool_options += " -XX:ErrorFile=/opt/impala/java-error/hs_err_pid_%p.log"
   if jvm_debug_port is not None:
     java_tool_options = ("-agentlib:jdwp=transport=dt_socket,address={debug_port},"
         "server=y,suspend=n ").format(debug_port=jvm_debug_port) + java_tool_options

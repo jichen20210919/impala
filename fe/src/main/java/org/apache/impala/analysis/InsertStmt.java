@@ -64,7 +64,6 @@ import org.apache.impala.thrift.TIcebergPartitionTransformType;
 import org.apache.impala.thrift.TSortingOrder;
 import org.apache.impala.util.ExprUtil;
 import org.apache.impala.util.IcebergUtil;
-import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
 
 /**
@@ -1200,21 +1199,8 @@ public class InsertStmt extends DmlStatementBase {
   @Override
   public List<Expr> getShuffleExprs() {
     if (!(table_ instanceof FePaimonTable)) return super.getShuffleExprs();
-    FileStoreTable paimonTable =
-        PaimonWriteUtil.getFileStoreTable((FePaimonTable) table_);
-    if (paimonTable.bucketMode() != BucketMode.HASH_FIXED) {
-      return super.getShuffleExprs();
-    }
-    List<Expr> result = new ArrayList<>(partitionKeyExprs_);
-    int numClusteringCols = table_.getNumClusteringCols();
-    for (String key : PaimonWriteUtil.getBucketKeys(paimonTable)) {
-      Column col = table_.getColumn(key.toLowerCase());
-      Preconditions.checkNotNull(col);
-      result.add(col.getPosition() < numClusteringCols
-          ? partitionKeyExprs_.get(col.getPosition())
-          : resultExprs_.get(col.getPosition() - numClusteringCols));
-    }
-    return result;
+    return PaimonWriteUtil.buildFixedBucketShuffleExprs(
+        table_, partitionKeyExprs_, resultExprs_);
   }
   public long getWriteId() { return writeId_; }
 
