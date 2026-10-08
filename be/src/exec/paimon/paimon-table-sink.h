@@ -84,6 +84,7 @@ class PaimonTableSink : public DataSink {
   Status CheckMemLimit(RuntimeState* state);
 
   const TPaimonTableSink paimon_sink_;
+  const TSinkAction::type sink_action_;
   std::string table_name_;
 
   std::unique_ptr<PaimonRowBatchConverter> converter_;

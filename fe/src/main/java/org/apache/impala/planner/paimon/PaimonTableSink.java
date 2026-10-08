@@ -68,8 +68,8 @@ public class PaimonTableSink extends TableSink {
   private final FileStoreTable paimonTable_;
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
-      List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered) {
-    super(targetTable, Op.INSERT, buildSinkOutputExprs(targetTable, partitionKeyExprs,
+      List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered, Op sinkOp) {
+    super(targetTable, sinkOp, buildSinkOutputExprs(targetTable, partitionKeyExprs,
         outputExprs));
     Preconditions.checkState(targetTable instanceof FePaimonTable);
     partitionKeyExprs_ = partitionKeyExprs;
@@ -132,7 +132,7 @@ public class PaimonTableSink extends TableSink {
       for (Expr expr : partitionKeyExprs_) keys.add(expr.toSql());
       detail.append(", PARTITION-KEYS=(").append(String.join(",", keys)).append(")");
     }
-    output.append(String.format("%sWRITE TO PAIMON [%s%s]\n", prefix,
+    output.append(String.format("%s%s PAIMON [%s%s]\n", prefix, sinkOp_.toExplainString(),
         targetTable_.getFullName(), detail));
     if (explainLevel.ordinal() > TExplainLevel.MINIMAL.ordinal()) {
       output.append(detailPrefix).append("bucket-mode=")

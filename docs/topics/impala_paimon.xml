@@ -489,6 +489,27 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
     </conbody>
   </concept>
 
+  <concept id="paimon_update">
+    <title>Updating Paimon tables</title>
+    <conbody>
+      <p>
+        <codeph>UPDATE</codeph> is supported on primary-key Paimon tables that Impala can
+        write with the native table sink: fixed-bucket and bucket-unaware tables using
+        Parquet or ORC, with the same type and table-property restrictions as
+        <codeph>INSERT</codeph>. Append-only tables without a primary key cannot be
+        updated. Primary-key columns cannot appear in the <codeph>SET</codeph> clause.
+      </p>
+      <p>
+        Impala writes one <codeph>UPDATE_AFTER</codeph> (<codeph>+U</codeph>) row per
+        updated record with the full row image after applying the assignments. On
+        fixed-bucket tables, rows are hash-partitioned on the partition keys and bucket
+        keys before the write, like <codeph>INSERT</codeph>. <codeph>DELETE</codeph>,
+        <codeph>MERGE</codeph>, and <codeph>UPDATE</codeph> on append-only tables are
+        not supported yet.
+      </p>
+    </conbody>
+  </concept>
+
   <concept id="paimon_incremental">
     <title>Incremental reads of Paimon tables</title>
     <conbody>

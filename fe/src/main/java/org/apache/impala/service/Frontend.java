@@ -96,6 +96,7 @@ import org.apache.impala.analysis.DropTableOrViewStmt;
 import org.apache.impala.analysis.GrantRevokePrivStmt;
 import org.apache.impala.analysis.GrantRevokeRoleStmt;
 import org.apache.impala.analysis.InsertStmt;
+import org.apache.impala.analysis.UpdateStmt;
 import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.ParsedStatement;
 import org.apache.impala.analysis.PartitionKeyValue;
@@ -3397,8 +3398,13 @@ public class Frontend {
           addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
               analysisResult.getDeleteStmt(), TIcebergOperation.DELETE);
         } else if (analysisResult.isUpdateStmt()) {
-          addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
-              analysisResult.getUpdateStmt(), TIcebergOperation.UPDATE);
+          UpdateStmt updateStmt = analysisResult.getUpdateStmt();
+          if (updateStmt.isTargetTablePaimonTable()) {
+            addFinalizationParamsForPaimonUpdate(queryCtx, queryExecRequest, updateStmt);
+          } else {
+            addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
+                updateStmt, TIcebergOperation.UPDATE);
+          }
         } else if (analysisResult.isOptimizeStmt()) {
           addFinalizationParamsForIcebergOptimize(queryCtx, queryExecRequest,
               analysisResult.getOptimizeStmt());
@@ -3568,6 +3574,26 @@ public class Frontend {
    * Add the finalize params for an INSERT into a Paimon table. The data files are
    * committed by catalogd from the Paimon commit messages of the table sinks.
    */
+  private static void addFinalizationParamsForPaimonUpdate(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, UpdateStmt updateStmt) {
+    FePaimonTable table = (FePaimonTable) updateStmt.getTargetTable();
+    FileStoreTable paimonTable = PaimonWriteUtil.getFileStoreTable(table);
+    Preconditions.checkNotNull(paimonTable);
+    TFinalizeParams finalizeParams = new TFinalizeParams();
+    finalizeParams.setIs_overwrite(false);
+    finalizeParams.setHdfs_base_dir(paimonTable.location().toString());
+    finalizeParams.setTable_name(table.getTableName().getTbl());
+    finalizeParams.setTable_id(DescriptorTable.TABLE_SINK_ID);
+    String db = table.getTableName().getDb();
+    finalizeParams.setTable_db(db == null ? queryCtx.session.database : db);
+
+    TPaimonDmlFinalizeParams paimonParams = new TPaimonDmlFinalizeParams();
+    paimonParams.setOperation(TPaimonOperation.UPDATE);
+    paimonParams.setCommit_user(PrintId(queryCtx.getQuery_id()));
+    finalizeParams.setPaimon_params(paimonParams);
+    queryExecRequest.setFinalize_params(finalizeParams);
+  }
+
   private static void addFinalizationParamsForPaimonInsert(TQueryCtx queryCtx,
       TQueryExecRequest queryExecRequest, InsertStmt insertStmt) {
     FePaimonTable table = (FePaimonTable) insertStmt.getTargetTable();

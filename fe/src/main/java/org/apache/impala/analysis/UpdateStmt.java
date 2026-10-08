@@ -24,6 +24,7 @@ import java.util.List;
 
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.Pair;
 import org.apache.impala.planner.DataSink;
 
@@ -42,7 +43,7 @@ import org.apache.impala.planner.DataSink;
  * clause. The type of the right-hand side of each assignment must be
  * assignment compatible with the left-hand side column type.
  *
- * Currently, only Kudu and Iceberg tables can be updated.
+ * Currently, Kudu, Iceberg and Paimon tables can be updated.
  */
 public class UpdateStmt extends ModifyStmt {
 
@@ -58,12 +59,17 @@ public class UpdateStmt extends ModifyStmt {
 
   @Override
   protected void createModifyImpl() {
-    // Currently Kudu and Iceberg tables are supported.
     if (table_ instanceof FeKuduTable) {
       modifyImpl_ = new KuduUpdateImpl(this);
     } else if (table_ instanceof FeIcebergTable) {
       modifyImpl_ = new IcebergUpdateImpl(this);
+    } else if (table_ instanceof FePaimonTable) {
+      modifyImpl_ = new PaimonUpdateImpl(this);
     }
+  }
+
+  public boolean isTargetTablePaimonTable() {
+    return table_ instanceof FePaimonTable;
   }
 
   @Override
