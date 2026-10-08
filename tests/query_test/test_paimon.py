@@ -95,6 +95,10 @@ class TestPaimonScan(ImpalaTestSuite):
     """ALTER TABLE DROP PARTITION with full, partial and NULL partition specs."""
     self.run_test_case('QueryTest/paimon-drop-partition', vector, unique_database)
 
+  def test_paimon_comment(self, vector, unique_database):
+    """COMMENT ON TABLE/COLUMN is stored in the Paimon schema."""
+    self.run_test_case('QueryTest/paimon-comment', vector, unique_database)
+
   def test_paimon_create_like(self, vector, unique_database):
     """CREATE TABLE LIKE from Paimon and HDFS tables, and writing the new tables."""
     self.run_test_case('QueryTest/paimon-create-like', vector, unique_database)
