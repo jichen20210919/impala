@@ -19,11 +19,15 @@ package org.apache.impala.analysis;
 
 import com.google.common.base.Preconditions;
 
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
+import org.apache.impala.catalog.FeIcebergTable;
+import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 
 /**
  * Represents an ALTER TABLE <tbl> EXECUTE <operation>(<parameters>) statement on Iceberg
- * tables. For supported operations see the subclasses.
+ * or Paimon tables. For supported operations see the subclasses.
  */
 public class AlterTableExecuteStmt extends AlterTableStmt {
 
@@ -106,6 +110,22 @@ public class AlterTableExecuteStmt extends AlterTableStmt {
       default:
         Preconditions.checkState(false, "Invalid function call in ALTER TABLE EXECUTE.");
     }
+  }
+
+  /**
+   * Ensures the target table supports maintenance EXECUTE operations (Iceberg or Paimon
+   * file-store tables). For Paimon, rejects system, time travel, and incremental tables.
+   */
+  protected void ensureIcebergOrPaimonMaintenanceTarget() throws AnalysisException {
+    FeTable table = getTargetTable();
+    if (table instanceof FeIcebergTable) return;
+    if (table instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableTarget((FePaimonTable) table);
+      return;
+    }
+    throw new AnalysisException(String.format(
+        "ALTER TABLE EXECUTE is only supported for Iceberg and Paimon tables: %s",
+        table.getTableName()));
   }
 
 }

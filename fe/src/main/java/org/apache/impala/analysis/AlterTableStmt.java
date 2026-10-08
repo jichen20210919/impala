@@ -130,7 +130,10 @@ public abstract class AlterTableStmt extends StatementBase implements SingleTabl
         || this instanceof AlterTableAlterColStmt
         || this instanceof AlterTableSetTblProperties
         || this instanceof AlterTableUnSetTblProperties
-        || this instanceof AlterTableDropPartitionStmt)) {
+        || this instanceof AlterTableDropPartitionStmt
+        || this instanceof AlterTableExecuteExpireSnapshotsStmt
+        || this instanceof AlterTableExecuteRollbackStmt
+        || this instanceof AlterTableExecuteRemoveOrphanFilesStmt)) {
       throw new AnalysisException(String.format(
           "ALTER TABLE %s not allowed on PAIMON table: %s", getOperation(),
           table_.getFullName()));
