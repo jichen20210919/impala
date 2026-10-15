@@ -567,4 +567,374 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
   return Status::OK();
 }
 
+Status AllocateArrowBuffer(
+    MemPool* mem_pool, int64_t size, const char* buffer_name, uint8_t** buffer) {
+  // Arrow requires buffers to be at least 8-byte aligned.
+  *buffer = mem_pool->TryAllocate(size);
+  if (UNLIKELY(*buffer == nullptr)) {
+    std::string details = Substitute(
+        "Failed to allocate $0 bytes for arrow $1 buffer.", size, buffer_name);
+    return mem_pool->mem_tracker()->MemLimitExceeded(nullptr, details, size);
+  }
+  return Status::OK();
+}
+
+template<typename IsNullFn>
+Status CreateArrowNullBuffer(std::shared_ptr<arrow::Buffer>& arrow_null_buffer,
+    int num_rows, MemPool* mem_pool, IsNullFn is_null_fn) {
+  int null_buffer_size = BitUtil::RoundUpNumBytes(num_rows);
+  uint8_t* null_buffer;
+  RETURN_IF_ERROR(AllocateArrowBuffer(mem_pool, null_buffer_size, "null", &null_buffer));
+  memset(null_buffer, 0, null_buffer_size);
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (!is_null_fn(row_idx)) {
+      int buffer_idx = row_idx / 8;
+      int bit_idx = row_idx % 8;
+      null_buffer[buffer_idx] |= (1 << bit_idx);
+    }
+  }
+
+  arrow_null_buffer = std::make_shared<arrow::Buffer>(null_buffer, null_buffer_size);
+  return Status::OK();
+}
+
+template<typename IsNullFn, typename GetSlotFn>
+Status CreateArrayCustomBuffers(std::shared_ptr<arrow::Array>& array, int num_rows,
+    int slot_size, MemPool* mem_pool,
+    const std::shared_ptr<arrow::DataType>& arrow_data_type, IsNullFn is_null_fn,
+    GetSlotFn get_slot_fn) {
+  // Create buffer 0 for null flags.
+  std::shared_ptr<arrow::Buffer> arrow_null_buffer;
+
+  RETURN_IF_ERROR(CreateArrowNullBuffer(arrow_null_buffer, num_rows, mem_pool,
+      is_null_fn));
+
+  // Create buffer 1 for values.
+  int value_buffer_size = num_rows * slot_size;
+  uint8_t* value_buffer;
+  RETURN_IF_ERROR(
+      AllocateArrowBuffer(mem_pool, value_buffer_size, "value", &value_buffer));
+  // Null rows are not written, don't expose uninitialized memory for them.
+  memset(value_buffer, 0, value_buffer_size);
+
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (!is_null_fn(row_idx)) {
+      const void* slot = get_slot_fn(row_idx);
+      memcpy(value_buffer + row_idx * slot_size, slot, slot_size);
+    }
+  }
+  std::shared_ptr<arrow::Buffer> arrow_value_buffer =
+      std::make_shared<arrow::Buffer>(value_buffer, value_buffer_size);
+
+  std::shared_ptr<arrow::ArrayData> arrow_array_data = arrow::ArrayData::Make(
+    arrow_data_type, num_rows, {arrow_null_buffer, arrow_value_buffer}
+  );
+
+  array = arrow::MakeArray(arrow_array_data);
+
+  return Status::OK();
+}
+
+// Arrow stores booleans as bits, while Impala stores them as bytes.
+template<typename IsNullFn, typename GetSlotFn>
+Status CreateBooleanArray(std::shared_ptr<arrow::Array>& array, int num_rows,
+    MemPool* mem_pool, IsNullFn is_null_fn, GetSlotFn get_slot_fn) {
+  std::shared_ptr<arrow::Buffer> arrow_null_buffer;
+  RETURN_IF_ERROR(CreateArrowNullBuffer(arrow_null_buffer, num_rows, mem_pool,
+      is_null_fn));
+
+  int value_buffer_size = BitUtil::RoundUpNumBytes(num_rows);
+  uint8_t* value_buffer;
+  RETURN_IF_ERROR(
+      AllocateArrowBuffer(mem_pool, value_buffer_size, "value", &value_buffer));
+  memset(value_buffer, 0, value_buffer_size);
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (!is_null_fn(row_idx) && *static_cast<const bool*>(get_slot_fn(row_idx))) {
+      value_buffer[row_idx / 8] |= (1 << (row_idx % 8));
+    }
+  }
+  std::shared_ptr<arrow::Buffer> arrow_value_buffer =
+      std::make_shared<arrow::Buffer>(value_buffer, value_buffer_size);
+
+  array = arrow::MakeArray(arrow::ArrayData::Make(
+      arrow::boolean(), num_rows, {arrow_null_buffer, arrow_value_buffer}));
+  return Status::OK();
+}
+
+template<typename IsNullFn, typename GetSlotFn>
+Status CreateArrayCustomTimestampBuffers(std::shared_ptr<arrow::Array>& array,
+    int num_rows, MemPool* mem_pool, IsNullFn is_null_fn, GetSlotFn get_slot_fn) {
+  // Create buffer 0 for null flags.
+  std::shared_ptr<arrow::Buffer> arrow_null_buffer;
+  RETURN_IF_ERROR(CreateArrowNullBuffer(arrow_null_buffer, num_rows, mem_pool,
+      is_null_fn));
+
+  // Create buffer 1 for values.
+  int value_buffer_size = num_rows * sizeof(int64_t);
+  uint8_t* value_buffer;
+  RETURN_IF_ERROR(
+      AllocateArrowBuffer(mem_pool, value_buffer_size, "value", &value_buffer));
+  // Null rows are not written, don't expose uninitialized memory for them.
+  memset(value_buffer, 0, value_buffer_size);
+
+  int64_t* timestamp_values = reinterpret_cast<int64_t*>(value_buffer);
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (!is_null_fn(row_idx)) {
+      const void* slot = get_slot_fn(row_idx);
+      // Sub-microsecond precision is truncated.
+      if (UNLIKELY(!static_cast<const TimestampValue*>(slot)->FloorUtcToUnixTimeMicros(
+          timestamp_values + row_idx))) {
+        return Status(Substitute("Invalid timestamp in row $0.", row_idx));
+      }
+    }
+  }
+  std::shared_ptr<arrow::Buffer> arrow_value_buffer =
+      std::make_shared<arrow::Buffer>(value_buffer, value_buffer_size);
+
+  std::shared_ptr<arrow::ArrayData> arrow_array_data = arrow::ArrayData::Make(
+    arrow::timestamp(arrow::TimeUnit::MICRO), num_rows,
+    {arrow_null_buffer, arrow_value_buffer});
+
+  array = arrow::MakeArray(arrow_array_data);
+
+  return Status::OK();
+}
+
+// Creates a variable length array, e.g. utf8 or binary. 'get_value_fn' returns the
+// bytes of a non-null row, and is called twice for each row.
+template<typename IsNullFn, typename GetValueFn>
+Status CreateVarLenArray(std::shared_ptr<arrow::Array>& array, int num_rows,
+    const std::shared_ptr<arrow::DataType>& arrow_data_type, MemPool* mem_pool,
+    IsNullFn is_null_fn, GetValueFn get_value_fn) {
+  // Create buffer 0 for null flags.
+  std::shared_ptr<arrow::Buffer> arrow_null_buffer;
+  RETURN_IF_ERROR(CreateArrowNullBuffer(arrow_null_buffer, num_rows, mem_pool,
+      is_null_fn));
+
+  // Create buffer 1 for value offsets.
+  int offset_buffer_size = (num_rows + 1) * sizeof(int32_t);
+  uint8_t* offset_buffer;
+  RETURN_IF_ERROR(
+      AllocateArrowBuffer(mem_pool, offset_buffer_size, "offset", &offset_buffer));
+
+  int32_t* offsets = reinterpret_cast<int32_t*>(offset_buffer);
+  int64_t offset = 0;
+  offsets[0] = 0;
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (!is_null_fn(row_idx)) offset += get_value_fn(row_idx).size();
+    if (UNLIKELY(offset > std::numeric_limits<int32_t>::max())) {
+      return Status(Substitute("Total size of variable length values exceeds the "
+          "$0 byte limit of arrow arrays at row $1.",
+          std::numeric_limits<int32_t>::max(), row_idx));
+    }
+    offsets[row_idx + 1] = offset;
+  }
+  std::shared_ptr<arrow::Buffer> arrow_offset_buffer =
+      std::make_shared<arrow::Buffer>(offset_buffer, offset_buffer_size);
+
+  // Create buffer 2 for values.
+  int value_buffer_size = offset;
+  uint8_t* value_buffer;
+  RETURN_IF_ERROR(
+      AllocateArrowBuffer(mem_pool, value_buffer_size, "value", &value_buffer));
+
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (is_null_fn(row_idx)) continue;
+    std::string_view value = get_value_fn(row_idx);
+    if (!value.empty()) {
+      memcpy(value_buffer + offsets[row_idx], value.data(), value.size());
+    }
+  }
+  std::shared_ptr<arrow::Buffer> arrow_value_buffer =
+      std::make_shared<arrow::Buffer>(value_buffer, value_buffer_size);
+
+  array = arrow::MakeArray(arrow::ArrayData::Make(arrow_data_type, num_rows,
+      {arrow_null_buffer, arrow_offset_buffer, arrow_value_buffer}));
+  return Status::OK();
+}
+
+// Decimals are converted to big-endian two's complement binary values with the fewest
+// bytes, like Java's BigInteger.toByteArray(). Arrow->Impala reads the same format.
+template<typename DecimalType, typename IsNullFn, typename GetSlotFn>
+Status CreateDecimalArray(std::shared_ptr<arrow::Array>& array, int num_rows,
+    MemPool* mem_pool, IsNullFn is_null_fn, GetSlotFn get_slot_fn) {
+  constexpr int SIZE = sizeof(typename DecimalType::StorageType);
+  uint8_t bytes[SIZE];
+  auto get_value_fn = [&](int row_idx) {
+    const DecimalType* value = static_cast<const DecimalType*>(get_slot_fn(row_idx));
+    typename DecimalType::StorageType unscaled = value->value();
+    BitUtil::ByteSwap(bytes, &unscaled, SIZE);
+    int start = 0;
+    // Skip leading bytes that only repeat the sign bit of the next byte.
+    while (start < SIZE - 1
+        && ((bytes[start] == 0x00 && (bytes[start + 1] & 0x80) == 0)
+            || (bytes[start] == 0xff && (bytes[start + 1] & 0x80) != 0))) {
+      ++start;
+    }
+    return std::string_view(reinterpret_cast<const char*>(bytes + start), SIZE - start);
+  };
+  return CreateVarLenArray(array, num_rows, arrow::binary(), mem_pool, is_null_fn,
+      get_value_fn);
+}
+
+template<typename IsNullFn, typename GetSlotFn>
+Status CreateArrowArray(std::shared_ptr<arrow::Array>& arrow_array, int num_rows,
+    const ColumnType& type, MemPool* mem_pool, IsNullFn is_null_fn,
+    GetSlotFn get_slot_fn) {
+  std::shared_ptr<arrow::DataType> arrow_data_type;
+  switch (type.type) {
+    case TYPE_CHAR: {
+      // The value keeps the padding of the CHAR slot.
+      int len = type.len;
+      auto get_value_fn = [&get_slot_fn, len](int row_idx) {
+        return std::string_view(static_cast<const char*>(get_slot_fn(row_idx)), len);
+      };
+      return CreateVarLenArray(arrow_array, num_rows, arrow::utf8(), mem_pool,
+          is_null_fn, get_value_fn);
+    }
+    case TYPE_STRING:
+    case TYPE_VARCHAR: {
+      auto get_value_fn = [&get_slot_fn](int row_idx) {
+        const StringValue* value =
+            static_cast<const StringValue*>(get_slot_fn(row_idx));
+        return std::string_view(value->Ptr(), value->Len());
+      };
+      return CreateVarLenArray(arrow_array, num_rows,
+          type.IsBinaryType() ? arrow::binary() : arrow::utf8(), mem_pool, is_null_fn,
+          get_value_fn);
+    }
+    case TYPE_BOOLEAN: {
+      return CreateBooleanArray(arrow_array, num_rows, mem_pool, is_null_fn, get_slot_fn);
+    }
+    case TYPE_DATE: {
+      arrow_data_type = arrow::date32();
+      break;
+    }
+    case TYPE_TINYINT: {
+      arrow_data_type = arrow::int8();
+      break;
+    }
+    case TYPE_SMALLINT: {
+      arrow_data_type = arrow::int16();
+      break;
+    }
+    case TYPE_INT: {
+      arrow_data_type = arrow::int32();
+      break;
+    }
+    case TYPE_BIGINT: {
+      arrow_data_type = arrow::int64();
+      break;
+    }
+    case TYPE_FLOAT: {
+      arrow_data_type = arrow::float32();
+      break;
+    }
+    case TYPE_DOUBLE: {
+      arrow_data_type = arrow::float64();
+      break;
+    }
+    case TYPE_DECIMAL: {
+      switch (type.GetByteSize()) {
+        case 4:
+          return CreateDecimalArray<Decimal4Value>(arrow_array, num_rows, mem_pool,
+              is_null_fn, get_slot_fn);
+        case 8:
+          return CreateDecimalArray<Decimal8Value>(arrow_array, num_rows, mem_pool,
+              is_null_fn, get_slot_fn);
+        case 16:
+          return CreateDecimalArray<Decimal16Value>(arrow_array, num_rows, mem_pool,
+              is_null_fn, get_slot_fn);
+        default:
+          DCHECK(false) << "Invalid decimal size: " << type.GetByteSize();
+          return Status(Substitute("Invalid decimal size: $0", type.GetByteSize()));
+      }
+    }
+    case TYPE_TIMESTAMP: {
+      return CreateArrayCustomTimestampBuffers(arrow_array, num_rows, mem_pool,
+          is_null_fn, get_slot_fn);
+    }
+    case TYPE_ARRAY:
+    case TYPE_STRUCT:
+    case TYPE_MAP: {
+      // TODO: Remove this once complex types are supported.
+      return Status("Arrow conversion not supported for complex types.");
+    }
+    default: {
+      DCHECK(false) << "Unsupported column type: " << type.type;
+      return Status(Substitute("Unsupported column type: $0", type.DebugString()));
+    }
+  }
+
+  DCHECK(arrow_data_type != nullptr);
+  return CreateArrayCustomBuffers(arrow_array, num_rows, type.GetSlotSize(), mem_pool,
+      arrow_data_type, is_null_fn, get_slot_fn);
+}
+
+Status CreateArrowArrayFromTupleSlot(
+    std::shared_ptr<arrow::Array>& arrow_array, const RowBatch* row_batch,
+    const SlotDescriptor* slot_desc, MemPool* mem_pool) {
+  NullIndicatorOffset null_indicator_offset = slot_desc->null_indicator_offset();
+  // A null tuple means that all of its slots are null.
+  auto is_null_fn = [row_batch, &null_indicator_offset](int row_idx) {
+    const Tuple* tuple = row_batch->GetRow(row_idx)->GetTuple(0);
+    return tuple == nullptr || tuple->IsNull(null_indicator_offset);
+  };
+
+  int tuple_offset = slot_desc->tuple_offset();
+  auto get_slot_fn = [row_batch, tuple_offset](int row_idx) {
+    return row_batch->GetRow(row_idx)->GetTuple(0)->GetSlot(tuple_offset);
+  };
+
+  return CreateArrowArray(arrow_array, row_batch->num_rows(), slot_desc->type(),
+      mem_pool, is_null_fn, get_slot_fn);
+}
+
+Status ArrowConverter::ConvertRowBatchToArrowRecordBatch(const RowBatch* row_batch,
+    std::shared_ptr<arrow::RecordBatch>& record_batch, MemPool* mem_pool) {
+  // Make arrow schema based on tuple descriptor.
+  const RowDescriptor* row_desc = row_batch->row_desc();
+  if (UNLIKELY(row_desc->num_tuples_no_inline() != 1)) {
+    return Status(Substitute("Arrow conversion requires rows with exactly 1 tuple, "
+        "got $0.", row_desc->num_tuples_no_inline()));
+  }
+
+  TupleDescriptor* tuple_desc = row_desc->tuple_descriptors()[0];
+  std::vector<std::shared_ptr<arrow::Field>> arrow_fields;
+  arrow_fields.reserve(tuple_desc->slots().size());
+  std::vector<std::shared_ptr<arrow::Array>> arrow_arrays;
+  arrow_arrays.reserve(tuple_desc->slots().size());
+
+  for (int slot_idx = 0; slot_idx < tuple_desc->slots().size(); ++slot_idx) {
+    const SlotDescriptor* slot_desc = tuple_desc->slots()[slot_idx];
+    std::shared_ptr<arrow::Array> arrow_array;
+
+    RETURN_IF_ERROR(CreateArrowArrayFromTupleSlot(arrow_array, row_batch, slot_desc,
+        mem_pool));
+
+    arrow_fields.push_back(arrow::field(Substitute("field$0", slot_idx),
+        arrow_array->type()));
+    arrow_arrays.push_back(arrow_array);
+  }
+
+  std::shared_ptr<arrow::Schema> arrow_schema = arrow::schema(arrow_fields);
+  record_batch = arrow::RecordBatch::Make(arrow_schema, row_batch->num_rows(),
+      arrow_arrays);
+
+  return Status::OK();
+}
+
+Status ArrowConverter::ConvertRawValuesToArrowArray(const void** raw_values,
+      int num_rows, std::shared_ptr<arrow::Array>& arrow_array, const ColumnType& type,
+      MemPool* mem_pool) {
+  auto is_null_fn = [raw_values](int row_idx) {
+    return raw_values[row_idx] == nullptr;
+  };
+  auto get_slot_fn = [raw_values](int row_idx) {
+    return raw_values[row_idx];
+  };
+
+  return CreateArrowArray(arrow_array, num_rows, type, mem_pool, is_null_fn, get_slot_fn);
+}
+
 }
