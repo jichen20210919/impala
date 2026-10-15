@@ -28,6 +28,7 @@
 namespace impala {
 
 class MemPool;
+class RowBatch;
 class RuntimeState;
 class SlotWriter;
 class TupleDescriptor;
@@ -42,6 +43,19 @@ public:
   static Status ConvertArrowArrayToRawValues(const arrow::Array* array,
       void** raw_values, uint8_t* value_buffer, const ColumnType& type, MemPool* mem_pool,
       RuntimeState* state);
+
+  /// Convert Impala::RowBatch into arrow::RecordBatch.
+  /// Memory for buffers will be allocated from mem_pool. The arrow buffers do not own
+  /// this memory, so mem_pool must not be cleared or freed while they are in use.
+  static Status ConvertRowBatchToArrowRecordBatch(const RowBatch* row_batch,
+      std::shared_ptr<arrow::RecordBatch>& record_batch, MemPool* mem_pool);
+
+  /// Convert an array of raw values into an arrow::Array.
+  /// Memory for buffers will be allocated from mem_pool. The arrow buffers do not own
+  /// this memory, so mem_pool must not be cleared or freed while they are in use.
+  static Status ConvertRawValuesToArrowArray(const void** raw_values, int num_rows,
+      std::shared_ptr<arrow::Array>& arrow_array, const ColumnType& type,
+      MemPool* mem_pool);
 };
 
 /// Converts arrow::RecordBatches into batches of Impala tuples of 'tuple_desc'.

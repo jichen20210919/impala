@@ -31,11 +31,13 @@
 #include "runtime/mem-pool.h"
 #include "runtime/mem-tracker.h"
 #include "runtime/multi-precision.h"
+#include "runtime/row-batch.h"
 #include "runtime/smallable-string.h"
 #include "runtime/string-value.h"
 #include "runtime/test-env.h"
 #include "runtime/timestamp-value.h"
 #include "runtime/tuple.h"
+#include "runtime/tuple-row.h"
 #include "testutil/desc-tbl-builder.h"
 #include "testutil/gtest-util.h"
 
@@ -404,6 +406,111 @@ std::shared_ptr<arrow::RecordBatch> MakeRecordBatch(
   return arrow::RecordBatch::Make(arrow::schema(fields), arrays[0]->length(), arrays);
 }
 
+// Returns the floor value of a / b. Assumes that b > 0.
+int64_t FloorDiv(int64_t a, int64_t b) {
+  DCHECK_GT(b, 0);
+  int64_t result = a / b;
+  if (a < 0 && a % b != 0) result--;
+  return result;
+}
+
+// Impala -> Arrow converts timestamps to microseconds, truncating nanoseconds.
+int64_t ToMicros(const arrow::TimestampArray& array, int row_idx) {
+  int64_t value = array.Value(row_idx);
+  switch (static_cast<const arrow::TimestampType&>(*array.type()).unit()) {
+    case arrow::TimeUnit::SECOND: return value * 1000000;
+    case arrow::TimeUnit::MILLI: return value * 1000;
+    case arrow::TimeUnit::MICRO: return value;
+    default: return FloorDiv(value, 1000);
+  }
+}
+
+TimestampValue TimestampFromMicros(int64_t micros) {
+  int64_t seconds = FloorDiv(micros, 1000000);
+  return ExpectedTimestamp(seconds, (micros - seconds * 1000000) * 1000);
+}
+
+int128_t DecodeBigEndian(std::string_view bytes) {
+  // Sign-extends values shorter than 16 bytes: the bits not shifted out keep the sign.
+  __uint128_t value = !bytes.empty() && static_cast<int8_t>(bytes[0]) < 0 ? ~0 : 0;
+  for (char c : bytes) value = (value << 8) | static_cast<uint8_t>(c);
+  return static_cast<int128_t>(value);
+}
+
+// Checks 'output', the result of converting the Impala values of 'c' to Arrow, against
+// the arrow array of 'c' that the Impala values were created from.
+void CheckArrowArray(const ColumnCase& c, const arrow::Array& output) {
+  ASSERT_EQ(c.array->length(), output.length());
+  EXPECT_ARROW_OK(output.ValidateFull());
+  switch (c.type.type) {
+    case TYPE_CHAR: {
+      // CHAR values keep their padding.
+      ASSERT_TRUE(output.type()->Equals(arrow::utf8())) << output.type()->ToString();
+      const auto& input = static_cast<const arrow::StringArray&>(*c.array);
+      const auto& result = static_cast<const arrow::StringArray&>(output);
+      for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
+        ASSERT_EQ(input.IsNull(row_idx), result.IsNull(row_idx)) << "row " << row_idx;
+        if (input.IsNull(row_idx)) continue;
+        std::string expected(input.GetView(row_idx));
+        expected.resize(c.type.len, ' ');
+        EXPECT_EQ(expected, result.GetView(row_idx)) << "row " << row_idx;
+      }
+      break;
+    }
+    case TYPE_TIMESTAMP: {
+      ASSERT_TRUE(output.type()->Equals(arrow::timestamp(arrow::TimeUnit::MICRO)))
+          << output.type()->ToString();
+      const auto& input = static_cast<const arrow::TimestampArray&>(*c.array);
+      const auto& result = static_cast<const arrow::TimestampArray&>(output);
+      for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
+        ASSERT_EQ(input.IsNull(row_idx), result.IsNull(row_idx)) << "row " << row_idx;
+        if (input.IsNull(row_idx)) continue;
+        EXPECT_EQ(ToMicros(input, row_idx), result.Value(row_idx)) << "row " << row_idx;
+      }
+      break;
+    }
+    case TYPE_DECIMAL: {
+      // Big-endian two's complement unscaled values, like the input of Arrow->Impala.
+      ASSERT_TRUE(output.type()->Equals(arrow::binary())) << output.type()->ToString();
+      const auto& input = static_cast<const arrow::BinaryArray&>(*c.array);
+      const auto& result = static_cast<const arrow::BinaryArray&>(output);
+      for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
+        ASSERT_EQ(input.IsNull(row_idx), result.IsNull(row_idx)) << "row " << row_idx;
+        if (input.IsNull(row_idx)) continue;
+        int len = result.value_length(row_idx);
+        EXPECT_GT(len, 0) << "row " << row_idx;
+        EXPECT_LE(len, c.type.GetByteSize()) << "row " << row_idx;
+        int128_t expected = DecodeBigEndian(input.GetView(row_idx));
+        int128_t actual = DecodeBigEndian(result.GetView(row_idx));
+        EXPECT_TRUE(expected == actual) << "row " << row_idx << ": expected "
+            << Decimal16Value(expected).ToString(38, 0) << ", actual "
+            << Decimal16Value(actual).ToString(38, 0);
+      }
+      break;
+    }
+    default:
+      EXPECT_TRUE(output.Equals(*c.array)) << "expected: " << c.array->ToString()
+          << "\nactual: " << output.ToString();
+  }
+}
+
+// Returns a case for converting 'output', the result of converting the Impala values of
+// 'c' to Arrow, back to Impala.
+ColumnCase RoundTripCase(const ColumnCase& c,
+    const std::shared_ptr<arrow::Array>& output) {
+  ColumnCase result = c;
+  result.array = output;
+  if (c.type.type == TYPE_TIMESTAMP) {
+    std::shared_ptr<arrow::TimestampArray> input =
+        std::static_pointer_cast<arrow::TimestampArray>(c.array);
+    result.check_value = [input](int i, const void* value) {
+      EXPECT_EQ(TimestampFromMicros(ToMicros(*input, i)),
+          *static_cast<const TimestampValue*>(value));
+    };
+  }
+  return result;
+}
+
 } // namespace
 
 class ArrowConverterTest : public testing::Test {
@@ -422,16 +529,109 @@ class ArrowConverterTest : public testing::Test {
     mem_pool_->FreeAll();
   }
 
-  TupleDescriptor* BuildTupleDesc(
-      const vector<ColumnType>& slot_types, const vector<bool>& nullable = {}) {
+  TupleDescriptor* BuildTupleDesc(const vector<ColumnType>& slot_types,
+      const vector<bool>& nullable = {}) {
+    return BuildRowDesc(slot_types, nullable)->tuple_descriptors()[0];
+  }
+
+  RowDescriptor* BuildRowDesc(const vector<ColumnType>& slot_types,
+      const vector<bool>& nullable = {}, bool nullable_tuple = false) {
     DescriptorTblBuilder tbl_builder(test_env_->exec_env()->frontend(), &pool_);
     TupleDescBuilder& tuple_builder = tbl_builder.DeclareTuple();
     for (int i = 0; i < slot_types.size(); ++i) {
       tuple_builder.AddSlot(slot_types[i], nullable.empty() || nullable[i]);
     }
-    RowDescriptor* row_desc = pool_.Add(new RowDescriptor(*tbl_builder.Build(),
-        vector<TTupleId>(1, 0), vector<bool>(1, false)));
-    return row_desc->tuple_descriptors()[0];
+    return pool_.Add(new RowDescriptor(*tbl_builder.Build(),
+        vector<TTupleId>(1, 0), vector<bool>(1, nullable_tuple)));
+  }
+
+  // Converts the arrays of 'cases' into Impala tuples, and returns a row batch with a
+  // row for each tuple. If 'null_tuples' is true, rows where the first array is null get
+  // a null tuple. Returns nullptr on error.
+  RowBatch* MakeRowBatch(const vector<ColumnCase>& cases, bool null_tuples = false) {
+    vector<ColumnType> types;
+    vector<bool> nullable;
+    vector<std::shared_ptr<arrow::Array>> arrays;
+    types.reserve(cases.size());
+    nullable.reserve(cases.size());
+    arrays.reserve(cases.size());
+    for (const ColumnCase& c : cases) {
+      types.push_back(c.type);
+      nullable.push_back(c.nullable);
+      arrays.push_back(c.array);
+    }
+    RowDescriptor* row_desc = BuildRowDesc(types, nullable, null_tuples);
+    TupleDescriptor* tuple_desc = row_desc->tuple_descriptors()[0];
+    int num_rows = arrays[0]->length();
+    int tuple_size = tuple_desc->byte_size();
+    uint8_t* tuple_mem = mem_pool_->Allocate(num_rows * tuple_size);
+    ArrowToTupleConverter converter(tuple_desc);
+    Status status = converter.Init(runtime_state_);
+    if (status.ok()) {
+      status = converter.Convert(*MakeRecordBatch(arrays), tuple_mem, mem_pool_.get());
+    }
+    if (!status.ok()) {
+      ADD_FAILURE() << status.GetDetail();
+      return nullptr;
+    }
+
+    RowBatch* batch =
+        pool_.Add(new RowBatch(row_desc, std::max(num_rows, 1), &tracker_));
+    for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+      int batch_row_idx = batch->AddRow();
+      Tuple* tuple = null_tuples && arrays[0]->IsNull(row_idx) ?
+          nullptr : reinterpret_cast<Tuple*>(tuple_mem + row_idx * tuple_size);
+      batch->GetRow(batch_row_idx)->SetTuple(0, tuple);
+      batch->CommitLastRow();
+    }
+    return batch;
+  }
+
+  // Converts the arrays of 'cases' into an Impala row batch, converts that into an arrow
+  // record batch, checks the result, and checks converting the result back to Impala.
+  void RowBatchToArrowAndCheck(
+      const vector<ColumnCase>& cases, bool null_tuples = false) {
+    RowBatch* row_batch = MakeRowBatch(cases, null_tuples);
+    ASSERT_TRUE(row_batch != nullptr);
+    std::shared_ptr<arrow::RecordBatch> record_batch;
+    ASSERT_OK(ArrowConverter::ConvertRowBatchToArrowRecordBatch(
+        row_batch, record_batch, mem_pool_.get()));
+    ASSERT_TRUE(record_batch != nullptr);
+    ASSERT_EQ(cases.size(), record_batch->num_columns());
+    ASSERT_EQ(row_batch->num_rows(), record_batch->num_rows());
+
+    vector<ColumnCase> round_trip_cases;
+    round_trip_cases.reserve(cases.size());
+    for (int col = 0; col < cases.size(); ++col) {
+      SCOPED_TRACE(cases[col].name);
+      const std::shared_ptr<arrow::Array>& output = record_batch->column(col);
+      CheckArrowArray(cases[col], *output);
+      // Converting malformed arrays back could crash.
+      if (output->ValidateFull().ok()) {
+        round_trip_cases.push_back(RoundTripCase(cases[col], output));
+      }
+    }
+    if (!round_trip_cases.empty()) {
+      ConvertAndCheckTuples(round_trip_cases, 0, record_batch->num_rows());
+    }
+  }
+
+  // Converts the array of 'c' into Impala raw values, converts those into an arrow
+  // array, checks the result, and checks converting the result back to Impala.
+  void RawValuesToArrowAndCheck(const ColumnCase& c) {
+    int num_rows = c.array->length();
+    vector<void*> raw_values(num_rows);
+    vector<uint8_t> value_buffer(num_rows * c.type.GetSlotSize());
+    ASSERT_OK(ArrowConverter::ConvertArrowArrayToRawValues(c.array.get(),
+        raw_values.data(), value_buffer.data(), c.type, mem_pool_.get(),
+        runtime_state_));
+    std::shared_ptr<arrow::Array> output;
+    ASSERT_OK(ArrowConverter::ConvertRawValuesToArrowArray(
+        const_cast<const void**>(raw_values.data()), num_rows, output, c.type,
+        mem_pool_.get()));
+    ASSERT_TRUE(output != nullptr);
+    CheckArrowArray(c, *output);
+    if (output->ValidateFull().ok()) ConvertAndCheckRawValues(RoundTripCase(c, output));
   }
 
   // Builds a tuple descriptor with a slot for each of 'cases'.
@@ -819,6 +1019,142 @@ TEST_F(ArrowConverterTest, StringMemLimitExceeded) {
       raw_values.data(), value_buffer.data(), type, &limited_pool, runtime_state_);
   EXPECT_TRUE(status.IsMemLimitExceeded()) << status.GetDetail();
   limited_pool.FreeAll();
+}
+
+// The Impala->Arrow tests below create Impala values by converting the arrow arrays of
+// the cases above, and compare the result of converting them back to Arrow with the
+// original arrays.
+
+// Converts every supported type through row batches and raw values, with and without
+// nulls, and also from non-nullable slots. Slices with lengths that are not multiples
+// of 8 exercise the last byte of arrow's null bitmaps.
+TEST_F(ArrowConverterTest, ToArrowAllTypes) {
+  for (bool with_nulls : {true, false}) {
+    SCOPED_TRACE(with_nulls ? "with nulls" : "without nulls");
+    for (const ColumnCase& c : MakeAllTypeCases(with_nulls)) {
+      SCOPED_TRACE(c.name);
+      RowBatchToArrowAndCheck({c});
+      RawValuesToArrowAndCheck(c);
+      for (int length : {1, 13}) {
+        SCOPED_TRACE(Substitute("slice of $0 rows", length));
+        ColumnCase slice = SliceCase(c, 3, length);
+        RowBatchToArrowAndCheck({slice});
+        RawValuesToArrowAndCheck(slice);
+      }
+      if (!with_nulls) {
+        ColumnCase non_nullable = c;
+        non_nullable.nullable = false;
+        RowBatchToArrowAndCheck({non_nullable});
+      }
+    }
+  }
+}
+
+// Converts all types from a single tuple, alternating columns with and without nulls.
+TEST_F(ArrowConverterTest, ToArrowAllTypesInOneTuple) {
+  vector<ColumnCase> with_nulls = MakeAllTypeCases(true);
+  vector<ColumnCase> without_nulls = MakeAllTypeCases(false);
+  vector<ColumnCase> cases;
+  cases.reserve(with_nulls.size());
+  for (int i = 0; i < with_nulls.size(); ++i) {
+    cases.push_back(i % 2 == 0 ? with_nulls[i] : without_nulls[i]);
+  }
+  RowBatchToArrowAndCheck(cases);
+}
+
+// A null tuple converts to null values in all columns. The null tuples are in the rows
+// where all input arrays are null, so the expected output is the same.
+TEST_F(ArrowConverterTest, ToArrowNullTuples) {
+  RowBatchToArrowAndCheck(MakeAllTypeCases(true), true);
+}
+
+TEST_F(ArrowConverterTest, ToArrowEmptyBatch) {
+  vector<ColumnCase> cases;
+  for (const ColumnCase& c : MakeAllTypeCases(true)) cases.push_back(SliceCase(c, 0, 0));
+  RowBatchToArrowAndCheck(cases);
+  for (const ColumnCase& c : cases) {
+    SCOPED_TRACE(c.name);
+    RawValuesToArrowAndCheck(c);
+  }
+}
+
+TEST_F(ArrowConverterTest, ToArrowComplexTypesNotSupported) {
+  ColumnType array_type;
+  array_type.type = TYPE_ARRAY;
+  array_type.children.push_back(ColumnType(TYPE_INT));
+  vector<const void*> raw_values(NUM_ROWS, nullptr);
+  std::shared_ptr<arrow::Array> output;
+  Status status = ArrowConverter::ConvertRawValuesToArrowArray(raw_values.data(),
+      NUM_ROWS, output, array_type, mem_pool_.get());
+  ASSERT_FALSE(status.ok());
+  EXPECT_STR_CONTAINS(status.GetDetail(), "not supported for complex types");
+}
+
+TEST_F(ArrowConverterTest, ToArrowMemLimitExceeded) {
+  for (const ColumnCase& c : MakeAllTypeCases(true)) {
+    SCOPED_TRACE(c.name);
+    vector<void*> raw_values(NUM_ROWS);
+    vector<uint8_t> value_buffer(NUM_ROWS * c.type.GetSlotSize());
+    ASSERT_OK(ArrowConverter::ConvertArrowArrayToRawValues(c.array.get(),
+        raw_values.data(), value_buffer.data(), c.type, mem_pool_.get(),
+        runtime_state_));
+
+    MemTracker limited_tracker(100);
+    MemPool limited_pool(&limited_tracker);
+    std::shared_ptr<arrow::Array> output;
+    Status status = ArrowConverter::ConvertRawValuesToArrowArray(
+        const_cast<const void**>(raw_values.data()), NUM_ROWS, output, c.type,
+        &limited_pool);
+    EXPECT_TRUE(status.IsMemLimitExceeded()) << status.GetDetail();
+    limited_pool.FreeAll();
+  }
+}
+
+TEST_F(ArrowConverterTest, ToArrowNullValuesAreZeroed) {
+  // A cleared MemPool reuses its chunks, so new allocations contain the old bytes.
+  const int dirty_size = 1024 * 1024;
+  MemPool output_pool(&tracker_);
+  for (const ColumnCase& c : MakeAllTypeCases(true)) {
+    SCOPED_TRACE(c.name);
+    vector<void*> raw_values(NUM_ROWS);
+    vector<uint8_t> value_buffer(NUM_ROWS * c.type.GetSlotSize());
+    ASSERT_OK(ArrowConverter::ConvertArrowArrayToRawValues(c.array.get(),
+        raw_values.data(), value_buffer.data(), c.type, mem_pool_.get(),
+        runtime_state_));
+
+    output_pool.Clear();
+    memset(output_pool.Allocate(dirty_size), 0xff, dirty_size);
+    output_pool.Clear();
+    std::shared_ptr<arrow::Array> output;
+    ASSERT_OK(ArrowConverter::ConvertRawValuesToArrowArray(
+        const_cast<const void**>(raw_values.data()), NUM_ROWS, output, c.type,
+        &output_pool));
+
+    const auto* type = dynamic_cast<const arrow::FixedWidthType*>(output->type().get());
+    if (type == nullptr || type->bit_width() % 8 != 0) continue;
+    int byte_width = type->bit_width() / 8;
+    const uint8_t* values = output->data()->buffers[1]->data();
+    for (int row_idx = 0; row_idx < NUM_ROWS; ++row_idx) {
+      if (!output->IsNull(row_idx)) continue;
+      for (int i = 0; i < byte_width; ++i) {
+        ASSERT_EQ(0, values[row_idx * byte_width + i]) << "row " << row_idx;
+      }
+    }
+  }
+  output_pool.FreeAll();
+}
+
+TEST_F(ArrowConverterTest, ToArrowMultipleTuplesNotSupported) {
+  DescriptorTblBuilder tbl_builder(test_env_->exec_env()->frontend(), &pool_);
+  tbl_builder.DeclareTuple() << ColumnType(TYPE_INT);
+  tbl_builder.DeclareTuple() << ColumnType(TYPE_INT);
+  RowDescriptor row_desc(*tbl_builder.Build(), {0, 1}, {false, false});
+  RowBatch row_batch(&row_desc, 1, &tracker_);
+  std::shared_ptr<arrow::RecordBatch> record_batch;
+  Status status = ArrowConverter::ConvertRowBatchToArrowRecordBatch(
+      &row_batch, record_batch, mem_pool_.get());
+  ASSERT_FALSE(status.ok());
+  EXPECT_STR_CONTAINS(status.GetDetail(), "exactly 1 tuple");
 }
 
 } // namespace impala
