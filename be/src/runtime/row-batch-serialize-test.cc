@@ -183,6 +183,61 @@ class RowBatchSerializeTest : public testing::Test {
   // Recursively checks that 'deserialized_tuple' is valid and has the same contents as
   // 'tuple'. 'deserialized_tuple' should be the result of serializing then deserializing
   // 'tuple'.
+  void TestTupleSlotsEqual(const SlotDescriptor* slot_desc, Tuple* tuple,
+      Tuple* deserialized_tuple) {
+    if (tuple->IsNull(slot_desc->null_indicator_offset())) {
+      EXPECT_TRUE(deserialized_tuple->IsNull(slot_desc->null_indicator_offset()));
+      return;
+    }
+    EXPECT_FALSE(deserialized_tuple->IsNull(slot_desc->null_indicator_offset()));
+
+    const ColumnType& type = slot_desc->type();
+    void* slot = tuple->GetSlot(slot_desc->tuple_offset());
+    void* deserialized_slot = deserialized_tuple->GetSlot(slot_desc->tuple_offset());
+
+    if (!type.IsCollectionType() && !type.IsStructType()) {
+      EXPECT_TRUE(RawValue::Eq(slot, deserialized_slot, type));
+    }
+
+    if (type.IsStringType()) {
+      // Check that serialized and deserialized string values have different pointers.
+      StringValue* string_value = reinterpret_cast<StringValue*>(slot);
+      StringValue* deserialized_string_value =
+          reinterpret_cast<StringValue*>(deserialized_slot);
+      if (!deserialized_string_value->IsSmall()) {
+        EXPECT_NE(string_value->Ptr(), deserialized_string_value->Ptr());
+      }
+    }
+
+    if (type.IsCollectionType()) {
+      const TupleDescriptor& item_desc = *slot_desc->children_tuple_descriptor();
+      CollectionValue* coll_value = reinterpret_cast<CollectionValue*>(slot);
+      CollectionValue* deserialized_coll_value =
+          reinterpret_cast<CollectionValue*>(deserialized_slot);
+      EXPECT_EQ(coll_value->num_tuples, deserialized_coll_value->num_tuples);
+
+      uint8_t* coll_data = coll_value->ptr;
+      uint8_t* deserialized_coll_data = deserialized_coll_value->ptr;
+      for (int i = 0; i < coll_value->num_tuples; ++i) {
+        TestTuplesEqual(item_desc, reinterpret_cast<Tuple*>(coll_data),
+            reinterpret_cast<Tuple*>(deserialized_coll_data));
+        coll_data += item_desc.byte_size();
+        deserialized_coll_data += item_desc.byte_size();
+      }
+
+      // Check that collection values have different pointers
+      EXPECT_NE(coll_value->ptr, deserialized_coll_value->ptr);
+    }
+
+    if (type.IsStructType()) {
+      const TupleDescriptor& item_desc = *slot_desc->children_tuple_descriptor();
+      for (int slot_idx = 0; slot_idx < item_desc.slots().size(); ++slot_idx) {
+        const SlotDescriptor* item_slot_desc = item_desc.slots()[slot_idx];
+        TestTupleSlotsEqual(item_slot_desc, tuple, deserialized_tuple);
+      }
+    }
+  }
+
   void TestTuplesEqual(const TupleDescriptor& tuple_desc, Tuple* tuple,
       Tuple* deserialized_tuple) {
     if (tuple_desc.byte_size() == 0) return;
@@ -194,50 +249,7 @@ class RowBatchSerializeTest : public testing::Test {
 
     for (int slot_idx = 0; slot_idx < tuple_desc.slots().size(); ++slot_idx) {
       SlotDescriptor* slot_desc = tuple_desc.slots()[slot_idx];
-
-      if (tuple->IsNull(slot_desc->null_indicator_offset())) {
-        EXPECT_TRUE(deserialized_tuple->IsNull(slot_desc->null_indicator_offset()));
-        continue;
-      }
-      EXPECT_FALSE(deserialized_tuple->IsNull(slot_desc->null_indicator_offset()));
-
-      const ColumnType& type = slot_desc->type();
-      void* slot = tuple->GetSlot(slot_desc->tuple_offset());
-      void* deserialized_slot = deserialized_tuple->GetSlot(slot_desc->tuple_offset());
-
-      if (!type.IsCollectionType()) {
-        EXPECT_TRUE(RawValue::Eq(slot, deserialized_slot, type));
-      }
-
-      if (type.IsStringType()) {
-        // Check that serialized and deserialized string values have different pointers.
-        StringValue* string_value = reinterpret_cast<StringValue*>(slot);
-        StringValue* deserialized_string_value =
-            reinterpret_cast<StringValue*>(deserialized_slot);
-        if (!deserialized_string_value->IsSmall()) {
-          EXPECT_NE(string_value->Ptr(), deserialized_string_value->Ptr());
-        }
-      }
-
-      if (type.IsCollectionType()) {
-        const TupleDescriptor& item_desc = *slot_desc->children_tuple_descriptor();
-        CollectionValue* coll_value = reinterpret_cast<CollectionValue*>(slot);
-        CollectionValue* deserialized_coll_value =
-            reinterpret_cast<CollectionValue*>(deserialized_slot);
-        EXPECT_EQ(coll_value->num_tuples, deserialized_coll_value->num_tuples);
-
-        uint8_t* coll_data = coll_value->ptr;
-        uint8_t* deserialized_coll_data = deserialized_coll_value->ptr;
-        for (int i = 0; i < coll_value->num_tuples; ++i) {
-          TestTuplesEqual(item_desc, reinterpret_cast<Tuple*>(coll_data),
-              reinterpret_cast<Tuple*>(deserialized_coll_data));
-          coll_data += item_desc.byte_size();
-          deserialized_coll_data += item_desc.byte_size();
-        }
-
-        // Check that collection values have different pointers
-        EXPECT_NE(coll_value->ptr, deserialized_coll_value->ptr);
-      }
+      TestTupleSlotsEqual(slot_desc, tuple, deserialized_tuple);
     }
   }
 
@@ -286,6 +298,14 @@ class RowBatchSerializeTest : public testing::Test {
         builder.CommitTuples(array_len);
         // Array data already lives in 'pool'
         RawValue::Write(&cv, tuple, &slot_desc, NULL);
+        break;
+      }
+      case TYPE_STRUCT: {
+        const TupleDescriptor* item_desc = slot_desc.children_tuple_descriptor();
+        for (int slot_idx = 0; slot_idx < item_desc->slots().size(); ++slot_idx) {
+          SlotDescriptor* item_slot_desc = item_desc->slots()[slot_idx];
+          WriteValue(tuple, *item_slot_desc, pool);
+        }
         break;
       }
       default:

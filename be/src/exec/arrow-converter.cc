@@ -24,8 +24,11 @@
 #include <arrow/type_fwd.h>
 #include <arrow/util/bitmap_ops.h>
 
+#include <functional>
+
 #include "exec/parquet/parquet-common.h"
 #include "gutil/strings/substitute.h"
+#include "runtime/collection-value.h"
 #include "runtime/date-value.h"
 #include "runtime/descriptors.h"
 #include "runtime/mem-tracker.h"
@@ -409,6 +412,189 @@ private:
   int dst_len_;
 };
 
+// Allocates the item tuples of a collection from 'mem_pool' and clears them.
+Status AllocateCollection(const TupleDescriptor* item_tuple_desc, int num_tuples,
+    const char* name, MemPool* mem_pool, RuntimeState* state,
+    CollectionValue* collection_value) {
+  collection_value->num_tuples = num_tuples;
+  if (num_tuples == 0) {
+    collection_value->ptr = nullptr;
+    return Status::OK();
+  }
+  int64_t buffer_size = static_cast<int64_t>(num_tuples) * item_tuple_desc->byte_size();
+  collection_value->ptr = mem_pool->TryAllocate(buffer_size);
+  if (UNLIKELY(collection_value->ptr == nullptr)) {
+    string details = Substitute("Failed to allocate $0 bytes for $1", buffer_size, name);
+    return mem_pool->mem_tracker()->MemLimitExceeded(state, details, buffer_size);
+  }
+  // Clear tuple memory to null. This unsets all null flags, when encountering a
+  // non-null value in a slot, the flag doesn't have to be cleared.
+  memset(collection_value->ptr, 0, buffer_size);
+  return Status::OK();
+}
+
+// Writes lists into collections. The items are written by 'item_writer'.
+class ListSlotWriter : public SlotWriterImpl<ListSlotWriter> {
+public:
+  ListSlotWriter(const SlotDescriptor* slot_desc,
+      std::unique_ptr<SlotWriter> item_writer, RuntimeState* state) :
+      SlotWriterImpl<ListSlotWriter>(slot_desc),
+      item_writer_(std::move(item_writer)),
+      item_tuple_desc_(slot_desc->children_tuple_descriptor()),
+      state_(state) {
+  }
+
+  Status InitArray() {
+    RETURN_IF_ERROR(CastArray(&list_array_));
+    // MapArray derives from ListArray, so the cast alone does not reject it.
+    if (UNLIKELY(list_array_->type_id() != arrow::Type::LIST)) {
+      return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+    }
+    return item_writer_->SetArray(list_array_->values().get());
+  }
+
+  Status WriteSlotInternal(int row_idx, void* slot, MemPool* mem_pool, bool* is_valid) {
+    int start = list_array_->value_offset(row_idx);
+    int length = list_array_->value_length(row_idx);
+    CollectionValue* collection_value = reinterpret_cast<CollectionValue*>(slot);
+    RETURN_IF_ERROR(AllocateCollection(
+        item_tuple_desc_, length, "list", mem_pool, state_, collection_value));
+    if (length == 0) return Status::OK();
+    return item_writer_->WriteSlotBatch(collection_value->ptr,
+        item_tuple_desc_->byte_size(), start, start + length, mem_pool, state_);
+  }
+
+private:
+  const arrow::ListArray* list_array_ = nullptr;
+  std::unique_ptr<SlotWriter> item_writer_;
+  const TupleDescriptor* item_tuple_desc_;
+  RuntimeState* state_;
+};
+
+// Writes maps into collections of key-value tuples.
+class MapSlotWriter : public SlotWriterImpl<MapSlotWriter> {
+public:
+  MapSlotWriter(const SlotDescriptor* slot_desc, std::unique_ptr<SlotWriter> key_writer,
+      std::unique_ptr<SlotWriter> value_writer, RuntimeState* state) :
+      SlotWriterImpl<MapSlotWriter>(slot_desc),
+      key_writer_(std::move(key_writer)),
+      value_writer_(std::move(value_writer)),
+      item_tuple_desc_(slot_desc->children_tuple_descriptor()),
+      state_(state) {
+  }
+
+  Status InitArray() {
+    RETURN_IF_ERROR(CastArray(&map_array_));
+    RETURN_IF_ERROR(key_writer_->SetArray(map_array_->keys().get()));
+    return value_writer_->SetArray(map_array_->items().get());
+  }
+
+  Status WriteSlotInternal(int row_idx, void* slot, MemPool* mem_pool, bool* is_valid) {
+    int start = map_array_->value_offset(row_idx);
+    int length = map_array_->value_length(row_idx);
+    CollectionValue* collection_value = reinterpret_cast<CollectionValue*>(slot);
+    RETURN_IF_ERROR(AllocateCollection(
+        item_tuple_desc_, length, "map", mem_pool, state_, collection_value));
+    if (length == 0) return Status::OK();
+    int item_tuple_size = item_tuple_desc_->byte_size();
+    RETURN_IF_ERROR(key_writer_->WriteSlotBatch(collection_value->ptr, item_tuple_size,
+        start, start + length, mem_pool, state_));
+    return value_writer_->WriteSlotBatch(collection_value->ptr, item_tuple_size,
+        start, start + length, mem_pool, state_);
+  }
+
+private:
+  const arrow::MapArray* map_array_ = nullptr;
+  std::unique_ptr<SlotWriter> key_writer_;
+  std::unique_ptr<SlotWriter> value_writer_;
+  const TupleDescriptor* item_tuple_desc_;
+  RuntimeState* state_;
+};
+
+// Struct fields are slots of the same tuple, each written by its own writer.
+class StructSlotWriter : public SlotWriter {
+public:
+  StructSlotWriter(const SlotDescriptor* slot_desc,
+      std::vector<std::unique_ptr<SlotWriter>> field_writers) :
+      slot_desc_(slot_desc),
+      field_writers_(std::move(field_writers)) {
+    AddFieldNullIndicators(slot_desc);
+  }
+
+  Status SetArray(const arrow::Array* array) override {
+    struct_array_ = dynamic_cast<const arrow::StructArray*>(array);
+    if (UNLIKELY(struct_array_ == nullptr
+        || struct_array_->num_fields() != field_writers_.size())) {
+      return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+    }
+    for (int field_idx = 0; field_idx < field_writers_.size(); ++field_idx) {
+      RETURN_IF_ERROR(field_writers_[field_idx]->SetArray(
+          struct_array_->field(field_idx).get()));
+    }
+    return Status::OK();
+  }
+
+  // Fields are written for runs of non-null structs. Impala reads fields through their
+  // own null indicators, so all fields of null structs are set to null.
+  Status WriteSlotBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int end_row_idx, MemPool* mem_pool, RuntimeState* state) override {
+    DCHECK(struct_array_ != nullptr);
+    int run_start = start_row_idx;
+    for (int row_idx = start_row_idx; row_idx < end_row_idx; ++row_idx) {
+      if (!struct_array_->IsNull(row_idx)) continue;
+      if (UNLIKELY(!slot_desc_->is_nullable())) {
+        return Status("Arrow array contains null values for a non-nullable slot.");
+      }
+      RETURN_IF_ERROR(WriteFields(tuple_mem, tuple_size, start_row_idx, run_start,
+          row_idx, mem_pool, state));
+      Tuple* tuple = reinterpret_cast<Tuple*>(
+          tuple_mem + (row_idx - start_row_idx) * tuple_size);
+      tuple->SetNull(slot_desc_->null_indicator_offset());
+      for (const NullIndicatorOffset& offset : field_null_indicators_) {
+        tuple->SetNull(offset);
+      }
+      run_start = row_idx + 1;
+    }
+    return WriteFields(tuple_mem, tuple_size, start_row_idx, run_start, end_row_idx,
+        mem_pool, state);
+  }
+
+  Status WriteRawValueBatch(void** raw_values, uint8_t* value_buffer, int byte_size,
+      int start_row_idx, int end_row_idx, MemPool* mem_pool,
+      RuntimeState* state) override {
+    DCHECK(false) << "Structs cannot be converted to raw values.";
+    return Status("Arrow conversion not supported for complex types.");
+  }
+
+private:
+  // Collects the null indicators of all descendant fields, nested structs included.
+  void AddFieldNullIndicators(const SlotDescriptor* struct_slot_desc) {
+    for (const SlotDescriptor* field :
+        struct_slot_desc->children_tuple_descriptor()->slots()) {
+      field_null_indicators_.push_back(field->null_indicator_offset());
+      if (field->type().IsStructType()) AddFieldNullIndicators(field);
+    }
+  }
+
+  // Writes the fields of rows [run_start, run_end). 'tuple_mem' starts at
+  // 'start_row_idx'.
+  Status WriteFields(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int run_start, int run_end, MemPool* mem_pool, RuntimeState* state) {
+    if (run_start == run_end) return Status::OK();
+    uint8_t* run_tuple_mem = tuple_mem + (run_start - start_row_idx) * tuple_size;
+    for (const std::unique_ptr<SlotWriter>& field_writer : field_writers_) {
+      RETURN_IF_ERROR(field_writer->WriteSlotBatch(
+          run_tuple_mem, tuple_size, run_start, run_end, mem_pool, state));
+    }
+    return Status::OK();
+  }
+
+  const SlotDescriptor* slot_desc_;
+  std::vector<std::unique_ptr<SlotWriter>> field_writers_;
+  std::vector<NullIndicatorOffset> field_null_indicators_;
+  const arrow::StructArray* struct_array_ = nullptr;
+};
+
 // Creates the writer for 'type' in 'writer'. SetArray() must be called before use.
 Status CreateSlotWriter(const SlotDescriptor* slot_desc, const ColumnType& type,
     RuntimeState* state, std::unique_ptr<SlotWriter>* writer) {
@@ -489,8 +675,34 @@ Status CreateSlotWriter(const SlotDescriptor* slot_desc, const ColumnType& type,
     case TYPE_STRUCT:
     case TYPE_ARRAY:
     case TYPE_MAP: {
-      // TODO: implement complex type support later
-      return Status("Arrow conversion not supported for complex types.");
+      // The child writers need the slot descriptors of the children.
+      if (slot_desc == nullptr) {
+        return Status("Arrow conversion not supported for complex types as raw values.");
+      }
+      // The children are the item slots of collections, or the fields of structs.
+      std::vector<std::unique_ptr<SlotWriter>> child_writers;
+      for (const SlotDescriptor* child_desc :
+          slot_desc->children_tuple_descriptor()->slots()) {
+        std::unique_ptr<SlotWriter> child_writer;
+        RETURN_IF_ERROR(
+            CreateSlotWriter(child_desc, child_desc->type(), state, &child_writer));
+        child_writers.push_back(std::move(child_writer));
+      }
+      // Item tuples of the planner may contain e.g. a 'pos' slot or only the map keys.
+      size_t expected_num_children = type.type == TYPE_ARRAY ? 1 : 2;
+      if (!type.IsStructType() && child_writers.size() != expected_num_children) {
+        return Status(Substitute("Arrow conversion of $0 requires $1 item slots, found "
+            "$2.", type.DebugString(), expected_num_children, child_writers.size()));
+      }
+      if (type.type == TYPE_ARRAY) {
+        writer->reset(new ListSlotWriter(slot_desc, std::move(child_writers[0]), state));
+      } else if (type.type == TYPE_MAP) {
+        writer->reset(new MapSlotWriter(slot_desc, std::move(child_writers[0]),
+            std::move(child_writers[1]), state));
+      } else {
+        writer->reset(new StructSlotWriter(slot_desc, std::move(child_writers)));
+      }
+      break;
     }
     default: {
       DCHECK(false) << "Unsupported column type: " << type.type;
@@ -779,10 +991,126 @@ Status CreateDecimalArray(std::shared_ptr<arrow::Array>& array, int num_rows,
       get_value_fn);
 }
 
+using NullFn = std::function<bool(int)>;
+using SlotFn = std::function<const void*(int)>;
+using TupleFn = std::function<const Tuple*(int)>;
+
+template<typename GetTupleFn>
+Status CreateArrowArrayFromTuples(std::shared_ptr<arrow::Array>& arrow_array,
+    int num_rows, GetTupleFn get_tuple_fn, const SlotDescriptor* slot_desc,
+    MemPool* mem_pool);
+
+// Creates the arrays of all slots of 'tuple_desc', the children of a collection or a
+// struct.
+template<typename GetTupleFn>
+Status CreateChildArrays(const TupleDescriptor* tuple_desc, int num_rows,
+    GetTupleFn get_tuple_fn, MemPool* mem_pool,
+    std::vector<std::shared_ptr<arrow::Array>>* child_arrays) {
+  child_arrays->reserve(tuple_desc->slots().size());
+  for (const SlotDescriptor* slot_desc : tuple_desc->slots()) {
+    std::shared_ptr<arrow::Array> child_array;
+    RETURN_IF_ERROR(CreateArrowArrayFromTuples(
+        child_array, num_rows, get_tuple_fn, slot_desc, mem_pool));
+    child_arrays->push_back(std::move(child_array));
+  }
+  return Status::OK();
+}
+
+// Allocates an array of 'num_tuples' tuple pointers from 'mem_pool'. It is nullptr if
+// 'num_tuples' is 0.
+Status AllocateTuplePointers(
+    int64_t num_tuples, MemPool* mem_pool, const Tuple*** tuples) {
+  *tuples = nullptr;
+  if (num_tuples == 0) return Status::OK();
+  uint8_t* buffer;
+  RETURN_IF_ERROR(AllocateArrowBuffer(
+      mem_pool, num_tuples * sizeof(const Tuple*), "tuple pointer", &buffer));
+  *tuples = reinterpret_cast<const Tuple**>(buffer);
+  return Status::OK();
+}
+
+// The item tuples of all rows are collected into one flat array of pointers, which is
+// converted into the child arrays of the list or map.
+Status CreateCollectionArray(std::shared_ptr<arrow::Array>& arrow_array, int num_rows,
+    const SlotDescriptor* slot_desc, MemPool* mem_pool, const NullFn& is_null_fn,
+    const SlotFn& get_slot_fn) {
+  // Create buffer 0 for null flags.
+  std::shared_ptr<arrow::Buffer> arrow_null_buffer;
+  RETURN_IF_ERROR(CreateArrowNullBuffer(arrow_null_buffer, num_rows, mem_pool,
+      is_null_fn));
+
+  // Create buffer 1 for item offsets.
+  int offset_buffer_size = (num_rows + 1) * sizeof(int32_t);
+  uint8_t* offset_buffer;
+  RETURN_IF_ERROR(
+      AllocateArrowBuffer(mem_pool, offset_buffer_size, "offset", &offset_buffer));
+
+  int32_t* offsets = reinterpret_cast<int32_t*>(offset_buffer);
+  int64_t num_items = 0;
+  offsets[0] = 0;
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (!is_null_fn(row_idx)) {
+      num_items += static_cast<const CollectionValue*>(get_slot_fn(row_idx))->num_tuples;
+    }
+    if (UNLIKELY(num_items > std::numeric_limits<int32_t>::max())) {
+      return Status(Substitute("Total number of collection items exceeds the $0 limit "
+          "of arrow arrays at row $1.", std::numeric_limits<int32_t>::max(), row_idx));
+    }
+    offsets[row_idx + 1] = num_items;
+  }
+  std::shared_ptr<arrow::Buffer> arrow_offset_buffer =
+      std::make_shared<arrow::Buffer>(offset_buffer, offset_buffer_size);
+
+  const TupleDescriptor* item_tuple_desc = slot_desc->children_tuple_descriptor();
+  DCHECK(item_tuple_desc != nullptr);
+  // Item tuples of the planner may contain e.g. a 'pos' slot or only the map keys.
+  size_t expected_num_children = slot_desc->type().type == TYPE_ARRAY ? 1 : 2;
+  if (UNLIKELY(item_tuple_desc->slots().size() != expected_num_children)) {
+    return Status(Substitute("Arrow conversion of $0 requires $1 item slots, found $2.",
+        slot_desc->type().DebugString(), expected_num_children,
+        item_tuple_desc->slots().size()));
+  }
+  int item_tuple_size = item_tuple_desc->byte_size();
+
+  const Tuple** item_tuples;
+  RETURN_IF_ERROR(AllocateTuplePointers(num_items, mem_pool, &item_tuples));
+  int64_t item_idx = 0;
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (is_null_fn(row_idx)) continue;
+    const CollectionValue* coll_value =
+        static_cast<const CollectionValue*>(get_slot_fn(row_idx));
+    for (int i = 0; i < coll_value->num_tuples; ++i) {
+      item_tuples[item_idx++] =
+          reinterpret_cast<const Tuple*>(coll_value->ptr + i * item_tuple_size);
+    }
+  }
+  std::vector<std::shared_ptr<arrow::Array>> child_arrays;
+  RETURN_IF_ERROR(CreateChildArrays(item_tuple_desc, num_items,
+      [item_tuples](int idx) { return item_tuples[idx]; }, mem_pool, &child_arrays));
+
+  if (slot_desc->type().type == TYPE_ARRAY) {
+    arrow_array = std::make_shared<arrow::ListArray>(
+        arrow::list(child_arrays[0]->type()), num_rows, arrow_offset_buffer,
+        child_arrays[0], arrow_null_buffer);
+  } else {
+    DCHECK_EQ(slot_desc->type().type, TYPE_MAP);
+    // The MapArray constructor aborts unless the cached null count of the keys is 0,
+    // null_count() computes it.
+    if (UNLIKELY(child_arrays[0]->null_count() != 0)) {
+      return Status("Arrow maps cannot have null keys.");
+    }
+    arrow_array = std::make_shared<arrow::MapArray>(
+        arrow::map(child_arrays[0]->type(), child_arrays[1]->type()), num_rows,
+        arrow_offset_buffer, child_arrays[0], child_arrays[1], arrow_null_buffer);
+  }
+  return Status::OK();
+}
+
+// 'slot_desc' is needed for complex types, it is nullptr for raw values.
 template<typename IsNullFn, typename GetSlotFn>
 Status CreateArrowArray(std::shared_ptr<arrow::Array>& arrow_array, int num_rows,
-    const ColumnType& type, MemPool* mem_pool, IsNullFn is_null_fn,
-    GetSlotFn get_slot_fn) {
+    const ColumnType& type, const SlotDescriptor* slot_desc, MemPool* mem_pool,
+    IsNullFn is_null_fn, GetSlotFn get_slot_fn) {
   std::shared_ptr<arrow::DataType> arrow_data_type;
   switch (type.type) {
     case TYPE_CHAR: {
@@ -859,8 +1187,14 @@ Status CreateArrowArray(std::shared_ptr<arrow::Array>& arrow_array, int num_rows
     case TYPE_ARRAY:
     case TYPE_STRUCT:
     case TYPE_MAP: {
-      // TODO: Remove this once complex types are supported.
-      return Status("Arrow conversion not supported for complex types.");
+      // Structs are converted in CreateArrowArrayFromTuples(), so only raw values
+      // without a slot descriptor get here.
+      if (slot_desc == nullptr) {
+        return Status("Arrow conversion not supported for complex types.");
+      }
+      DCHECK_NE(type.type, TYPE_STRUCT);
+      return CreateCollectionArray(arrow_array, num_rows, slot_desc, mem_pool,
+          is_null_fn, get_slot_fn);
     }
     default: {
       DCHECK(false) << "Unsupported column type: " << type.type;
@@ -873,22 +1207,63 @@ Status CreateArrowArray(std::shared_ptr<arrow::Array>& arrow_array, int num_rows
       arrow_data_type, is_null_fn, get_slot_fn);
 }
 
-Status CreateArrowArrayFromTupleSlot(
-    std::shared_ptr<arrow::Array>& arrow_array, const RowBatch* row_batch,
-    const SlotDescriptor* slot_desc, MemPool* mem_pool) {
+// Fields are stored in the struct's tuple. The tuples of the rows are collected into a
+// flat array of pointers, which is nullptr for null structs as their fields may be
+// uninitialized.
+Status CreateStructArray(std::shared_ptr<arrow::Array>& arrow_array, int num_rows,
+    const TupleFn& get_tuple_fn, const SlotDescriptor* slot_desc, MemPool* mem_pool) {
+  const Tuple** field_tuples;
+  RETURN_IF_ERROR(AllocateTuplePointers(num_rows, mem_pool, &field_tuples));
   NullIndicatorOffset null_indicator_offset = slot_desc->null_indicator_offset();
-  // A null tuple means that all of its slots are null.
-  auto is_null_fn = [row_batch, &null_indicator_offset](int row_idx) {
-    const Tuple* tuple = row_batch->GetRow(row_idx)->GetTuple(0);
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    const Tuple* tuple = get_tuple_fn(row_idx);
+    bool is_null = tuple == nullptr || tuple->IsNull(null_indicator_offset);
+    field_tuples[row_idx] = is_null ? nullptr : tuple;
+  }
+  std::shared_ptr<arrow::Buffer> arrow_null_buffer;
+  RETURN_IF_ERROR(CreateArrowNullBuffer(arrow_null_buffer, num_rows, mem_pool,
+      [field_tuples](int row_idx) { return field_tuples[row_idx] == nullptr; }));
+
+  const TupleDescriptor* fields_tuple_desc = slot_desc->children_tuple_descriptor();
+  DCHECK(fields_tuple_desc != nullptr);
+  std::vector<std::shared_ptr<arrow::Array>> field_arrays;
+  RETURN_IF_ERROR(CreateChildArrays(fields_tuple_desc, num_rows,
+      [field_tuples](int row_idx) { return field_tuples[row_idx]; }, mem_pool,
+      &field_arrays));
+  std::vector<std::string> field_names;
+  for (int field_idx = 0; field_idx < field_arrays.size(); ++field_idx) {
+    field_names.push_back(Substitute("field$0", field_idx));
+  }
+
+  arrow::Result<std::shared_ptr<arrow::StructArray>> result =
+      arrow::StructArray::Make(field_arrays, field_names, arrow_null_buffer);
+  if (UNLIKELY(!result.ok())) return Status(result.status().message());
+  arrow_array = result.ValueOrDie();
+  return Status::OK();
+}
+
+template<typename GetTupleFn>
+Status CreateArrowArrayFromTuples(std::shared_ptr<arrow::Array>& arrow_array,
+    int num_rows, GetTupleFn get_tuple_fn, const SlotDescriptor* slot_desc,
+    MemPool* mem_pool) {
+  if (slot_desc->type().type == TYPE_STRUCT) {
+    return CreateStructArray(arrow_array, num_rows,
+        [&get_tuple_fn](int row_idx) { return get_tuple_fn(row_idx); }, slot_desc,
+        mem_pool);
+  }
+
+  NullIndicatorOffset null_indicator_offset = slot_desc->null_indicator_offset();
+  auto is_null_fn = [&get_tuple_fn, &null_indicator_offset](int row_idx) {
+    const Tuple* tuple = get_tuple_fn(row_idx);
     return tuple == nullptr || tuple->IsNull(null_indicator_offset);
   };
 
   int tuple_offset = slot_desc->tuple_offset();
-  auto get_slot_fn = [row_batch, tuple_offset](int row_idx) {
-    return row_batch->GetRow(row_idx)->GetTuple(0)->GetSlot(tuple_offset);
+  auto get_slot_fn = [&get_tuple_fn, tuple_offset](int row_idx) {
+    return get_tuple_fn(row_idx)->GetSlot(tuple_offset);
   };
 
-  return CreateArrowArray(arrow_array, row_batch->num_rows(), slot_desc->type(),
+  return CreateArrowArray(arrow_array, num_rows, slot_desc->type(), slot_desc,
       mem_pool, is_null_fn, get_slot_fn);
 }
 
@@ -902,6 +1277,9 @@ Status ArrowConverter::ConvertRowBatchToArrowRecordBatch(const RowBatch* row_bat
   }
 
   TupleDescriptor* tuple_desc = row_desc->tuple_descriptors()[0];
+  auto get_tuple_fn = [row_batch](int row_idx) {
+    return row_batch->GetRow(row_idx)->GetTuple(0);
+  };
   std::vector<std::shared_ptr<arrow::Field>> arrow_fields;
   arrow_fields.reserve(tuple_desc->slots().size());
   std::vector<std::shared_ptr<arrow::Array>> arrow_arrays;
@@ -911,8 +1289,8 @@ Status ArrowConverter::ConvertRowBatchToArrowRecordBatch(const RowBatch* row_bat
     const SlotDescriptor* slot_desc = tuple_desc->slots()[slot_idx];
     std::shared_ptr<arrow::Array> arrow_array;
 
-    RETURN_IF_ERROR(CreateArrowArrayFromTupleSlot(arrow_array, row_batch, slot_desc,
-        mem_pool));
+    RETURN_IF_ERROR(CreateArrowArrayFromTuples(arrow_array, row_batch->num_rows(),
+        get_tuple_fn, slot_desc, mem_pool));
 
     arrow_fields.push_back(arrow::field(Substitute("field$0", slot_idx),
         arrow_array->type()));
@@ -936,7 +1314,8 @@ Status ArrowConverter::ConvertRawValuesToArrowArray(const void** raw_values,
     return raw_values[row_idx];
   };
 
-  return CreateArrowArray(arrow_array, num_rows, type, mem_pool, is_null_fn, get_slot_fn);
+  return CreateArrowArray(arrow_array, num_rows, type, nullptr, mem_pool, is_null_fn,
+      get_slot_fn);
 }
 
 }
