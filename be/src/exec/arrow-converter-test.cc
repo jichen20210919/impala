@@ -21,10 +21,12 @@
 #include <vector>
 
 #include <arrow/api.h>
+#include <arrow/util/bit_util.h>
 #include <boost/scoped_ptr.hpp>
 
 #include "exec/arrow-converter.h"
 #include "gutil/strings/substitute.h"
+#include "runtime/collection-value.h"
 #include "runtime/date-value.h"
 #include "runtime/decimal-value.inline.h"
 #include "runtime/descriptors.h"
@@ -197,13 +199,17 @@ std::string GenString(int row_idx, bool binary) {
 }
 
 // An arrow array, the Impala type it is converted to and a function that checks the
-// converted value of a non-null row.
+// converted value of a non-null row. Complex types have no 'check_value', their values
+// are checked through 'children'.
 struct ColumnCase {
   std::string name;
   ColumnType type;
   std::shared_ptr<arrow::Array> array;
   std::function<void(int row_idx, const void* value)> check_value;
   bool nullable = true;
+  // The item of a list, the key and value of a map, or the fields of a struct. Their
+  // arrays are the unsliced child arrays of 'array'.
+  std::vector<ColumnCase> children = {};
 };
 
 template <typename BuilderT, typename AppendFn>
@@ -390,9 +396,11 @@ std::vector<ColumnCase> MakeAllTypeCases(bool with_nulls) {
 ColumnCase SliceCase(const ColumnCase& c, int offset, int length) {
   ColumnCase slice = c;
   slice.array = c.array->Slice(offset, length);
-  slice.check_value = [check_value = c.check_value, offset](int i, const void* value) {
-    check_value(i + offset, value);
-  };
+  if (c.check_value) {
+    slice.check_value = [check_value = c.check_value, offset](int i, const void* value) {
+      check_value(i + offset, value);
+    };
+  }
   return slice;
 }
 
@@ -437,60 +445,130 @@ int128_t DecodeBigEndian(std::string_view bytes) {
   return static_cast<int128_t>(value);
 }
 
+// The arrow type that Impala values of 'type' are converted to.
+std::shared_ptr<arrow::DataType> ExpectedArrowType(const ColumnType& type) {
+  switch (type.type) {
+    case TYPE_BOOLEAN: return arrow::boolean();
+    case TYPE_TINYINT: return arrow::int8();
+    case TYPE_SMALLINT: return arrow::int16();
+    case TYPE_INT: return arrow::int32();
+    case TYPE_BIGINT: return arrow::int64();
+    case TYPE_FLOAT: return arrow::float32();
+    case TYPE_DOUBLE: return arrow::float64();
+    case TYPE_DATE: return arrow::date32();
+    case TYPE_TIMESTAMP: return arrow::timestamp(arrow::TimeUnit::MICRO);
+    case TYPE_DECIMAL: return arrow::binary();
+    case TYPE_CHAR:
+    case TYPE_VARCHAR: return arrow::utf8();
+    case TYPE_STRING: return type.IsBinaryType() ? arrow::binary() : arrow::utf8();
+    case TYPE_ARRAY: return arrow::list(ExpectedArrowType(type.children[0]));
+    case TYPE_MAP: return arrow::map(ExpectedArrowType(type.children[0]),
+        ExpectedArrowType(type.children[1]));
+    case TYPE_STRUCT: {
+      std::vector<std::shared_ptr<arrow::Field>> fields;
+      for (int i = 0; i < type.children.size(); ++i) {
+        fields.push_back(
+            arrow::field(Substitute("field$0", i), ExpectedArrowType(type.children[i])));
+      }
+      return arrow::struct_(fields);
+    }
+    default: {
+      ADD_FAILURE() << "Unexpected type " << type.DebugString();
+      return arrow::null();
+    }
+  }
+}
+
+// Checks value 'out_idx' of 'output', the result of converting the Impala values of
+// 'input' to Arrow, against value 'in_idx' of 'input'. 'output' must have the type
+// returned by ExpectedArrowType().
+void CheckArrowValue(const ColumnType& type, const arrow::Array& input, int64_t in_idx,
+    const arrow::Array& output, int64_t out_idx) {
+  ASSERT_EQ(input.IsNull(in_idx), output.IsNull(out_idx));
+  if (input.IsNull(in_idx)) return;
+  switch (type.type) {
+    case TYPE_CHAR: {
+      // CHAR values keep their padding.
+      std::string expected(static_cast<const arrow::StringArray&>(input).GetView(in_idx));
+      expected.resize(type.len, ' ');
+      EXPECT_EQ(
+          expected, static_cast<const arrow::StringArray&>(output).GetView(out_idx));
+      break;
+    }
+    case TYPE_TIMESTAMP:
+      EXPECT_EQ(ToMicros(static_cast<const arrow::TimestampArray&>(input), in_idx),
+          static_cast<const arrow::TimestampArray&>(output).Value(out_idx));
+      break;
+    case TYPE_DECIMAL: {
+      // Big-endian two's complement unscaled values, like the input of Arrow->Impala.
+      std::string_view result =
+          static_cast<const arrow::BinaryArray&>(output).GetView(out_idx);
+      int len = result.size();
+      EXPECT_GT(len, 0);
+      EXPECT_LE(len, type.GetByteSize());
+      int128_t expected =
+          DecodeBigEndian(static_cast<const arrow::BinaryArray&>(input).GetView(in_idx));
+      int128_t actual = DecodeBigEndian(result);
+      EXPECT_TRUE(expected == actual)
+          << "expected " << Decimal16Value(expected).ToString(38, 0) << ", actual "
+          << Decimal16Value(actual).ToString(38, 0);
+      break;
+    }
+    case TYPE_ARRAY:
+    case TYPE_MAP: {
+      // The items of a row may be at different offsets in the two arrays.
+      const auto& in_list = static_cast<const arrow::ListArray&>(input);
+      const auto& out_list = static_cast<const arrow::ListArray&>(output);
+      int length = in_list.value_length(in_idx);
+      ASSERT_EQ(length, out_list.value_length(out_idx));
+      for (int item_idx = 0; item_idx < length; ++item_idx) {
+        SCOPED_TRACE(Substitute("item $0", item_idx));
+        int64_t in_item_idx = in_list.value_offset(in_idx) + item_idx;
+        int64_t out_item_idx = out_list.value_offset(out_idx) + item_idx;
+        if (type.type == TYPE_ARRAY) {
+          CheckArrowValue(type.children[0], *in_list.values(), in_item_idx,
+              *out_list.values(), out_item_idx);
+        } else {
+          const auto& in_map = static_cast<const arrow::MapArray&>(input);
+          const auto& out_map = static_cast<const arrow::MapArray&>(output);
+          CheckArrowValue(type.children[0], *in_map.keys(), in_item_idx,
+              *out_map.keys(), out_item_idx);
+          CheckArrowValue(type.children[1], *in_map.items(), in_item_idx,
+              *out_map.items(), out_item_idx);
+        }
+      }
+      break;
+    }
+    case TYPE_STRUCT: {
+      const auto& in_struct = static_cast<const arrow::StructArray&>(input);
+      const auto& out_struct = static_cast<const arrow::StructArray&>(output);
+      for (int i = 0; i < type.children.size(); ++i) {
+        SCOPED_TRACE(Substitute("field $0", i));
+        CheckArrowValue(type.children[i], *in_struct.field(i), in_idx,
+            *out_struct.field(i), out_idx);
+      }
+      break;
+    }
+    default: {
+      EXPECT_TRUE(input.RangeEquals(in_idx, in_idx + 1, out_idx, output))
+          << "expected: " << input.Slice(in_idx, 1)->ToString()
+          << "\nactual: " << output.Slice(out_idx, 1)->ToString();
+    }
+  }
+}
+
 // Checks 'output', the result of converting the Impala values of 'c' to Arrow, against
 // the arrow array of 'c' that the Impala values were created from.
 void CheckArrowArray(const ColumnCase& c, const arrow::Array& output) {
   ASSERT_EQ(c.array->length(), output.length());
   EXPECT_ARROW_OK(output.ValidateFull());
-  switch (c.type.type) {
-    case TYPE_CHAR: {
-      // CHAR values keep their padding.
-      ASSERT_TRUE(output.type()->Equals(arrow::utf8())) << output.type()->ToString();
-      const auto& input = static_cast<const arrow::StringArray&>(*c.array);
-      const auto& result = static_cast<const arrow::StringArray&>(output);
-      for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
-        ASSERT_EQ(input.IsNull(row_idx), result.IsNull(row_idx)) << "row " << row_idx;
-        if (input.IsNull(row_idx)) continue;
-        std::string expected(input.GetView(row_idx));
-        expected.resize(c.type.len, ' ');
-        EXPECT_EQ(expected, result.GetView(row_idx)) << "row " << row_idx;
-      }
-      break;
-    }
-    case TYPE_TIMESTAMP: {
-      ASSERT_TRUE(output.type()->Equals(arrow::timestamp(arrow::TimeUnit::MICRO)))
-          << output.type()->ToString();
-      const auto& input = static_cast<const arrow::TimestampArray&>(*c.array);
-      const auto& result = static_cast<const arrow::TimestampArray&>(output);
-      for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
-        ASSERT_EQ(input.IsNull(row_idx), result.IsNull(row_idx)) << "row " << row_idx;
-        if (input.IsNull(row_idx)) continue;
-        EXPECT_EQ(ToMicros(input, row_idx), result.Value(row_idx)) << "row " << row_idx;
-      }
-      break;
-    }
-    case TYPE_DECIMAL: {
-      // Big-endian two's complement unscaled values, like the input of Arrow->Impala.
-      ASSERT_TRUE(output.type()->Equals(arrow::binary())) << output.type()->ToString();
-      const auto& input = static_cast<const arrow::BinaryArray&>(*c.array);
-      const auto& result = static_cast<const arrow::BinaryArray&>(output);
-      for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
-        ASSERT_EQ(input.IsNull(row_idx), result.IsNull(row_idx)) << "row " << row_idx;
-        if (input.IsNull(row_idx)) continue;
-        int len = result.value_length(row_idx);
-        EXPECT_GT(len, 0) << "row " << row_idx;
-        EXPECT_LE(len, c.type.GetByteSize()) << "row " << row_idx;
-        int128_t expected = DecodeBigEndian(input.GetView(row_idx));
-        int128_t actual = DecodeBigEndian(result.GetView(row_idx));
-        EXPECT_TRUE(expected == actual) << "row " << row_idx << ": expected "
-            << Decimal16Value(expected).ToString(38, 0) << ", actual "
-            << Decimal16Value(actual).ToString(38, 0);
-      }
-      break;
-    }
-    default:
-      EXPECT_TRUE(output.Equals(*c.array)) << "expected: " << c.array->ToString()
-          << "\nactual: " << output.ToString();
+  std::shared_ptr<arrow::DataType> expected_type = ExpectedArrowType(c.type);
+  ASSERT_TRUE(output.type()->Equals(*expected_type))
+      << "expected: " << expected_type->ToString()
+      << "\nactual: " << output.type()->ToString();
+  for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
+    SCOPED_TRACE(Substitute("row $0", row_idx));
+    CheckArrowValue(c.type, *c.array, row_idx, output, row_idx);
   }
 }
 
@@ -509,6 +587,247 @@ ColumnCase RoundTripCase(const ColumnCase& c,
     };
   }
   return result;
+}
+
+ColumnType MakeListType(const ColumnType& item_type) {
+  ColumnType list_type;
+  list_type.type = TYPE_ARRAY;
+  list_type.children.push_back(item_type);
+  return list_type;
+}
+
+ColumnType MakeMapType(const ColumnType& key_type, const ColumnType& value_type) {
+  ColumnType map_type;
+  map_type.type = TYPE_MAP;
+  map_type.children.push_back(key_type);
+  map_type.children.push_back(value_type);
+  return map_type;
+}
+
+// struct<f0: field_types[0], f1: field_types[1], ...>
+ColumnType MakeStructType(const std::vector<ColumnType>& field_types) {
+  ColumnType struct_type;
+  struct_type.type = TYPE_STRUCT;
+  for (int i = 0; i < field_types.size(); ++i) {
+    struct_type.children.push_back(field_types[i]);
+    struct_type.field_names.push_back(Substitute("f$0", i));
+    struct_type.field_ids.push_back(-1);
+  }
+  return struct_type;
+}
+
+// Complex arrays with nulls are null in every COMPLEX_NULL_PERIOD'th row. The null rows
+// depend on the nesting depth, so nested structs are null in different rows than their
+// parents, and null complex values have non-null children in the arrow arrays.
+constexpr int COMPLEX_NULL_PERIOD = 5;
+
+// 0 for scalar types.
+int NestingDepth(const ColumnType& type) {
+  int depth = 0;
+  for (const ColumnType& child : type.children) {
+    depth = std::max(depth, NestingDepth(child) + 1);
+  }
+  return depth;
+}
+
+std::shared_ptr<arrow::Buffer> MakeNullBitmap(const ColumnType& type, bool with_nulls) {
+  if (!with_nulls) return nullptr;
+  std::shared_ptr<arrow::Buffer> bitmap =
+      arrow::AllocateEmptyBitmap(NUM_ROWS).ValueOrDie();
+  int null_row = NestingDepth(type) % COMPLEX_NULL_PERIOD;
+  for (int row_idx = 0; row_idx < NUM_ROWS; ++row_idx) {
+    arrow::bit_util::SetBitTo(
+        bitmap->mutable_data(), row_idx, row_idx % COMPLEX_NULL_PERIOD != null_row);
+  }
+  return bitmap;
+}
+
+// Offsets of NUM_ROWS lists of 0 to 3 items, which use at most 'num_items' items. Some
+// null lists also have items in Arrow, they must be skipped.
+std::shared_ptr<arrow::Buffer> MakeListOffsets(int64_t num_items) {
+  constexpr int NUM_LENGTHS = 6;
+  constexpr int LENGTHS[NUM_LENGTHS] = {0, 1, 3, 0, 2, 0};
+  std::vector<int32_t> offsets(NUM_ROWS + 1, 0);
+  for (int row_idx = 0; row_idx < NUM_ROWS; ++row_idx) {
+    int64_t end = offsets[row_idx] + LENGTHS[row_idx % NUM_LENGTHS];
+    offsets[row_idx + 1] = std::min(end, num_items);
+  }
+  return arrow::Buffer::FromVector(std::move(offsets));
+}
+
+// array<item>
+ColumnCase MakeListCase(const ColumnCase& item, bool with_nulls) {
+  ColumnType type = MakeListType(item.type);
+  ColumnCase c{Substitute("array<$0>", item.name), type,
+      std::make_shared<arrow::ListArray>(arrow::list(item.array->type()), NUM_ROWS,
+          MakeListOffsets(item.array->length()), item.array,
+          MakeNullBitmap(type, with_nulls)),
+      nullptr};
+  c.children = {item};
+  return c;
+}
+
+// map<key, value>. Arrow does not allow null keys.
+ColumnCase MakeMapCase(const ColumnCase& key, const ColumnCase& value, bool with_nulls) {
+  DCHECK_EQ(0, key.array->null_count());
+  DCHECK_EQ(key.array->length(), value.array->length());
+  ColumnType type = MakeMapType(key.type, value.type);
+  ColumnCase c{Substitute("map<$0,$1>", key.name, value.name), type,
+      std::make_shared<arrow::MapArray>(
+          arrow::map(key.array->type(), value.array->type()), NUM_ROWS,
+          MakeListOffsets(key.array->length()), key.array, value.array,
+          MakeNullBitmap(type, with_nulls)),
+      nullptr};
+  c.children = {key, value};
+  return c;
+}
+
+// struct<f0: fields[0], f1: fields[1], ...>
+ColumnCase MakeStructCase(const std::vector<ColumnCase>& fields, bool with_nulls) {
+  std::vector<ColumnType> field_types;
+  std::vector<std::shared_ptr<arrow::Array>> field_arrays;
+  std::vector<std::string> field_names;
+  std::string name;
+  for (int i = 0; i < fields.size(); ++i) {
+    field_types.push_back(fields[i].type);
+    field_arrays.push_back(fields[i].array);
+    field_names.push_back(Substitute("f$0", i));
+    name += Substitute("$0f$1:$2", i == 0 ? "" : ",", i, fields[i].name);
+  }
+  ColumnType type = MakeStructType(field_types);
+  ColumnCase c{Substitute("struct<$0>", name), type,
+      arrow::StructArray::Make(
+          field_arrays, field_names, MakeNullBitmap(type, with_nulls)).ValueOrDie(),
+      nullptr};
+  c.children = fields;
+  return c;
+}
+
+ColumnCase MakeIntCase(bool with_nulls) {
+  return MakeNumericCase<int32_t, arrow::Int32Builder>(
+      "int", TYPE_INT, GenInt<int32_t>, with_nulls);
+}
+
+ColumnCase MakeUtf8Case(bool with_nulls) {
+  return MakeStringCase<arrow::StringBuilder>(
+      "string", ColumnType(TYPE_STRING), false, with_nulls);
+}
+
+// Lists, maps and structs of every scalar type, and complex types nested into each
+// other. Map keys never have nulls.
+std::vector<ColumnCase> MakeComplexTypeCases(bool with_nulls) {
+  std::vector<ColumnCase> scalars = MakeAllTypeCases(with_nulls);
+  std::vector<ColumnCase> keys = MakeAllTypeCases(false);
+  ColumnCase int_case = MakeIntCase(with_nulls);
+  ColumnCase int_key = MakeIntCase(false);
+  ColumnCase string_case = MakeUtf8Case(with_nulls);
+  ColumnCase string_key = MakeUtf8Case(false);
+
+  std::vector<ColumnCase> cases;
+  for (int i = 0; i < scalars.size(); ++i) {
+    cases.push_back(MakeListCase(scalars[i], with_nulls));
+    cases.push_back(MakeMapCase(keys[i], int_case, with_nulls));
+    cases.push_back(MakeMapCase(int_key, scalars[i], with_nulls));
+  }
+  // The null indicators of the fields span several bytes.
+  cases.push_back(MakeStructCase(scalars, with_nulls));
+
+  ColumnCase int_list = MakeListCase(int_case, with_nulls);
+  ColumnCase string_map = MakeMapCase(string_key, string_case, with_nulls);
+  ColumnCase int_string_struct = MakeStructCase({int_case, string_case}, with_nulls);
+  cases.push_back(MakeListCase(int_list, with_nulls));
+  cases.push_back(MakeListCase(string_map, with_nulls));
+  cases.push_back(MakeListCase(int_string_struct, with_nulls));
+  cases.push_back(MakeMapCase(string_key, int_list, with_nulls));
+  cases.push_back(MakeMapCase(int_key, string_map, with_nulls));
+  cases.push_back(MakeMapCase(int_key, int_string_struct, with_nulls));
+  cases.push_back(
+      MakeStructCase({int_list, string_map, int_string_struct}, with_nulls));
+  // struct<f0: int, f1: struct<f0: struct<f0: string>>>
+  cases.push_back(MakeStructCase({int_case,
+      MakeStructCase({MakeStructCase({string_case}, with_nulls)}, with_nulls)},
+      with_nulls));
+  // array<struct<f0: int, f1: array<map<string, struct<f0: int>>>>>
+  ColumnCase inner_map = MakeMapCase(
+      string_key, MakeStructCase({int_case}, with_nulls), with_nulls);
+  cases.push_back(MakeListCase(
+      MakeStructCase({int_case, MakeListCase(inner_map, with_nulls)}, with_nulls),
+      with_nulls));
+  return cases;
+}
+
+// Scalar and complex columns, alternating with and without nulls, so that struct fields
+// share null indicator bytes with other slots, and structs are not at the start of the
+// tuple.
+std::vector<ColumnCase> MakeMixedCases() {
+  std::vector<ColumnCase> scalar_cases[] = {
+      MakeAllTypeCases(true), MakeAllTypeCases(false)};
+  std::vector<ColumnCase> complex_cases[] = {
+      MakeComplexTypeCases(true), MakeComplexTypeCases(false)};
+  int num_scalars = scalar_cases[0].size();
+  int num_complex = complex_cases[0].size();
+  std::vector<ColumnCase> cases;
+  for (int i = 0; i < std::max(num_scalars, num_complex); ++i) {
+    if (i < num_scalars) cases.push_back(scalar_cases[i % 2][i]);
+    if (i < num_complex) cases.push_back(complex_cases[i % 2][i]);
+  }
+  return cases;
+}
+
+// Impala reads struct fields through their own null indicators, so all fields of a
+// null struct must be null.
+void CheckFieldsNull(const Tuple* tuple, const SlotDescriptor* struct_slot_desc) {
+  const TupleDescriptor* fields_desc = struct_slot_desc->children_tuple_descriptor();
+  for (const SlotDescriptor* field : fields_desc->slots()) {
+    EXPECT_TRUE(tuple->IsNull(field->null_indicator_offset())) << field->DebugString();
+    if (field->type().IsStructType()) CheckFieldsNull(tuple, field);
+  }
+}
+
+// Checks the slot of 'tuple' that row 'row_idx' of the array of 'c' was converted to.
+void CheckSlot(const ColumnCase& c, int64_t row_idx, const Tuple* tuple,
+    const SlotDescriptor* slot_desc) {
+  bool is_null = c.array->IsNull(row_idx);
+  ASSERT_EQ(is_null, tuple->IsNull(slot_desc->null_indicator_offset()));
+  if (is_null) {
+    if (c.type.IsStructType()) CheckFieldsNull(tuple, slot_desc);
+    return;
+  }
+  const void* slot = tuple->GetSlot(slot_desc->tuple_offset());
+  switch (c.type.type) {
+    case TYPE_ARRAY:
+    case TYPE_MAP: {
+      // The children of a map are its keys and values.
+      const auto& list = static_cast<const arrow::ListArray&>(*c.array);
+      const CollectionValue* coll = static_cast<const CollectionValue*>(slot);
+      ASSERT_EQ(list.value_length(row_idx), coll->num_tuples);
+      const TupleDescriptor* item_desc = slot_desc->children_tuple_descriptor();
+      ASSERT_EQ(c.children.size(), item_desc->slots().size());
+      for (int item_idx = 0; item_idx < coll->num_tuples; ++item_idx) {
+        SCOPED_TRACE(Substitute("item $0", item_idx));
+        const Tuple* item_tuple = reinterpret_cast<const Tuple*>(
+            coll->ptr + item_idx * item_desc->byte_size());
+        for (int i = 0; i < c.children.size(); ++i) {
+          CheckSlot(c.children[i], list.value_offset(row_idx) + item_idx, item_tuple,
+              item_desc->slots()[i]);
+        }
+      }
+      break;
+    }
+    case TYPE_STRUCT: {
+      // The fields are in the same tuple. Their arrays are not sliced with the struct.
+      const TupleDescriptor* fields_desc = slot_desc->children_tuple_descriptor();
+      ASSERT_EQ(c.children.size(), fields_desc->slots().size());
+      for (int i = 0; i < c.children.size(); ++i) {
+        SCOPED_TRACE(Substitute("field $0", i));
+        CheckSlot(c.children[i], c.array->offset() + row_idx, tuple,
+            fields_desc->slots()[i]);
+      }
+      break;
+    }
+    default:
+      c.check_value(row_idx, slot);
+  }
 }
 
 } // namespace
@@ -607,13 +926,34 @@ class ArrowConverterTest : public testing::Test {
       const std::shared_ptr<arrow::Array>& output = record_batch->column(col);
       CheckArrowArray(cases[col], *output);
       // Converting malformed arrays back could crash.
-      if (output->ValidateFull().ok()) {
+      if (!output->ValidateFull().ok()) continue;
+      if (cases[col].type.IsComplexType()) {
+        CheckComplexRoundTrip(cases[col], output);
+      } else {
         round_trip_cases.push_back(RoundTripCase(cases[col], output));
       }
     }
     if (!round_trip_cases.empty()) {
       ConvertAndCheckTuples(round_trip_cases, 0, record_batch->num_rows());
     }
+  }
+
+  // Converts 'output', the result of converting the Impala values of 'c' to Arrow, back
+  // to Impala and to Arrow again, which must give the same array. The cases of the
+  // children of 'c' cannot check the Impala values, because the items are at different
+  // offsets in 'output'.
+  void CheckComplexRoundTrip(
+      const ColumnCase& c, const std::shared_ptr<arrow::Array>& output) {
+    ColumnCase round_trip = c;
+    round_trip.array = output;
+    RowBatch* row_batch = MakeRowBatch({round_trip});
+    ASSERT_TRUE(row_batch != nullptr);
+    std::shared_ptr<arrow::RecordBatch> record_batch;
+    ASSERT_OK(ArrowConverter::ConvertRowBatchToArrowRecordBatch(
+        row_batch, record_batch, mem_pool_.get()));
+    EXPECT_TRUE(record_batch->column(0)->Equals(*output))
+        << "expected: " << output->ToString()
+        << "\nactual: " << record_batch->column(0)->ToString();
   }
 
   // Converts the array of 'c' into Impala raw values, converts those into an arrow
@@ -681,11 +1021,7 @@ class ArrowConverterTest : public testing::Test {
         SCOPED_TRACE(Substitute("row $0", row_idx));
         const Tuple* tuple = reinterpret_cast<const Tuple*>(
             tuple_mem + (row_idx - start_row_idx) * tuple_size);
-        bool is_null = cases[col].array->IsNull(row_idx);
-        EXPECT_EQ(is_null, tuple->IsNull(slot_desc->null_indicator_offset()));
-        if (!is_null) {
-          cases[col].check_value(row_idx, tuple->GetSlot(slot_desc->tuple_offset()));
-        }
+        CheckSlot(cases[col], row_idx, tuple, slot_desc);
       }
     }
   }
@@ -702,7 +1038,7 @@ class ArrowConverterTest : public testing::Test {
     for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
       SCOPED_TRACE(Substitute("row $0", row_idx));
       bool is_null = c.array->IsNull(row_idx);
-      EXPECT_EQ(is_null, raw_values[row_idx] == nullptr);
+      ASSERT_EQ(is_null, raw_values[row_idx] == nullptr);
       if (!is_null) c.check_value(row_idx, raw_values[row_idx]);
     }
   }
@@ -890,18 +1226,21 @@ TEST_F(ArrowConverterTest, ColumnCountMismatch) {
   EXPECT_STR_CONTAINS(status.GetDetail(), "has 2 columns, expected 1");
 }
 
+// Complex types are only supported in tuples.
 TEST_F(ArrowConverterTest, ComplexTypesNotSupported) {
-  ColumnType array_type;
-  array_type.type = TYPE_ARRAY;
-  array_type.children.push_back(ColumnType(TYPE_INT));
-  ColumnCase c = MakeAllTypeCases(true)[0];
-  vector<void*> raw_values(NUM_ROWS);
-  vector<uint8_t> value_buffer(NUM_ROWS * array_type.GetSlotSize());
-  Status status = ArrowConverter::ConvertArrowArrayToRawValues(c.array.get(),
-      raw_values.data(), value_buffer.data(), array_type, mem_pool_.get(),
-      runtime_state_);
-  ASSERT_FALSE(status.ok());
-  EXPECT_STR_CONTAINS(status.GetDetail(), "not supported for complex types");
+  ColumnCase int_case = MakeIntCase(true);
+  for (const ColumnCase& c : {MakeListCase(int_case, true),
+           MakeMapCase(MakeIntCase(false), int_case, true),
+           MakeStructCase({int_case}, true)}) {
+    SCOPED_TRACE(c.name);
+    vector<void*> raw_values(NUM_ROWS);
+    vector<uint8_t> value_buffer(NUM_ROWS * c.type.GetSlotSize());
+    Status status = ArrowConverter::ConvertArrowArrayToRawValues(c.array.get(),
+        raw_values.data(), value_buffer.data(), c.type, mem_pool_.get(),
+        runtime_state_);
+    ASSERT_FALSE(status.ok());
+    EXPECT_STR_CONTAINS(status.GetDetail(), "not supported for complex types");
+  }
 }
 
 // Arrays whose rows 1 and 3 are valid in Arrow, but out of Impala's range.
@@ -1079,15 +1418,17 @@ TEST_F(ArrowConverterTest, ToArrowEmptyBatch) {
 }
 
 TEST_F(ArrowConverterTest, ToArrowComplexTypesNotSupported) {
-  ColumnType array_type;
-  array_type.type = TYPE_ARRAY;
-  array_type.children.push_back(ColumnType(TYPE_INT));
-  vector<const void*> raw_values(NUM_ROWS, nullptr);
-  std::shared_ptr<arrow::Array> output;
-  Status status = ArrowConverter::ConvertRawValuesToArrowArray(raw_values.data(),
-      NUM_ROWS, output, array_type, mem_pool_.get());
-  ASSERT_FALSE(status.ok());
-  EXPECT_STR_CONTAINS(status.GetDetail(), "not supported for complex types");
+  ColumnType int_type(TYPE_INT);
+  for (const ColumnType& type : {MakeListType(int_type), MakeMapType(int_type, int_type),
+           MakeStructType({int_type})}) {
+    SCOPED_TRACE(type.DebugString());
+    vector<const void*> raw_values(NUM_ROWS, nullptr);
+    std::shared_ptr<arrow::Array> output;
+    Status status = ArrowConverter::ConvertRawValuesToArrowArray(raw_values.data(),
+        NUM_ROWS, output, type, mem_pool_.get());
+    ASSERT_FALSE(status.ok());
+    EXPECT_STR_CONTAINS(status.GetDetail(), "not supported for complex types");
+  }
 }
 
 TEST_F(ArrowConverterTest, ToArrowMemLimitExceeded) {
@@ -1155,6 +1496,247 @@ TEST_F(ArrowConverterTest, ToArrowMultipleTuplesNotSupported) {
       &row_batch, record_batch, mem_pool_.get());
   ASSERT_FALSE(status.ok());
   EXPECT_STR_CONTAINS(status.GetDetail(), "exactly 1 tuple");
+}
+
+// The tests below cover lists, maps and structs of every scalar type, nested into each
+// other. Complex arrays with nulls also have nulls in their children, and their null
+// rows have non-null values in the child arrays.
+
+// Converts complex types into tuples, with and without nulls. Arrays without nulls are
+// also converted into non-nullable slots. Slices start at non-zero offsets in the
+// collection offsets and the struct fields.
+TEST_F(ArrowConverterTest, ComplexTypes) {
+  constexpr int SLICE_OFFSET = 3;
+  constexpr int SLICE_LENGTH = NUM_ROWS - 8;
+  for (bool with_nulls : {true, false}) {
+    SCOPED_TRACE(with_nulls ? "with nulls" : "without nulls");
+    for (const ColumnCase& c : MakeComplexTypeCases(with_nulls)) {
+      SCOPED_TRACE(c.name);
+      ConvertAndCheckTuples({c}, 0, NUM_ROWS);
+      ConvertAndCheckTuples({SliceCase(c, SLICE_OFFSET, SLICE_LENGTH)}, 0, SLICE_LENGTH);
+      // Struct slots are always nullable.
+      if (!with_nulls && c.type.IsCollectionType()) {
+        ColumnCase non_nullable = c;
+        non_nullable.nullable = false;
+        ConvertAndCheckTuples({non_nullable}, 0, NUM_ROWS);
+      }
+    }
+  }
+}
+
+TEST_F(ArrowConverterTest, ComplexNullsInNonNullableSlot) {
+  for (const ColumnCase& c : MakeComplexTypeCases(true)) {
+    if (!c.type.IsCollectionType()) continue;
+    SCOPED_TRACE(c.name);
+    Status status = ConvertToTuples(c.array, c.type, false);
+    ASSERT_FALSE(status.ok());
+    EXPECT_STR_CONTAINS(status.GetDetail(), "null values for a non-nullable slot");
+  }
+}
+
+TEST_F(ArrowConverterTest, ComplexTypesInOneTuple) {
+  ConvertAndCheckTuples(MakeMixedCases(), 0, NUM_ROWS);
+}
+
+TEST_F(ArrowConverterTest, ComplexTypesRowRanges) {
+  vector<ColumnCase> cases = MakeComplexTypeCases(true);
+  ConvertAndCheckTuples(cases, 100, 300);
+  ConvertAndCheckTuples(cases, NUM_ROWS - 1, NUM_ROWS);
+  ConvertAndCheckTuples(cases, 0, 0);
+}
+
+// The writers of nested values switch to the child arrays of each record batch.
+TEST_F(ArrowConverterTest, ReuseConverterWithComplexTypes) {
+  constexpr int SLICE_OFFSET = 3;
+  constexpr int SLICE_LENGTH = NUM_ROWS - 8;
+  vector<ColumnCase> with_nulls = MakeComplexTypeCases(true);
+  vector<ColumnCase> without_nulls = MakeComplexTypeCases(false);
+  vector<ColumnCase> slices;
+  for (const ColumnCase& c : with_nulls) {
+    slices.push_back(SliceCase(c, SLICE_OFFSET, SLICE_LENGTH));
+  }
+
+  TupleDescriptor* tuple_desc = BuildTupleDesc(with_nulls);
+  ArrowToTupleConverter converter(tuple_desc);
+  ASSERT_OK(converter.Init(runtime_state_));
+  ConvertAndCheckTuples(&converter, tuple_desc, with_nulls, 0, NUM_ROWS);
+  ConvertAndCheckTuples(&converter, tuple_desc, without_nulls, 100, 300);
+  ConvertAndCheckTuples(&converter, tuple_desc, slices, 0, SLICE_LENGTH);
+  ConvertAndCheckTuples(&converter, tuple_desc, with_nulls, NUM_ROWS - 1, NUM_ROWS);
+}
+
+// A type mismatch deep inside a complex type does not affect the next record batch.
+TEST_F(ArrowConverterTest, ReuseConverterAfterNestedError) {
+  ColumnCase int_case = MakeIntCase(true);
+  ColumnCase c = MakeListCase(MakeStructCase({int_case, int_case}, true), true);
+  ColumnCase wrong =
+      MakeListCase(MakeStructCase({int_case, MakeUtf8Case(true)}, true), true);
+  TupleDescriptor* tuple_desc = BuildTupleDesc({c});
+  ArrowToTupleConverter converter(tuple_desc);
+  ASSERT_OK(converter.Init(runtime_state_));
+
+  uint8_t* tuple_mem = mem_pool_->Allocate(NUM_ROWS * tuple_desc->byte_size());
+  Status status =
+      converter.Convert(*MakeRecordBatch({wrong.array}), tuple_mem, mem_pool_.get());
+  ASSERT_FALSE(status.ok());
+  EXPECT_STR_CONTAINS(status.GetDetail(), "Mismatching types");
+
+  ConvertAndCheckTuples(&converter, tuple_desc, {c}, 0, NUM_ROWS);
+}
+
+TEST_F(ArrowConverterTest, ComplexTypeMismatch) {
+  ColumnCase int_case = MakeIntCase(true);
+  ColumnCase int_key = MakeIntCase(false);
+  ColumnCase string_case = MakeUtf8Case(true);
+  ColumnCase string_key = MakeUtf8Case(false);
+  ColumnCase int_list = MakeListCase(int_case, true);
+  ColumnCase int_map = MakeMapCase(int_key, int_case, true);
+  ColumnCase int_string_struct = MakeStructCase({int_case, string_case}, true);
+  ColumnType int_int_struct_type =
+      MakeStructType({ColumnType(TYPE_INT), ColumnType(TYPE_INT)});
+
+  // Slot types and arrays that do not match them.
+  vector<std::pair<ColumnType, ColumnCase>> mismatches = {
+      {int_list.type, int_case},
+      {int_list.type, int_map},
+      {int_list.type, int_string_struct},
+      {int_list.type, MakeListCase(string_case, true)},
+      {MakeListType(int_list.type), int_list},
+      // Arrow maps are lists of key-value structs, but Impala maps are not lists.
+      {MakeListType(int_int_struct_type), int_map},
+      {int_map.type, int_case},
+      {int_map.type, int_list},
+      {int_map.type, int_string_struct},
+      {int_map.type, MakeListCase(MakeStructCase({int_key, int_case}, true), true)},
+      {int_map.type, MakeMapCase(string_key, int_case, true)},
+      {int_map.type, MakeMapCase(int_key, string_case, true)},
+      {int_string_struct.type, int_case},
+      {int_string_struct.type, int_list},
+      {int_string_struct.type, int_map},
+      {int_string_struct.type, MakeStructCase({int_case}, true)},
+      {int_string_struct.type, MakeStructCase({int_case, string_case, int_case}, true)},
+      {int_string_struct.type, MakeStructCase({string_case, int_case}, true)},
+      {MakeStructType({int_string_struct.type}),
+          MakeStructCase({MakeStructCase({int_case, int_case}, true)}, true)},
+  };
+  for (const auto& [type, c] : mismatches) {
+    SCOPED_TRACE(Substitute("$0 into $1", c.name, type.DebugString()));
+    Status status = ConvertToTuples(c.array, type);
+    ASSERT_FALSE(status.ok());
+    EXPECT_STR_CONTAINS(status.GetDetail(), "Mismatching types");
+  }
+}
+
+// Collection items are allocated from the MemPool passed to Convert().
+TEST_F(ArrowConverterTest, CollectionMemLimitExceeded) {
+  for (const ColumnCase& c : {MakeListCase(MakeIntCase(true), true),
+           MakeMapCase(MakeIntCase(false), MakeIntCase(true), true)}) {
+    SCOPED_TRACE(c.name);
+    TupleDescriptor* tuple_desc = BuildTupleDesc({c});
+    ArrowToTupleConverter converter(tuple_desc);
+    ASSERT_OK(converter.Init(runtime_state_));
+    uint8_t* tuple_mem = mem_pool_->Allocate(NUM_ROWS * tuple_desc->byte_size());
+    MemTracker limited_tracker(100);
+    MemPool limited_pool(&limited_tracker);
+    Status status =
+        converter.Convert(*MakeRecordBatch({c.array}), tuple_mem, &limited_pool);
+    EXPECT_TRUE(status.IsMemLimitExceeded()) << status.GetDetail();
+    limited_pool.FreeAll();
+  }
+}
+
+// Converts complex types through row batches, with and without nulls, and also from
+// non-nullable slots and slices.
+TEST_F(ArrowConverterTest, ToArrowComplexTypes) {
+  for (bool with_nulls : {true, false}) {
+    SCOPED_TRACE(with_nulls ? "with nulls" : "without nulls");
+    for (const ColumnCase& c : MakeComplexTypeCases(with_nulls)) {
+      SCOPED_TRACE(c.name);
+      RowBatchToArrowAndCheck({c});
+      for (int length : {1, 13}) {
+        SCOPED_TRACE(Substitute("slice of $0 rows", length));
+        RowBatchToArrowAndCheck({SliceCase(c, 3, length)});
+      }
+      if (!with_nulls && c.type.IsCollectionType()) {
+        ColumnCase non_nullable = c;
+        non_nullable.nullable = false;
+        RowBatchToArrowAndCheck({non_nullable});
+      }
+    }
+  }
+}
+
+TEST_F(ArrowConverterTest, ToArrowComplexTypesInOneTuple) {
+  RowBatchToArrowAndCheck(MakeMixedCases());
+}
+
+// The null tuples are in the rows where the first array is null. All cases have the
+// same nesting depth, so all arrays are null in those rows.
+TEST_F(ArrowConverterTest, ToArrowComplexTypesNullTuples) {
+  vector<ColumnCase> cases;
+  for (const ColumnCase& c : MakeComplexTypeCases(true)) {
+    if (NestingDepth(c.type) == 1) cases.push_back(c);
+  }
+  RowBatchToArrowAndCheck(cases, true);
+}
+
+TEST_F(ArrowConverterTest, ToArrowComplexTypesEmptyBatch) {
+  vector<ColumnCase> cases;
+  for (const ColumnCase& c : MakeComplexTypeCases(true)) {
+    cases.push_back(SliceCase(c, 0, 0));
+  }
+  RowBatchToArrowAndCheck(cases);
+}
+
+// The fields of null structs are not read, even if their null indicators are not set,
+// so they are null in the output.
+TEST_F(ArrowConverterTest, ToArrowNullStructFieldsNotRead) {
+  ColumnCase c = MakeStructCase(
+      {MakeIntCase(true), MakeUtf8Case(true), MakeStructCase({MakeIntCase(true)}, true)},
+      true);
+  RowBatch* row_batch = MakeRowBatch({c});
+  ASSERT_TRUE(row_batch != nullptr);
+  const SlotDescriptor* struct_slot_desc =
+      row_batch->row_desc()->tuple_descriptors()[0]->slots()[0];
+  int num_null_structs = 0;
+  for (int row_idx = 0; row_idx < row_batch->num_rows(); ++row_idx) {
+    Tuple* tuple = row_batch->GetRow(row_idx)->GetTuple(0);
+    if (!tuple->IsNull(struct_slot_desc->null_indicator_offset())) continue;
+    ++num_null_structs;
+    for (const SlotDescriptor* field :
+        struct_slot_desc->children_tuple_descriptor()->slots()) {
+      tuple->SetNotNull(field->null_indicator_offset());
+    }
+  }
+  EXPECT_GT(num_null_structs, 0);
+
+  std::shared_ptr<arrow::RecordBatch> record_batch;
+  ASSERT_OK(ArrowConverter::ConvertRowBatchToArrowRecordBatch(
+      row_batch, record_batch, mem_pool_.get()));
+  ASSERT_NO_FATAL_FAILURE(CheckArrowArray(c, *record_batch->column(0)));
+  const auto& output = static_cast<const arrow::StructArray&>(*record_batch->column(0));
+  for (int row_idx = 0; row_idx < output.length(); ++row_idx) {
+    if (!output.IsNull(row_idx)) continue;
+    for (int i = 0; i < output.num_fields(); ++i) {
+      EXPECT_TRUE(output.field(i)->IsNull(row_idx))
+          << "row " << row_idx << " field " << i;
+    }
+  }
+}
+
+TEST_F(ArrowConverterTest, ToArrowComplexTypesMemLimitExceeded) {
+  for (const ColumnCase& c : MakeComplexTypeCases(true)) {
+    SCOPED_TRACE(c.name);
+    RowBatch* row_batch = MakeRowBatch({c});
+    ASSERT_TRUE(row_batch != nullptr);
+    MemTracker limited_tracker(100);
+    MemPool limited_pool(&limited_tracker);
+    std::shared_ptr<arrow::RecordBatch> record_batch;
+    Status status = ArrowConverter::ConvertRowBatchToArrowRecordBatch(
+        row_batch, record_batch, &limited_pool);
+    EXPECT_TRUE(status.IsMemLimitExceeded()) << status.GetDetail();
+    limited_pool.FreeAll();
+  }
 }
 
 } // namespace impala

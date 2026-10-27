@@ -28,6 +28,7 @@ import org.apache.impala.catalog.ArrayType;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.FeView;
 import org.apache.impala.catalog.IcebergTimeTravelTable;
+import org.apache.impala.catalog.MapType;
 import org.apache.impala.catalog.StructField;
 import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.Type;
@@ -340,22 +341,34 @@ public class DescriptorTable {
       SlotDescriptor slotDesc = descTbl.addSlotDescriptor(tupleDesc);
       slotDesc.setIsMaterialized(true);
       slotDesc.setType(type);
-      if (!type.isCollectionType()) continue;
+      if (!type.isComplexType()) continue;
 
-      // Set item tuple descriptor for the collection.
-      Preconditions.checkState(type.isArrayType());
-      ArrayType arrayType = (ArrayType) type;
-      Type itemType = arrayType.getItemType();
       StructType itemStruct = null;
-      if (itemType.isStructType()) {
-        itemStruct = (StructType) itemType;
-      } else {
+      // Set item tuple descriptor for the collection.
+      if (type.isArrayType()) {
+        ArrayType arrayType = (ArrayType) type;
+        Type itemType = arrayType.getItemType();
+
         List<StructField> itemFields = Lists.newArrayListWithCapacity(1);
         itemFields.add(new StructField("item", itemType));
         itemStruct = new StructType(itemFields);
+      } else if (type.isMapType()) {
+        MapType mapType = (MapType) type;
+        Type keyType = mapType.getKeyType();
+        Type valueType = mapType.getValueType();
+
+        List<StructField> fields = Lists.newArrayListWithCapacity(2);
+        fields.add(new StructField("key", keyType));
+        fields.add(new StructField("value", valueType));
+        itemStruct = new StructType(fields);
+      } else if (type.isStructType()) {
+        itemStruct = (StructType)type;
       }
+
+      Preconditions.checkState(itemStruct != null);
       TupleDescriptor itemTuple = createTupleDesc(itemStruct, descTbl);
       slotDesc.setItemTupleDesc(itemTuple);
+      itemTuple.setParentSlotDesc(slotDesc);
     }
     return tupleDesc;
   }
