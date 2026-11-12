@@ -160,24 +160,12 @@ int128_t GenDecimal(int row_idx, int precision) {
   }
 }
 
-// Big-endian two's complement encoding of 'value' in 'len' bytes. If 'len' is 0, the
-// shortest encoding is used, like Java's BigInteger.toByteArray().
-std::string EncodeDecimal(int128_t value, int len) {
-  constexpr int NUM_BYTES = sizeof(int128_t);
-  uint8_t bytes[NUM_BYTES];
-  for (int i = 0; i < NUM_BYTES; ++i) {
-    bytes[NUM_BYTES - 1 - i] = static_cast<uint8_t>(value >> (8 * i));
-  }
-  int start = NUM_BYTES - len;
-  if (len == 0) {
-    start = 0;
-    while (start < NUM_BYTES - 1
-        && ((bytes[start] == 0x00 && (bytes[start + 1] & 0x80) == 0)
-            || (bytes[start] == 0xff && (bytes[start + 1] & 0x80) != 0))) {
-      ++start;
-    }
-  }
-  return std::string(reinterpret_cast<const char*>(bytes + start), NUM_BYTES - start);
+// Little-endian two's complement encoding of 'value' in 'width' bytes, like Arrow's
+// Decimal128 and Decimal256.
+std::string EncodeDecimal(int128_t value, int width) {
+  std::string bytes(width, value < 0 ? '\xff' : '\x00');
+  memcpy(bytes.data(), &value, sizeof(value));
+  return bytes;
 }
 
 // Covers empty strings and both sides of the small string limit. Binary strings also
@@ -299,22 +287,26 @@ ColumnCase MakeTimestampCase(
   return c;
 }
 
-// Decimals are sent as big-endian binary values. Even rows use the shortest encoding,
-// odd rows the full width of the slot.
-template <typename DecimalT>
-ColumnCase MakeDecimalCase(int precision, int scale, bool with_nulls) {
-  constexpr int SLOT_SIZE = sizeof(typename DecimalT::StorageType);
-  arrow::BinaryBuilder builder;
-  ColumnCase c{Substitute("decimal($0,$1)", precision, scale),
+// Converts 'arrow_type', a decimal128 or decimal256, to decimal('precision', 'scale').
+// The values have at most the precision of 'arrow_type'.
+template <typename DecimalT, typename BuilderT>
+ColumnCase MakeDecimalCase(const std::shared_ptr<arrow::DataType>& arrow_type,
+    int precision, int scale, bool with_nulls) {
+  const auto& decimal_type = static_cast<const arrow::DecimalType&>(*arrow_type);
+  int arrow_precision = decimal_type.precision();
+  int width = decimal_type.byte_width();
+  BuilderT builder(arrow_type);
+  ColumnCase c{Substitute("$0 to decimal($1,$2)", arrow_type->ToString(), precision,
+          scale),
       ColumnType::CreateDecimalType(precision, scale),
       BuildArray(&builder, with_nulls,
           [&](int i) {
-            return builder.Append(
-                EncodeDecimal(GenDecimal(i, precision), i % 2 == 0 ? 0 : SLOT_SIZE));
+            std::string bytes = EncodeDecimal(GenDecimal(i, arrow_precision), width);
+            return builder.Append(reinterpret_cast<const uint8_t*>(bytes.data()));
           }),
       nullptr};
   c.check_value = [=](int i, const void* value) {
-    DecimalT expected(GenDecimal(i, precision));
+    DecimalT expected(GenDecimal(i, arrow_precision));
     EXPECT_EQ(expected.ToString(precision, scale),
         static_cast<const DecimalT*>(value)->ToString(precision, scale));
   };
@@ -379,9 +371,23 @@ std::vector<ColumnCase> MakeAllTypeCases(bool with_nulls) {
       MakeTimestampCase(arrow::TimeUnit::MICRO, "", with_nulls),
       MakeTimestampCase(arrow::TimeUnit::NANO, "", with_nulls),
       MakeTimestampCase(arrow::TimeUnit::MICRO, "UTC", with_nulls),
-      MakeDecimalCase<Decimal4Value>(9, 2, with_nulls),
-      MakeDecimalCase<Decimal8Value>(18, 4, with_nulls),
-      MakeDecimalCase<Decimal16Value>(38, 10, with_nulls),
+      MakeDecimalCase<Decimal4Value, arrow::Decimal128Builder>(
+          arrow::decimal128(9, 2), 9, 2, with_nulls),
+      MakeDecimalCase<Decimal8Value, arrow::Decimal128Builder>(
+          arrow::decimal128(18, 4), 18, 4, with_nulls),
+      MakeDecimalCase<Decimal16Value, arrow::Decimal128Builder>(
+          arrow::decimal128(38, 10), 38, 10, with_nulls),
+      MakeDecimalCase<Decimal4Value, arrow::Decimal256Builder>(
+          arrow::decimal256(9, 2), 9, 2, with_nulls),
+      MakeDecimalCase<Decimal8Value, arrow::Decimal256Builder>(
+          arrow::decimal256(18, 4), 18, 4, with_nulls),
+      MakeDecimalCase<Decimal16Value, arrow::Decimal256Builder>(
+          arrow::decimal256(38, 10), 38, 10, with_nulls),
+      // The arrow precision may be lower than the precision of the slot.
+      MakeDecimalCase<Decimal4Value, arrow::Decimal128Builder>(
+          arrow::decimal128(5, 2), 9, 2, with_nulls),
+      MakeDecimalCase<Decimal16Value, arrow::Decimal256Builder>(
+          arrow::decimal256(30, 10), 38, 10, with_nulls),
       MakeStringCase<arrow::StringBuilder>(
           "string", ColumnType(TYPE_STRING), false, with_nulls),
       MakeStringCase<arrow::StringBuilder>(
@@ -438,11 +444,13 @@ TimestampValue TimestampFromMicros(int64_t micros) {
   return ExpectedTimestamp(seconds, (micros - seconds * 1000000) * 1000);
 }
 
-int128_t DecodeBigEndian(std::string_view bytes) {
-  // Sign-extends values shorter than 16 bytes: the bits not shifted out keep the sign.
-  __uint128_t value = !bytes.empty() && static_cast<int8_t>(bytes[0]) < 0 ? ~0 : 0;
-  for (char c : bytes) value = (value << 8) | static_cast<uint8_t>(c);
-  return static_cast<int128_t>(value);
+// Reads the low 128 bits of an Arrow Decimal128/Decimal256 value (little-endian).
+int128_t ReadDecimalUnscaled(const arrow::Array& array, int64_t idx) {
+  const auto& decimal_array = static_cast<const arrow::FixedSizeBinaryArray&>(array);
+  const uint8_t* bytes = decimal_array.GetValue(idx);
+  int128_t value = 0;
+  memcpy(&value, bytes, sizeof(value));
+  return value;
 }
 
 // The arrow type that Impala values of 'type' are converted to.
@@ -457,7 +465,7 @@ std::shared_ptr<arrow::DataType> ExpectedArrowType(const ColumnType& type) {
     case TYPE_DOUBLE: return arrow::float64();
     case TYPE_DATE: return arrow::date32();
     case TYPE_TIMESTAMP: return arrow::timestamp(arrow::TimeUnit::MICRO);
-    case TYPE_DECIMAL: return arrow::binary();
+    case TYPE_DECIMAL: return arrow::decimal128(type.precision, type.scale);
     case TYPE_CHAR:
     case TYPE_VARCHAR: return arrow::utf8();
     case TYPE_STRING: return type.IsBinaryType() ? arrow::binary() : arrow::utf8();
@@ -500,15 +508,10 @@ void CheckArrowValue(const ColumnType& type, const arrow::Array& input, int64_t 
           static_cast<const arrow::TimestampArray&>(output).Value(out_idx));
       break;
     case TYPE_DECIMAL: {
-      // Big-endian two's complement unscaled values, like the input of Arrow->Impala.
-      std::string_view result =
-          static_cast<const arrow::BinaryArray&>(output).GetView(out_idx);
-      int len = result.size();
-      EXPECT_GT(len, 0);
-      EXPECT_LE(len, type.GetByteSize());
-      int128_t expected =
-          DecodeBigEndian(static_cast<const arrow::BinaryArray&>(input).GetView(in_idx));
-      int128_t actual = DecodeBigEndian(result);
+      // Input may be Decimal128 or Decimal256; Impala->Arrow always emits Decimal128.
+      // Compare little-endian unscaled values (low 128 bits).
+      int128_t expected = ReadDecimalUnscaled(input, in_idx);
+      int128_t actual = ReadDecimalUnscaled(output, out_idx);
       EXPECT_TRUE(expected == actual)
           << "expected " << Decimal16Value(expected).ToString(38, 0) << ", actual "
           << Decimal16Value(actual).ToString(38, 0);
@@ -1327,17 +1330,19 @@ TEST_F(ArrowConverterTest, InvalidValuesInNonNullableSlot) {
   }
 }
 
-TEST_F(ArrowConverterTest, InvalidDecimal) {
-  // Empty, and longer than the 4 byte slot.
-  for (const std::string& bytes : {std::string(), std::string(5, '\x01')}) {
-    SCOPED_TRACE(bytes.size());
-    arrow::BinaryBuilder builder;
-    EXPECT_ARROW_OK(builder.Append(bytes));
-    std::shared_ptr<arrow::Array> array;
-    ASSERT_TRUE(builder.Finish(&array).ok());
-    Status status = ConvertToTuples(array, ColumnType::CreateDecimalType(9, 2));
+// The arrow scale must be the scale of the slot, and the precision at most its precision.
+TEST_F(ArrowConverterTest, DecimalTypeMismatch) {
+  ColumnType type = ColumnType::CreateDecimalType(9, 2);
+  vector<std::shared_ptr<arrow::DataType>> arrow_types = {arrow::decimal128(9, 3),
+      arrow::decimal128(10, 2), arrow::decimal256(9, 1), arrow::decimal256(10, 2),
+      arrow::binary(), arrow::fixed_size_binary(16), arrow::int32()};
+  for (const std::shared_ptr<arrow::DataType>& arrow_type : arrow_types) {
+    SCOPED_TRACE(arrow_type->ToString());
+    std::shared_ptr<arrow::Array> array =
+        arrow::MakeArrayOfNull(arrow_type, 4).ValueOrDie();
+    Status status = ConvertToTuples(array, type);
     ASSERT_FALSE(status.ok());
-    EXPECT_STR_CONTAINS(status.GetDetail(), "Invalid Decimal Format");
+    EXPECT_STR_CONTAINS(status.GetDetail(), "Mismatching types");
   }
 }
 

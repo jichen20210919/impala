@@ -30,11 +30,13 @@
 #include "gutil/strings/substitute.h"
 #include "runtime/collection-value.h"
 #include "runtime/date-value.h"
+#include "runtime/decimal-value.h"
 #include "runtime/descriptors.h"
 #include "runtime/mem-tracker.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-state.h"
 #include "runtime/string-value.inline.h"
+#include "runtime/timestamp-value.h"
 #include "runtime/tuple.h"
 #include "runtime/tuple-row.h"
 #include "util/bit-util.h"
@@ -45,7 +47,6 @@ using strings::Substitute;
 namespace impala {
 static const std::string ERROR_ARROW_IMPALA_TYPE_MISMATCH =
     "Mismatching types between Arrow and Impala.";
-static const std::string ERROR_INVALID_DECIMAL = "Invalid Decimal Format";
 
 // Class that converts arrow arrays of a single column into the slots of a batch of
 // tuples, or into a list of raw value pointers. A writer can be reused for multiple
@@ -243,42 +244,42 @@ private:
   const arrow::Date32Array* date_array_ = nullptr;
 };
 
+// Reads Decimal128 and Decimal256 arrays. Their values are little-endian two's complement
+// unscaled integers, so the low bytes are the Impala value if the precision fits.
 template<typename Type>
 class DecimalSlotWriter : public SlotWriterImpl<DecimalSlotWriter<Type>> {
 public:
-  explicit DecimalSlotWriter(const SlotDescriptor* slot_desc) :
-      SlotWriterImpl<DecimalSlotWriter<Type>>(slot_desc) {
+  DecimalSlotWriter(const SlotDescriptor* slot_desc, const ColumnType& type) :
+      SlotWriterImpl<DecimalSlotWriter<Type>>(slot_desc), type_(type) {
   }
 
   Status InitArray() {
-    RETURN_IF_ERROR(this->CastArray(&binary_array_));
-    // StringArray derives from BinaryArray, so the cast alone does not reject it.
-    if (UNLIKELY(binary_array_->type_id() != arrow::Type::BINARY)) {
+    RETURN_IF_ERROR(this->CastArray(&decimal_array_));
+    // Both decimal arrays derive from FixedSizeBinaryArray, so the cast is not enough.
+    arrow::Type::type type_id = decimal_array_->type_id();
+    if (UNLIKELY(type_id != arrow::Type::DECIMAL128
+        && type_id != arrow::Type::DECIMAL256)) {
       return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+    }
+    const auto& arrow_type =
+        static_cast<const arrow::DecimalType&>(*decimal_array_->type());
+    // Impala values have the scale of the slot, and at most its precision.
+    if (UNLIKELY(arrow_type.scale() != type_.scale
+        || arrow_type.precision() > type_.precision)) {
+      return Status(Substitute("$0 $1 cannot be converted to $2.",
+          ERROR_ARROW_IMPALA_TYPE_MISMATCH, arrow_type.ToString(), type_.DebugString()));
     }
     return Status::OK();
   }
 
   Status WriteSlotInternal(int row_idx, void* slot, MemPool* mem_pool, bool* is_valid) {
-    int byte_length = 0;
-    const uint8_t* data = binary_array_->GetValue(row_idx, &byte_length);
-    if (UNLIKELY(byte_length <= 0
-        || byte_length > static_cast<int>(sizeof(typename Type::StorageType)))) {
-      return Status(ERROR_INVALID_DECIMAL);
-    }
-    SetDecimalVal(data, byte_length, slot);
+    memcpy(slot, decimal_array_->GetValue(row_idx), sizeof(Type));
     return Status::OK();
   }
 
-  void SetDecimalVal(const uint8_t* buffer, int len, void* slot) {
-    Type* val = reinterpret_cast<Type*>(slot);
-    int decoded_len = ParquetPlainEncoder::Decode<Type,
-        parquet::Type::FIXED_LEN_BYTE_ARRAY>(buffer, buffer + len, len, val);
-    DCHECK_EQ(decoded_len, len);
-  }
-
 private:
-  const arrow::BinaryArray* binary_array_ = nullptr;
+  const ColumnType type_;
+  const arrow::FixedSizeBinaryArray* decimal_array_ = nullptr;
 };
 
 class TimestampSlotWriter : public SlotWriterImpl<TimestampSlotWriter> {
@@ -650,15 +651,15 @@ Status CreateSlotWriter(const SlotDescriptor* slot_desc, const ColumnType& type,
     case TYPE_DECIMAL: {
       switch (type.GetByteSize()) {
         case 4: {
-          writer->reset(new DecimalSlotWriter<Decimal4Value>(slot_desc));
+          writer->reset(new DecimalSlotWriter<Decimal4Value>(slot_desc, type));
           break;
         }
         case 8: {
-          writer->reset(new DecimalSlotWriter<Decimal8Value>(slot_desc));
+          writer->reset(new DecimalSlotWriter<Decimal8Value>(slot_desc, type));
           break;
         }
         case 16: {
-          writer->reset(new DecimalSlotWriter<Decimal16Value>(slot_desc));
+          writer->reset(new DecimalSlotWriter<Decimal16Value>(slot_desc, type));
           break;
         }
         default: {
@@ -967,28 +968,38 @@ Status CreateVarLenArray(std::shared_ptr<arrow::Array>& array, int num_rows,
   return Status::OK();
 }
 
-// Decimals are converted to big-endian two's complement binary values with the fewest
-// bytes, like Java's BigInteger.toByteArray(). Arrow->Impala reads the same format.
+// Decimals are written as Arrow Decimal128 (little-endian two's complement), matching
+// what Arrow->Impala DecimalSlotWriter reads.
 template<typename DecimalType, typename IsNullFn, typename GetSlotFn>
 Status CreateDecimalArray(std::shared_ptr<arrow::Array>& array, int num_rows,
-    MemPool* mem_pool, IsNullFn is_null_fn, GetSlotFn get_slot_fn) {
-  constexpr int SIZE = sizeof(typename DecimalType::StorageType);
-  uint8_t bytes[SIZE];
-  auto get_value_fn = [&](int row_idx) {
+    const ColumnType& type, MemPool* mem_pool, IsNullFn is_null_fn,
+    GetSlotFn get_slot_fn) {
+  std::shared_ptr<arrow::Buffer> arrow_null_buffer;
+  RETURN_IF_ERROR(CreateArrowNullBuffer(arrow_null_buffer, num_rows, mem_pool,
+      is_null_fn));
+
+  constexpr int ARROW_WIDTH = 16; // Arrow Decimal128
+  int value_buffer_size = num_rows * ARROW_WIDTH;
+  uint8_t* value_buffer;
+  RETURN_IF_ERROR(
+      AllocateArrowBuffer(mem_pool, value_buffer_size, "value", &value_buffer));
+  // Null rows are not written; zero-fill so they do not expose uninitialized memory.
+  memset(value_buffer, 0, value_buffer_size);
+
+  for (int row_idx = 0; row_idx < num_rows; ++row_idx) {
+    if (is_null_fn(row_idx)) continue;
     const DecimalType* value = static_cast<const DecimalType*>(get_slot_fn(row_idx));
-    typename DecimalType::StorageType unscaled = value->value();
-    BitUtil::ByteSwap(bytes, &unscaled, SIZE);
-    int start = 0;
-    // Skip leading bytes that only repeat the sign bit of the next byte.
-    while (start < SIZE - 1
-        && ((bytes[start] == 0x00 && (bytes[start + 1] & 0x80) == 0)
-            || (bytes[start] == 0xff && (bytes[start + 1] & 0x80) != 0))) {
-      ++start;
-    }
-    return std::string_view(reinterpret_cast<const char*>(bytes + start), SIZE - start);
-  };
-  return CreateVarLenArray(array, num_rows, arrow::binary(), mem_pool, is_null_fn,
-      get_value_fn);
+    // Sign-extend Impala's 4/8/16-byte storage into a 128-bit little-endian value.
+    int128_t unscaled = static_cast<int128_t>(value->value());
+    memcpy(value_buffer + row_idx * ARROW_WIDTH, &unscaled, ARROW_WIDTH);
+  }
+  std::shared_ptr<arrow::Buffer> arrow_value_buffer =
+      std::make_shared<arrow::Buffer>(value_buffer, value_buffer_size);
+
+  array = arrow::MakeArray(arrow::ArrayData::Make(
+      arrow::decimal128(type.precision, type.scale), num_rows,
+      {arrow_null_buffer, arrow_value_buffer}));
+  return Status::OK();
 }
 
 using NullFn = std::function<bool(int)>;
@@ -1167,14 +1178,14 @@ Status CreateArrowArray(std::shared_ptr<arrow::Array>& arrow_array, int num_rows
     case TYPE_DECIMAL: {
       switch (type.GetByteSize()) {
         case 4:
-          return CreateDecimalArray<Decimal4Value>(arrow_array, num_rows, mem_pool,
+          return CreateDecimalArray<Decimal4Value>(arrow_array, num_rows, type, mem_pool,
               is_null_fn, get_slot_fn);
         case 8:
-          return CreateDecimalArray<Decimal8Value>(arrow_array, num_rows, mem_pool,
+          return CreateDecimalArray<Decimal8Value>(arrow_array, num_rows, type, mem_pool,
               is_null_fn, get_slot_fn);
         case 16:
-          return CreateDecimalArray<Decimal16Value>(arrow_array, num_rows, mem_pool,
-              is_null_fn, get_slot_fn);
+          return CreateDecimalArray<Decimal16Value>(arrow_array, num_rows, type,
+              mem_pool, is_null_fn, get_slot_fn);
         default:
           DCHECK(false) << "Invalid decimal size: " << type.GetByteSize();
           return Status(Substitute("Invalid decimal size: $0", type.GetByteSize()));
