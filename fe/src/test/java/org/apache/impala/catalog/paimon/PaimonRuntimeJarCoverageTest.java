@@ -35,8 +35,6 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.apache.impala.common.JniUtil;
-import org.apache.impala.util.paimon.PaimonArrowFieldTypeFactory;
-import org.apache.impala.util.paimon.PaimonArrowFieldWriterFactory;
 import org.apache.impala.util.paimon.PaimonArrowFormatWriter;
 import org.apache.impala.util.paimon.PaimonArrowUtils;
 import org.apache.paimon.CoreOptions;
@@ -733,8 +731,6 @@ public class PaimonRuntimeJarCoverageTest {
   private void assertPaimonArrowClassesLoadable() throws ClassNotFoundException {
     ClassLoader cl = PaimonRuntimeJarCoverageTest.class.getClassLoader();
     Class.forName(PaimonArrowFormatWriter.class.getName(), false, cl);
-    Class.forName(PaimonArrowFieldWriterFactory.class.getName(), false, cl);
-    Class.forName(PaimonArrowFieldTypeFactory.class.getName(), false, cl);
     Class.forName(PaimonArrowUtils.class.getName(), false, cl);
     Class.forName(ArrowCStruct.class.getName(), false, cl);
     Class.forName(ArrowFieldTypeConversion.class.getName(), false, cl);
