@@ -22,6 +22,7 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.util.OversizedAllocationException;
+import org.apache.paimon.arrow.ArrowFieldTypeConversion;
 import org.apache.paimon.arrow.writer.ArrowFieldWriter;
 import org.apache.paimon.arrow.writer.ArrowFieldWriterFactoryVisitor;
 import org.apache.paimon.data.InternalRow;
@@ -44,10 +45,10 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
       LoggerFactory.getLogger(PaimonArrowFormatWriter.class);
   // writer factory
   private static final ArrowFieldWriterFactoryVisitor FIELD_WRITER_FACTORY =
-      new PaimonArrowFieldWriterFactory();
+      ArrowFieldWriterFactoryVisitor.INSTANCE;
   // field type factory
-  private static final PaimonArrowFieldTypeFactory FIELD_TYPE_FACTORY =
-      new PaimonArrowFieldTypeFactory();
+  private static final ArrowFieldTypeConversion.ArrowFieldTypeVisitor FIELD_TYPE_FACTORY =
+      new ArrowFieldTypeConversion.ArrowFieldTypeVisitor();
   // arrow vector schema root
   private final VectorSchemaRoot vectorSchemaRoot_;
   // arrow field writers
