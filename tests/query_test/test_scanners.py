@@ -2202,6 +2202,7 @@ class TestPaimonScannerWithLimit(ImpalaTestSuite):
       create_exec_option_dimension(batch_sizes=[100]))
     cls.ImpalaTestMatrix.add_constraint(
       lambda v: v.get_value('table_format').file_format == 'parquet')
+    add_exec_option_dimension(cls, 'paimon_scan_type', ['jni', 'native'])
 
   def test_limit(self, vector):
     vector.get_value('exec_option')['abort_on_error'] = 1

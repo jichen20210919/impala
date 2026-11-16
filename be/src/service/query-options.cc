@@ -1496,6 +1496,13 @@ Status impala::SetQueryOption(TImpalaQueryOptions::type option, const string& va
         query_options->__set_chain_grouping_sets_preagg(IsTrue(value));
         break;
       }
+      case TImpalaQueryOptions::PAIMON_SCAN_TYPE: {
+        TPaimonScanTypeMode::type enum_type;
+        RETURN_IF_ERROR(GetThriftEnum(value, "paimon scan type",
+            _TPaimonScanTypeMode_VALUES_TO_NAMES, &enum_type));
+        query_options->__set_paimon_scan_type(enum_type);
+        break;
+      }
       default:
         string key = to_string(option);
         if (IsRemovedQueryOption(key)) {

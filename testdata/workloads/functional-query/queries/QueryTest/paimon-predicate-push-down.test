@@ -185,8 +185,8 @@ where char_value like 'char%' order by int_value
 INT, CHAR
 ====
 ---- QUERY
-# LIKE stays in Impala and sees the space-padded CHAR. 'char' is padded to the
-# column width, so it matches 'char %'.
+# LIKE on CHAR is evaluated by Impala on space-padded values, so the padded 'char'
+# value matches 'char %'.
 select int_value, char_value from functional_parquet.paimon_primitive_alltypes
 where char_value like 'char %' order by int_value
 ---- RESULTS

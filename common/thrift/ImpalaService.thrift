@@ -1131,6 +1131,10 @@ enum TImpalaQueryOptions {
   // output of each grouping set into the next one instead of passing every input row to
   // every grouping set.
   CHAIN_GROUPING_SETS_PREAGG = 209
+
+  // Selects the Paimon reader: jni, auto (default), or native. AUTO and NATIVE run the
+  // capability probe and use paimon-cpp when supported; otherwise JNI. Case-insensitive.
+  PAIMON_SCAN_TYPE = 210
 }
 
 // The summary of a DML statement.

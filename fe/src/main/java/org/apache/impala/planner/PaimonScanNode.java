@@ -45,6 +45,7 @@ import org.apache.impala.thrift.TPaimonJNIScanSetting;
 import org.apache.impala.thrift.TPaimonNativeScanSetting;
 import org.apache.impala.thrift.TPaimonScanNode;
 import org.apache.impala.thrift.TPaimonScanType;
+import org.apache.impala.thrift.TPaimonScanTypeMode;
 import org.apache.impala.thrift.TPlanNode;
 import org.apache.impala.thrift.TPlanNodeType;
 import org.apache.impala.thrift.TQueryOptions;
@@ -105,6 +106,9 @@ public class PaimonScanNode extends ScanNode {
   private List<PaimonSplit> paimonSplits_;
   // whether to use native scan
   private boolean useNativeScan_ = false;
+  // When useNativeScan_ is false, a short reason for the explain plan. Null when native
+  // scan was selected.
+  private String nativeScanFallbackReason_;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -130,7 +134,7 @@ public class PaimonScanNode extends ScanNode {
     computeMemLayout(analyzer);
     computeScanRangeLocations(analyzer);
     computePaimonStats(analyzer);
-    choosePaimonTableScanType();
+    choosePaimonTableScanType(analyzer);
   }
 
   // check if push down can be applied to given table.
@@ -287,20 +291,44 @@ public class PaimonScanNode extends ScanNode {
     numInstances_ = Math.max(totalInstances, 1);
   }
 
-  protected void choosePaimonTableScanType() {
-    // Native scan is wired but defaults to off until PAIMON_NATIVE_SCAN / HDFS
-    // filesystem options are stacked (paimon-cpp needs FILE_SYSTEM=hdfs for
-    // minicluster paths). Capability check kept for the later enablement commit.
-    boolean canUseNativeScan = false;
-    if (paimonSplits_ != null && !paimonSplits_.isEmpty()) {
-      canUseNativeScan = paimonApiTable_ instanceof DataTable
-          && paimonSplits_.stream().allMatch(PaimonSplit::isDataSplit);
+  /**
+   * Chooses native or JNI scan from PAIMON_SCAN_TYPE. JNI forces the JNI reader. AUTO
+   * and NATIVE run the capability probe and use paimon-cpp when supported.
+   */
+  protected void choosePaimonTableScanType(Analyzer analyzer) {
+    useNativeScan_ = false;
+    nativeScanFallbackReason_ = null;
+    TPaimonScanTypeMode mode = analyzer.getQueryOptions().getPaimon_scan_type();
+    if (mode == null) mode = TPaimonScanTypeMode.AUTO;
+    // Layer 0 — hard override
+    if (mode == TPaimonScanTypeMode.JNI) {
+      nativeScanFallbackReason_ = "paimon_scan_type is jni";
+      return;
     }
-    // Temporarily enable native when capable so part1 can exercise the native path.
-    useNativeScan_ = canUseNativeScan;
-    if (canUseNativeScan) {
-      LOG.info("Using native paimon-cpp scan for {}", table_.getFullName());
+    // Layer 1 — split kind / capability probe (AUTO and NATIVE)
+    String probeReason = probeNativeCapability();
+    if (probeReason != null) {
+      nativeScanFallbackReason_ = probeReason;
+      return;
     }
+    useNativeScan_ = true;
+  }
+
+  /**
+   * Returns null when the table and splits are eligible for paimon-cpp, otherwise a
+   * short reason for EXPLAIN. Expanded gate checks (merge engine, types, etc.) land in
+   * later parts as features are added.
+   */
+  private String probeNativeCapability() {
+    if (paimonSplits_ == null || paimonSplits_.isEmpty()) return "no splits";
+    if (!(paimonApiTable_ instanceof DataTable)) return "not a DataTable";
+    if (!paimonSplits_.stream().allMatch(PaimonSplit::isDataSplit)) {
+      return "contains non-data splits";
+    }
+    if (paimonSplits_.stream().anyMatch(PaimonSplit::hasFallbackDataSplit)) {
+      return "contains fallback data splits";
+    }
+    return null;
   }
 
   /**
@@ -407,11 +435,13 @@ public class PaimonScanNode extends ScanNode {
       case STANDARD: // Fallthrough intended.
       case EXTENDED: // Fallthrough intended.
       case VERBOSE: {
-        // Print scan type only at VERBOSE until PAIMON_NATIVE_SCAN updates
-        // planner test expectations.
-        if (detailLevel == TExplainLevel.VERBOSE) {
-          result.append(detailPrefix
-              + "scan type: " + (useNativeScan_ ? "native" : "jni") + "\n");
+        if (useNativeScan_) {
+          result.append(detailPrefix + "scan type: native\n");
+        } else if (nativeScanFallbackReason_ != null) {
+          result.append(detailPrefix + "scan type: jni (" + nativeScanFallbackReason_
+              + ")\n");
+        } else {
+          result.append(detailPrefix + "scan type: jni\n");
         }
         if (!conjuncts_.isEmpty()) {
           result.append(detailPrefix

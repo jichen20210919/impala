@@ -637,6 +637,7 @@ set (UNIFIED_TEST_LIBS
   ExecTests
   ExecAvroTests
   ExecJsonTests
+  ExecPaimonTests
   ExecParquetTests
   ExprsTests
   ExprsGeoTests
