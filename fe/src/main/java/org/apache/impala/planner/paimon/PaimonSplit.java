@@ -74,6 +74,15 @@ public class PaimonSplit implements Serializable {
 
   public boolean isDataSplit() { return isDataSplit_; }
 
+  /**
+   * Returns true if any underlying split is a FallbackDataSplit. Those use a different
+   * serialization format that paimon-cpp cannot deserialize.
+   */
+  public boolean hasFallbackDataSplit() {
+    return split_.stream().anyMatch(
+        s -> s instanceof FallbackReadFileStoreTable.FallbackDataSplit);
+  }
+
   protected static byte [] serializeDataSplit(DataSplit split)  {
     Preconditions.checkNotNull(split);
     byte [] data = null;

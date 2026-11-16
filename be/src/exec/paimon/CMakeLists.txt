@@ -109,3 +109,14 @@ else()
   message(STATUS "skip apply patch since hash is changed.")
   add_dependencies(ExecPaimon gen-deps)
 endif()
+
+if (BUILD_WITH_NO_TESTS)
+  return()
+endif()
+
+add_library(ExecPaimonTests STATIC
+  impala-paimon-file-system-test.cc
+)
+add_dependencies(ExecPaimonTests gen-deps)
+
+ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-file-system-test ImpalaPaimonFileSystemTest.*)

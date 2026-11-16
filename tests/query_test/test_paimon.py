@@ -15,8 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pytest
+
 from tests.common.impala_test_suite import ImpalaTestSuite
 from tests.common.skip import SkipIf
+from tests.common.test_dimensions import add_exec_option_dimension
+from tests.util.cancel_util import cancel_query_and_validate_state
 
 @SkipIf.not_hdfs
 class TestCreatingPaimonTable(ImpalaTestSuite):
@@ -51,10 +55,38 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
     self.run_test_case('QueryTest/paimon-negative',
                        vector, unique_database)
 
+
+@SkipIf.not_hdfs
+class TestPaimonScan(ImpalaTestSuite):
+  """Reads paimon tables with both the native paimon-cpp scanner and the JNI scanner."""
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonScan, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+    add_exec_option_dimension(cls, 'paimon_scan_type', ['jni', 'native'])
+
   def test_paimon_query(self, vector, unique_database):
-      self.run_test_case('QueryTest/paimon-query',
-                       vector, unique_database)
+    self.run_test_case('QueryTest/paimon-query', vector, unique_database)
 
   def test_paimon_predicate_push_down(self, vector):
-    self.run_test_case('QueryTest/paimon-predicate-push-down',
-                       vector)
+    self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
+
+  @pytest.mark.execute_serially
+  def test_paimon_cancellation(self, vector):
+    """Cancels scans while the scan node is opening and while it returns rows."""
+    query = ("select * from functional_parquet.paimon_partitioned p "
+        "join functional_parquet.paimon_non_partitioned n on p.userid = n.userid")
+    for debug_action in [None, '0:OPEN:WAIT', '0:GETNEXT:WAIT']:
+      exec_option = dict(vector.get_value('exec_option'))
+      if debug_action is not None: exec_option['debug_action'] = debug_action
+      for cancel_delay in [0, 1]:
+        cancel_query_and_validate_state(query, exec_option,
+            vector.get_value('table_format'), cancel_delay)
+    self.impalad_test_service.wait_for_metric_value(
+        "impala-server.num-fragments-in-flight", 0)

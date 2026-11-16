@@ -112,6 +112,7 @@ Status PaimonJniScanner::OnArrowBatchFetched(long offheap_consumed_bytes) {
 }
 
 void PaimonJniScanner::Close(RuntimeState* state) {
+  OffheapTrackFree();
   JNIEnv* env = JniUtil::GetJNIEnv();
   if (env != nullptr) {
     if (j_jni_scanner_ != nullptr) {
@@ -121,9 +122,9 @@ void PaimonJniScanner::Close(RuntimeState* state) {
       j_jni_scanner_ = nullptr;
     }
   }
-  OffheapTrackFree();
   if (arrow_batch_mem_tracker_ != nullptr) {
     arrow_batch_mem_tracker_->Close();
+    arrow_batch_mem_tracker_.reset();
   }
 }
 
