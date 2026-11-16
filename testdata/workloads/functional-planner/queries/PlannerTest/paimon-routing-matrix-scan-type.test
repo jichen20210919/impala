@@ -1,0 +1,338 @@
+# QM1: slice
+select id, payload from functional_parquet.qm_01_append_parquet where id <= 5 order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=16B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.qm_01_append_parquet]
+   scan type: native
+   predicates: id <= 5
+   paimon predicates: id <= 5
+   row-size=28B cardinality=1
+====
+# QM2: pk_lookup
+select id, val from functional_parquet.qm_02_pk_fixed_bucket where id = 1;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.qm_02_pk_fixed_bucket]
+   scan type: native
+   predicates: id = 1
+   paimon predicates: id = 1
+   row-size=12B cardinality=4
+====
+# QM3: scan
+select id from functional_parquet.qm_03_pk_postpone_bucket where id < 10 order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=4B cardinality=8
+|
+00:SCAN PAIMON [functional_parquet.qm_03_pk_postpone_bucket]
+   scan type: native
+   predicates: id < 10
+   paimon predicates: id < 10
+   row-size=8B cardinality=8
+====
+# QM4: merge_read
+select id, seq from functional_parquet.qm_04_pk_first_row order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=8B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_04_pk_first_row]
+   scan type: native
+   row-size=12B cardinality=100
+====
+# QM5: jni_gate
+select id from functional_parquet.qm_05_pk_dynamic_bucket where id = 1;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.qm_05_pk_dynamic_bucket]
+   scan type: jni (bucket:dynamic)
+   predicates: id = 1
+   paimon predicates: id = 1
+   row-size=4B cardinality=1
+====
+# QM6: dv_scan
+select id, payload from functional_parquet.qm_06_pk_deletion_vectors order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=16B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_06_pk_deletion_vectors]
+   scan type: native
+   row-size=28B cardinality=100
+====
+# QM7: de_scan
+select id from functional_parquet.qm_07_data_evolution order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=4B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_07_data_evolution]
+   scan type: native
+   row-size=8B cardinality=100
+====
+# QM8: de_dv
+select id from functional_parquet.qm_08_de_with_dv where id >= 1 order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=4B cardinality=10
+|
+00:SCAN PAIMON [functional_parquet.qm_08_de_with_dv]
+   scan type: native
+   predicates: id >= 1
+   paimon predicates: id >= 1
+   row-size=8B cardinality=10
+====
+# QM9: changelog_table
+select id, val from functional_parquet.qm_09_changelog_input order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=12B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_09_changelog_input]
+   scan type: native
+   row-size=16B cardinality=100
+====
+# QM10: chg_read
+select count(*) as c from functional_parquet.qm_10_changelog_full_compaction;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.qm_10_changelog_full_compaction]
+   scan type: native
+   row-size=4B cardinality=100
+====
+# QM11: part_prune
+select id, payload from functional_parquet.qm_11_append_partitioned where region = 'r0' order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=16B cardinality=26
+|
+00:SCAN PAIMON [functional_parquet.qm_11_append_partitioned]
+   scan type: native
+   paimon predicates: region = 'r0'
+   paimon partition predicates: region = 'r0'
+   row-size=48B cardinality=26
+====
+# QM12: latest
+select id, tag from functional_parquet.qm_12_time_travel_snapshot order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=16B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_12_time_travel_snapshot]
+   scan type: native
+   row-size=28B cardinality=100
+====
+# QM13: current
+select id, v from functional_parquet.qm_13_time_travel_tag order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=8B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_13_time_travel_tag]
+   scan type: native
+   row-size=12B cardinality=100
+====
+# QM15: indexed_read
+select id from functional_parquet.qm_15_file_index where id = 42;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.qm_15_file_index]
+   scan type: native
+   predicates: id = 42
+   paimon predicates: id = 42
+   row-size=4B cardinality=1
+====
+# QM16: btree_scan
+select id from functional_parquet.qm_16_global_index where id between 1 and 5 order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=4B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.qm_16_global_index]
+   scan type: native
+   predicates: id <= 5, id >= 1
+   paimon predicates: id <= 5, id >= 1
+   row-size=8B cardinality=1
+====
+# QM22: variant
+select id, v from functional_parquet.qm_22_variant order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=16B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_22_variant]
+   scan type: native
+   row-size=28B cardinality=100
+====
+# QM23: map_read
+select id from functional_parquet.qm_23_map_shredding order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=4B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_23_map_shredding]
+   scan type: native
+   row-size=8B cardinality=100
+====
+# QM24: read
+select id, payload from functional_parquet.qm_24_blob_string where id < 5 order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=16B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.qm_24_blob_string]
+   scan type: native
+   predicates: id < 5
+   paimon predicates: id < 5
+   row-size=28B cardinality=1
+====
+# QM26: ltz
+select id from functional_parquet.qm_26_timestamp_ltz order by id;
+---- QUERYOPTIONS
+paimon_scan_type=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=4B cardinality=100
+|
+00:SCAN PAIMON [functional_parquet.qm_26_timestamp_ltz]
+   scan type: jni (type:timestamp-ltz)
+   row-size=8B cardinality=100
+====
+# QM29: count_star
+select count(*) as c from functional_parquet.qm_29_count_pushdown where region = 'r1';
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.qm_29_count_pushdown]
+   scan type: native
+   paimon predicates: region = 'r1'
+   paimon partition predicates: region = 'r1'
+   row-size=24B cardinality=20
+====
+# QM30: metastore_part
+select id from functional_parquet.qm_30_metastore_partitioned where p = 'p0' order by id;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:SORT
+|  order by: id ASC
+|  row-size=4B cardinality=23
+|
+00:SCAN PAIMON [functional_parquet.qm_30_metastore_partitioned]
+   scan type: jni (metastore-partitioned)
+   paimon predicates: p = 'p0'
+   paimon partition predicates: p = 'p0'
+   row-size=28B cardinality=23
+====
+# QM23B: jni_maps
+select id from functional_parquet.qm_23b_map_shred_postpone_jni where id = 1;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.qm_23b_map_shred_postpone_jni]
+   scan type: jni (map-shredding:postpone)
+   predicates: id = 1
+   paimon predicates: id = 1
+   row-size=4B cardinality=8
+====

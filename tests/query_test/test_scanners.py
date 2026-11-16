@@ -2202,6 +2202,7 @@ class TestPaimonScannerWithLimit(ImpalaTestSuite):
       create_exec_option_dimension(batch_sizes=[100]))
     cls.ImpalaTestMatrix.add_constraint(
       lambda v: v.get_value('table_format').file_format == 'parquet')
+    add_exec_option_dimension(cls, 'paimon_scan_type', ['jni', 'native'])
 
   def test_limit(self, vector):
     vector.get_value('exec_option')['abort_on_error'] = 1
@@ -2223,12 +2224,3 @@ class TestPaimonScannerWithLimit(ImpalaTestSuite):
       assert len(result.data) == limit
       # IMPALA-3337: The error log should be empty.
       assert not result.log
-
-
-class TestPaimonNativeScannerWithLimit(TestPaimonScannerWithLimit):
-  """Limit cancellation with PAIMON_SCAN_TYPE=NATIVE."""
-
-  @classmethod
-  def add_test_dimensions(cls):
-    super(TestPaimonNativeScannerWithLimit, cls).add_test_dimensions()
-    add_mandatory_exec_option(cls, 'paimon_scan_type', 'native')

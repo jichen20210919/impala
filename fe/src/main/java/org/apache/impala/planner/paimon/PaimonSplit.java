@@ -23,6 +23,8 @@ import com.google.common.collect.Lists;
 import org.apache.commons.lang3.SerializationUtils;
 import org.apache.impala.common.JniUtil;
 import org.apache.impala.thrift.TPaimonSplit;
+import org.apache.impala.thrift.TPaimonSplitKind;
+import org.apache.paimon.globalindex.IndexedSplit;
 import org.apache.paimon.io.DataInputView;
 import org.apache.paimon.io.DataInputViewStreamWrapper;
 import org.apache.paimon.io.DataOutputView;
@@ -47,9 +49,11 @@ import java.util.stream.Collectors;
  * executor. Both the JNI scanner and the native scanner read these bytes.
  *
  * The on-wire form is a 4-byte length followed by a Thrift {@link TPaimonSplit}.
- * A {@link DataSplit} is stored with Paimon's own binary format so the native scanner
- * can call {@code Split::Deserialize}. Any other split is Java-serialized and is read
- * only by the JNI scanner.
+ * A {@link DataSplit} and an {@link IndexedSplit} over a plain data split are stored
+ * with Paimon's own binary format so the native scanner can call
+ * {@code Split::Deserialize}. Any other split is Java-serialized and is read only by
+ * the JNI scanner. The kind of each split is recorded in
+ * {@link TPaimonSplit#split_kind}.
  */
 public class PaimonSplit implements Serializable {
   /** Thrift protocol used to encode {@link TPaimonSplit}. */
@@ -79,8 +83,54 @@ public class PaimonSplit implements Serializable {
   /** Splits scanned by this range. */
   public List<Split> getSplit() { return split_; }
 
-  /** True when the native scanner can read every split in this range. */
+  /** True when every entry of this range is a {@link DataSplit}. */
   public boolean isDataSplit() { return isDataSplit_; }
+
+  /**
+   * True when every split can be read by paimon-cpp, meaning each split is a
+   * {@link DataSplit} or an {@link IndexedSplit}. Fallback splits are checked
+   * separately with {@link #hasFallbackDataSplit()}.
+   */
+  public boolean isNativeReadable() {
+    return split_.stream().allMatch(
+        s -> s instanceof DataSplit || s instanceof IndexedSplit);
+  }
+
+  /** True when at least one split is an {@link IndexedSplit}. */
+  public boolean hasIndexedSplit() {
+    return split_.stream().anyMatch(s -> s instanceof IndexedSplit);
+  }
+
+  /**
+   * Returns true if any underlying split is a FallbackDataSplit, including one wrapped
+   * by an {@link IndexedSplit}. Those use a different serialization format that
+   * paimon-cpp cannot deserialize.
+   */
+  public boolean hasFallbackDataSplit() {
+    return split_.stream().anyMatch(PaimonSplit::isFallbackSplit);
+  }
+
+  /**
+   * Returns true if {@code split} is a FallbackDataSplit or an IndexedSplit wrapping
+   * one.
+   */
+  private static boolean isFallbackSplit(Split split) {
+    Split inner = split;
+    if (split instanceof IndexedSplit) {
+      inner = ((IndexedSplit) split).dataSplit();
+    }
+    return inner instanceof FallbackReadFileStoreTable.FallbackDataSplit;
+  }
+
+  /**
+   * Returns true if any {@link IndexedSplit} in this range carries scores. paimon-cpp
+   * scores are not wired into Impala yet.
+   */
+  public boolean hasScoredIndexedSplit() {
+    return split_.stream().anyMatch(s -> s instanceof IndexedSplit
+        && ((IndexedSplit) s).scores() != null
+        && ((IndexedSplit) s).scores().length > 0);
+  }
 
   /** Encodes a data split with Paimon's {@link DataSplit#serialize}. */
   protected static byte [] serializeDataSplit(DataSplit split)  {
@@ -96,16 +146,45 @@ public class PaimonSplit implements Serializable {
     return data;
   }
 
+  /** Encodes an indexed split with Paimon's {@link IndexedSplit#serialize}. */
+  protected static byte [] serializeIndexedSplit(IndexedSplit split)  {
+    Preconditions.checkNotNull(split);
+    byte [] data = null;
+    try (ByteArrayOutputStream baos = new ByteArrayOutputStream(512)) {
+      split.serialize(new DataOutputViewStreamWrapper(baos));
+      data = baos.toByteArray();
+    } catch (IOException e) {
+      throw new RuntimeException(e);
+    }
+    return data;
+  }
+
   /**
-   * Encodes {@code split}. Data splits use Paimon's binary format. Other splits use
-   * Java serialization and are read only by the JNI scanner.
+   * Returns the wire kind of {@code split}. Data splits and indexed splits over a
+   * plain data split use Paimon's binary format. Everything else, including an
+   * indexed split over a fallback split, is Java-serialized and read only by the JNI
+   * scanner.
+   */
+  protected static TPaimonSplitKind kindOf(Split split) {
+    if (split instanceof DataSplit) return TPaimonSplitKind.DATA_SPLIT;
+    if (split instanceof IndexedSplit && !isFallbackSplit(split)) {
+      return TPaimonSplitKind.INDEXED_SPLIT;
+    }
+    return TPaimonSplitKind.JAVA_SERIALIZED;
+  }
+
+  /**
+   * Encodes {@code split} according to {@link #kindOf(Split)}.
    */
   protected static byte [] serializeSplit(Split split) {
     Preconditions.checkNotNull(split);
-    if (split instanceof DataSplit) {
-      return serializeDataSplit((DataSplit) split);
-    } else {
-      return SerializationUtils.serialize(split);
+    switch (kindOf(split)) {
+      case DATA_SPLIT:
+        return serializeDataSplit((DataSplit) split);
+      case INDEXED_SPLIT:
+        return serializeIndexedSplit((IndexedSplit) split);
+      default:
+        return SerializationUtils.serialize(split);
     }
   }
 
@@ -128,6 +207,39 @@ public class PaimonSplit implements Serializable {
         }
       }
     return dataSplit;
+  }
+
+  /** Decodes an indexed split written by {@link IndexedSplit#serialize}. */
+  protected static IndexedSplit deserializeIndexedSplit(byte[] data) throws IOException {
+    Preconditions.checkNotNull(data);
+    try (ByteArrayInputStream bais = new ByteArrayInputStream(data)) {
+      return IndexedSplit.deserialize(new DataInputViewStreamWrapper(bais));
+    }
+  }
+
+  /** Decodes one split of the given {@code kind}. */
+  protected static Split deserializeSplit(byte[] data, TPaimonSplitKind kind)
+      throws IOException {
+    switch (kind) {
+      case DATA_SPLIT:
+        return deserializeDataSplit(data);
+      case INDEXED_SPLIT:
+        return deserializeIndexedSplit(data);
+      default:
+        return SerializationUtils.deserialize(data);
+    }
+  }
+
+  /**
+   * Returns the kind of the split at {@code index}. Thrift messages written before
+   * {@link TPaimonSplit#split_kind} existed fall back to {@code is_data_split}.
+   */
+  private static TPaimonSplitKind splitKind(TPaimonSplit tPaimonSplit, int index) {
+    if (tPaimonSplit.isSetSplit_kind()) {
+      return tPaimonSplit.getSplit_kind().get(index);
+    }
+    return tPaimonSplit.isIs_data_split()
+        ? TPaimonSplitKind.DATA_SPLIT : TPaimonSplitKind.JAVA_SERIALIZED;
   }
 
   /**
@@ -189,7 +301,11 @@ public class PaimonSplit implements Serializable {
         List<ByteBuffer> splits_data = split_.stream()
             .map(split -> ByteBuffer.wrap(serializeSplit(split)))
             .collect(Collectors.toList());
+        List<TPaimonSplitKind> kinds = split_.stream()
+            .map(PaimonSplit::kindOf)
+            .collect(Collectors.toList());
         paimonSplit.setData_split(splits_data);
+        paimonSplit.setSplit_kind(kinds);
         paimonSplit.setIs_data_split(isDataSplit_);
       }
       byte[] thriftData = JniUtil.serializeToThrift(paimonSplit, protocolFactory_);
@@ -210,16 +326,11 @@ public class PaimonSplit implements Serializable {
       JniUtil.deserializeThrift(protocolFactory_,tPaimonSplit, thriftData);
       List<Split> splits = Lists.newArrayList();
       if (tPaimonSplit.isSetData_split()) {
-        for(ByteBuffer byteBuffer: tPaimonSplit.getData_split()) {
+        int index = 0;
+        for (ByteBuffer byteBuffer : tPaimonSplit.getData_split()) {
           byte [] data = new byte[byteBuffer.remaining()];
           byteBuffer.get(data);
-          Split split ;
-          if (tPaimonSplit.isIs_data_split()) {
-            split = deserializeDataSplit(data);
-          } else {
-            split = SerializationUtils.deserialize(data);
-          }
-          splits.add(split);
+          splits.add(deserializeSplit(data, splitKind(tPaimonSplit, index++)));
         }
       }
       return new PaimonSplit(splits);

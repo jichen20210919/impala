@@ -5091,6 +5091,270 @@ hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/paimon_catalog/wareho
 ---- DATASET
 functional
 ---- BASE_TABLE_NAME
+qm_01_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_01_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_01_append_parquet /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_02_pk_fixed_bucket
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_02_pk_fixed_bucket';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_02_pk_fixed_bucket /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_03_pk_postpone_bucket
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_03_pk_postpone_bucket';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_03_pk_postpone_bucket /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_04_pk_first_row
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_04_pk_first_row';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_04_pk_first_row /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_05_pk_dynamic_bucket
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_05_pk_dynamic_bucket';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_05_pk_dynamic_bucket /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_06_pk_deletion_vectors
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_06_pk_deletion_vectors';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_06_pk_deletion_vectors /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_07_data_evolution
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_07_data_evolution';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_07_data_evolution /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_08_de_with_dv
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_08_de_with_dv';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_08_de_with_dv /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_09_changelog_input
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_09_changelog_input';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_09_changelog_input /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_10_changelog_full_compaction
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_10_changelog_full_compaction';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_10_changelog_full_compaction /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_11_append_partitioned
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_11_append_partitioned';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_11_append_partitioned /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_12_time_travel_snapshot
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_12_time_travel_snapshot';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_12_time_travel_snapshot /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_13_time_travel_tag
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_13_time_travel_tag';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_13_time_travel_tag /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_15_file_index
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_15_file_index';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_15_file_index /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_16_global_index
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_16_global_index';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_16_global_index /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_22_variant
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_22_variant';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_22_variant /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_23_map_shredding
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_23_map_shredding';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_23_map_shredding /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_24_blob_string
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_24_blob_string';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_24_blob_string /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_26_timestamp_ltz
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_26_timestamp_ltz';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_26_timestamp_ltz /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_29_count_pushdown
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_29_count_pushdown';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_29_count_pushdown /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_30_metastore_partitioned
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_30_metastore_partitioned';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_30_metastore_partitioned /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+qm_23b_map_shred_postpone_jni
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db/qm_23b_map_shred_postpone_jni';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db && \
+hadoop fs -cp -f har://file-localhost${IMPALA_HOME}/testdata/data/paimon_test/routing-matrix/routing-matrix.har/paimon_catalog/warehouse/functional.db/qm_23b_map_shred_postpone_jni /test-warehouse/paimon_test/routing-matrix/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
 geom_relations_wkt
 ---- COLUMNS
 id STRING

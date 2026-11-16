@@ -1845,12 +1845,32 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * Checks PAIMON_SCAN_TYPE. NATIVE selects the native scanner. JNI and the default
-   * AUTO select the JNI scanner.
+   * Checks PAIMON_SCAN_TYPE. AUTO and NATIVE select the native scanner when the
+   * capability router passes. JNI selects the JNI scanner.
    */
   @Test
   public void testPaimonScanType() {
     runPlannerTestFile("paimon-scan-type", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
+   * Checks native vs JNI scan selection for paimon tables, including the
+   * PAIMON_SCAN_TYPE query option.
+   */
+  @Test
+  public void testPaimonNativeScan() {
+    runPlannerTestFile("paimon-native-scan", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
+   * Checks that the routing-matrix tables (qm_*) get the expected native or JNI
+   * scan type under the default PAIMON_SCAN_TYPE=AUTO.
+   */
+  @Test
+  public void testPaimonRoutingMatrixScanType() {
+    runPlannerTestFile("paimon-routing-matrix-scan-type", "functional_parquet",
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
 }
