@@ -423,6 +423,7 @@ void Coordinator::InitFilterRoutingTable() {
           AddFilterSource(
               fragment_params, num_instances, num_backends, filter, plan_node.node_id);
         } else if (plan_node.__isset.hdfs_scan_node || plan_node.__isset.kudu_scan_node
+            || plan_node.__isset.paimon_table_scan_node
             || plan_node.__isset.cte_consumer) {
           FilterState* f = filter_routing_table_->GetOrCreateFilterState(filter);
           auto it = filter.planid_to_target_ndx.find(plan_node.node_id);
