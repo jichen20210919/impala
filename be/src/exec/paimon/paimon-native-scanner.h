@@ -56,8 +56,9 @@ class PaimonNativeScanner : public PaimonScannerBase {
   /// Registers the IoMgr reader context and creates 'file_system_' on top of it.
   void SetupFileSystem(RuntimeState* state, const std::string& table_location);
 
-  /// Builds the read context and creates 'table_read_'.
-  Status CreateTableRead(const TPaimonNativeScanSetting& setting);
+  /// Builds the read context and creates 'table_read_'. 'predicate' may be null.
+  Status CreateTableRead(const TPaimonNativeScanSetting& setting,
+      const std::shared_ptr<paimon::Predicate>& predicate);
 
   /// IoMgr context for all reads issued by 'file_system_'. Unregistered in Close().
   std::unique_ptr<io::RequestContext> reader_context_;
