@@ -16,6 +16,7 @@
 # under the License.
 
 import pytest
+import re
 
 from tests.common.impala_test_suite import ImpalaTestSuite
 from tests.common.skip import SkipIf
@@ -77,6 +78,22 @@ class TestPaimonScan(ImpalaTestSuite):
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
 
+
+  def test_paimon_scan_profile(self, vector):
+    """Only the native scan reports its reader, IoMgr and paimon-cpp counters."""
+    result = self.execute_query("select * from functional_parquet.paimon_partitioned",
+        vector.get_value('exec_option'))
+    profile = result.runtime_profile
+    native_counters = ["PaimonNativeCreateReaderTime", "PaimonNativeReadTime",
+        "PaimonNativeSplits", "PaimonNativeBatchesRead", "TotalRawHdfsReadTime",
+        "BytesReadLocal", "Paimon Reader Metrics", "parquet.read.rows"]
+    if vector.get_exec_option('paimon_scan_type') == 'native':
+      for counter in native_counters:
+        assert counter in profile, counter
+      assert re.search(r"- BytesRead: [1-9]", profile)
+    else:
+      for counter in native_counters:
+        assert counter not in profile, counter
 
   @pytest.mark.execute_serially
   def test_paimon_mem_limit(self, vector):
