@@ -5227,6 +5227,23 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void testPaimonComplexTypes() throws ImpalaException {
+    AnalyzesOk("select struct_val from functional_parquet.alltypes_structs_paimon");
+    AnalyzesOk("select struct_val.int_col "
+        + "from functional_parquet.alltypes_structs_paimon where struct_val.bool_col");
+    AnalyzesOk("select root_array, root_map "
+        + "from functional_parquet.paimon_depth5_nested_alltypes");
+    AnalyzesOk("select a.pos, a.item.nested_row.row_of_all.all_primitives.int_value "
+        + "from functional_parquet.paimon_depth5_nested_alltypes t, t.root_array a");
+    AnalyzesOk("select m.key, c.item.arr_bool "
+        + "from functional_parquet.paimon_depth5_nested_alltypes t, t.root_map m, "
+        + "m.value.nested_row.row_of_all.complex_array c");
+    AnalysisError(
+        "select * from functional_parquet.paimon_depth5_nested_alltypes.root_array",
+        "Referencing a Paimon collection column as a table is not supported.");
+  }
+
+  @Test
   public void testIcebergDescribeHistory() throws ImpalaException {
     TableName iceT = new TableName("functional_parquet", "iceberg_non_partitioned");
     TableName nonIceT = new TableName("functional", "allcomplextypes");

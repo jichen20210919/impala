@@ -125,13 +125,14 @@ Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
       paimon_arrow_record_batch_holder_ = remove_result.ValueUnsafe();
     }
     // With no materialized slots (e.g. count(*)) only the row count is used, and
-    // paimon-cpp returns all columns for an empty projection.
+    // paimon-cpp returns all columns for an empty projection. Nested slots share a
+    // top-level column, so the batch width matches ArrowToTupleConverter::num_columns().
     if (!tuple_desc_->slots().empty()
         && paimon_arrow_record_batch_holder_->num_columns()
-            != tuple_desc_->slots().size()) {
+            != arrow_converter_->num_columns()) {
       return Status(Substitute("Paimon batch for table $0 has $1 columns, expected $2",
           table_name_, paimon_arrow_record_batch_holder_->num_columns(),
-          tuple_desc_->slots().size()));
+          arrow_converter_->num_columns()));
     }
     DCHECK_EQ(row_count, paimon_arrow_record_batch_holder_->num_rows());
   } else {

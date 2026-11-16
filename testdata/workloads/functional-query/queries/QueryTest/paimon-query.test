@@ -152,9 +152,6 @@ select * from functional_parquet.paimon_decimal_tbl where d3 >= 123.45678900 and
 DECIMAL,DECIMAL,DECIMAL,DECIMAL,DECIMAL
 ====
 ---- QUERY
-# EXPAND_COMPLEX_TYPES defaults to true; set it to false here because 'select *' would
-# otherwise expand the struct_val column, which the Paimon scanner does not support
-# querying (see the STRUCT cases below).
 set expand_complex_types=false;
 SELECT * FROM functional_parquet.alltypes_structs_paimon WHERE year=2009 AND month=1 AND id > 300
 ---- RESULTS
@@ -171,14 +168,20 @@ SELECT * FROM functional_parquet.alltypes_structs_paimon WHERE year=2009 AND mon
 INT,INT,INT
 ====
 ---- QUERY
-select struct_val from functional_parquet.alltypes_structs_paimon where year=2009 and month=1 and id > 300
----- CATCH
-AnalysisException: Local Paimon Table: functional_parquet.alltypes_structs_paimon is not supported when querying STRUCT type STRUCT<bool_col:BOOLEAN,tinyint_col:TINYINT,smallint_col:SMALLINT,int_col:INT,bigint_col:BIGINT,float_col:FLOAT,double_col:DOUBLE,date_string_col:STRING,string_col:STRING>
+select struct_val from functional_parquet.alltypes_structs_paimon where year=2009 and month=1 and id > 307
+---- RESULTS
+'{"bool_col":true,"tinyint_col":8,"smallint_col":8,"int_col":8,"bigint_col":80,"float_col":8.800000190734863,"double_col":80.8,"date_string_col":"01/31/09","string_col":"8"}'
+'{"bool_col":false,"tinyint_col":9,"smallint_col":9,"int_col":9,"bigint_col":90,"float_col":9.899999618530273,"double_col":90.89999999999999,"date_string_col":"01/31/09","string_col":"9"}'
+---- TYPES
+STRING
 ====
 ---- QUERY
-select struct_val.bool_col from functional_parquet.alltypes_structs_paimon where year=2009 and month=1 and id > 300
----- CATCH
-AnalysisException: Paimon Scanner doesn't support nested columns.
+select id, struct_val.bool_col, struct_val.string_col from functional_parquet.alltypes_structs_paimon where year=2009 and month=1 and id > 307
+---- RESULTS
+308,true,'8'
+309,false,'9'
+---- TYPES
+INT,BOOLEAN,STRING
 ====
 ---- QUERY
 select INPUT__FILE__NAME from functional_parquet.alltypes_structs_paimon where year=2009 and month=1 and id > 300

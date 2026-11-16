@@ -95,6 +95,11 @@ class TestPaimonScan(ImpalaTestSuite):
       for counter in native_counters:
         assert counter not in profile, counter
 
+  def test_paimon_complex_types(self, vector):
+    """STRUCT, ARRAY and MAP columns, nested fields and unnesting."""
+    self.run_test_case('QueryTest/paimon-complex-types', vector)
+
+
   @pytest.mark.execute_serially
   def test_paimon_mem_limit(self, vector):
     """A scan that exceeds the memory limit fails cleanly. The native reader checks the

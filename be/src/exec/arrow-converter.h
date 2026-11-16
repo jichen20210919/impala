@@ -20,6 +20,7 @@
 #include <memory>
 #include <vector>
 
+#include "common/global-types.h"
 #include "common/status.h"
 #include "runtime/types.h"
 
@@ -30,6 +31,7 @@ namespace impala {
 class MemPool;
 class RowBatch;
 class RuntimeState;
+class SlotDescriptor;
 class SlotWriter;
 class TupleDescriptor;
 
@@ -59,20 +61,27 @@ public:
 };
 
 /// Converts arrow::RecordBatches into batches of Impala tuples of 'tuple_desc'.
-/// Column i of the record batches is written to slot i of 'tuple_desc'. The slot
-/// writers are created once in Init() and reused for every record batch.
+///
+/// The batch has one column per top-level table column read by the slots, in the order
+/// of the first slot reading it. A slot may read a field nested in structs of its
+/// column, e.g. 's.f'. Slots without a column path (unit tests) use a one-to-one
+/// column-to-slot mapping.
+///
+/// STRUCT slots are written inline in their tuple. ARRAY and MAP slots point to item
+/// tuples allocated from the pool passed to Convert().
 class ArrowToTupleConverter {
 public:
   explicit ArrowToTupleConverter(const TupleDescriptor* tuple_desc);
   ~ArrowToTupleConverter();
 
-  /// Creates the slot writers. Returns an error if a slot type is not supported.
+  /// Creates the slot writers. Returns an error if a scalar slot type is not supported.
   Status Init(RuntimeState* state);
 
   /// Converts rows [start_row_idx, end_row_idx) of 'record_batch'. The tuple of
   /// 'start_row_idx' is written to the beginning of tuple_mem.
   /// Caller has to ensure that there is enough memory allocated for the tuples.
-  /// Var len string data will be copied into memory allocated in mem_pool.
+  /// Var len string data and collection items are copied into memory allocated in
+  /// mem_pool.
   Status Convert(const arrow::RecordBatch& record_batch, int start_row_idx,
       int end_row_idx, uint8_t* tuple_mem, MemPool* mem_pool);
 
@@ -80,11 +89,39 @@ public:
   Status Convert(const arrow::RecordBatch& record_batch, uint8_t* tuple_mem,
       MemPool* mem_pool);
 
+  /// Number of top-level Arrow columns expected by Convert(), i.e. distinct top-level
+  /// columns read by the slots.
+  int num_columns() const { return num_columns_; }
+
 private:
+  /// Writes rows [start_row, start_row + num_rows) of 'array' into the slot of
+  /// 'num_rows' tuples starting at 'tuple_mem', 'tuple_size' bytes apart.
+  Status WriteSlot(const arrow::Array& array, const SlotDescriptor& slot_desc,
+      int64_t start_row, int num_rows, uint8_t* tuple_mem, int tuple_size,
+      MemPool* pool);
+
+  Status WriteScalarSlot(const arrow::Array& array, const SlotDescriptor& slot_desc,
+      int64_t start_row, int num_rows, uint8_t* tuple_mem, int tuple_size,
+      MemPool* pool);
+
+  Status WriteStructSlot(const arrow::Array& array, const SlotDescriptor& slot_desc,
+      int64_t start_row, int num_rows, uint8_t* tuple_mem, int tuple_size,
+      MemPool* pool);
+
+  template <typename ListArrayT>
+  Status WriteCollectionSlot(const arrow::Array& array, const SlotDescriptor& slot_desc,
+      int64_t start_row, int num_rows, uint8_t* tuple_mem, int tuple_size,
+      MemPool* pool);
+
   const TupleDescriptor* tuple_desc_;
   RuntimeState* state_ = nullptr;
-  /// One writer per slot of 'tuple_desc_', in slot order.
+  /// One writer per scalar top-level slot of 'tuple_desc_', in slot order. Complex
+  /// slots store nullptr and are handled by WriteSlot().
   std::vector<std::unique_ptr<SlotWriter>> slot_writers_;
+  /// Index of the batch column read by each slot of 'tuple_desc_'.
+  std::vector<int> slot_columns_;
+  /// Number of batch columns, i.e. distinct top-level columns read by the slots.
+  int num_columns_ = 0;
 };
 
 } // namespace impala
