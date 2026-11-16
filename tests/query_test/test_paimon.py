@@ -77,6 +77,9 @@ class TestPaimonScan(ImpalaTestSuite):
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
 
+  def test_paimon_table_features(self, vector):
+    """Primary key tables, deletion vectors and schema evolution."""
+    self.run_test_case('QueryTest/paimon-table-features', vector)
 
   @pytest.mark.execute_serially
   def test_paimon_mem_limit(self, vector):

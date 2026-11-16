@@ -120,6 +120,63 @@ cases for complex and nested field query suuport.
 | year       | int                       |         |
 | month      | int                       |         |
 ----------------------------------------------------
+## paimon_pk_mor
+Primary key table (id, part) partitioned by part with 2 buckets and
+'write-only'='true', so it is never compacted and reads must merge on read.
+It has several commits that update and delete keys.
+## paimon_pk_dv
+Primary key table (id) with 'deletion-vectors.enabled'='true', with an update and a
+delete.
+## paimon_append_dv
+Append table with 'deletion-vectors.enabled'='true'. Rows with id 2 and 4 are
+deleted through a deletion vector.
+## paimon_schema_evolution
+Table whose schema changed between writes: column 'added' was added, 'old_name' was
+renamed to 'new_name', 'small_value' was widened from int to bigint, and 'dropped'
+was dropped. Data files are written with schema-0 and schema-4.
+
+The four tables above are generated with Spark 3.5 and paimon-spark using a Paimon
+filesystem catalog:
+```
+spark-sql \
+  --conf spark.sql.catalog.pt=org.apache.paimon.spark.SparkCatalog \
+  --conf spark.sql.catalog.pt.warehouse=file:/tmp/warehouse \
+  --conf spark.sql.extensions=org.apache.paimon.spark.extensions.PaimonSparkSessionExtensions
+```
+```
+CREATE DATABASE IF NOT EXISTS pt.functional;
+USE pt.functional;
+CREATE TABLE paimon_pk_mor (id INT, name STRING, amount DECIMAL(10,2), part INT)
+PARTITIONED BY (part)
+TBLPROPERTIES ('primary-key' = 'id,part', 'bucket' = '2', 'write-only' = 'true');
+INSERT INTO paimon_pk_mor VALUES
+  (1, 'a', 1.10, 0), (2, 'b', 2.20, 0), (3, 'c', 3.30, 1), (4, 'd', 4.40, 1);
+INSERT INTO paimon_pk_mor VALUES (2, 'b2', 22.20, 0), (5, 'e', 5.50, 1);
+DELETE FROM paimon_pk_mor WHERE id = 3;
+INSERT INTO paimon_pk_mor VALUES (4, 'd2', 44.40, 1), (6, 'f', 6.60, 0);
+
+CREATE TABLE paimon_pk_dv (id INT, name STRING, amount BIGINT)
+TBLPROPERTIES ('primary-key' = 'id', 'bucket' = '1',
+  'deletion-vectors.enabled' = 'true');
+INSERT INTO paimon_pk_dv VALUES
+  (1, 'a', 10), (2, 'b', 20), (3, 'c', 30), (4, 'd', 40);
+INSERT INTO paimon_pk_dv VALUES (2, 'b2', 200), (5, 'e', 50);
+DELETE FROM paimon_pk_dv WHERE id = 3;
+
+CREATE TABLE paimon_append_dv (id INT, name STRING)
+TBLPROPERTIES ('deletion-vectors.enabled' = 'true');
+INSERT INTO paimon_append_dv VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');
+DELETE FROM paimon_append_dv WHERE id IN (2, 4);
+
+CREATE TABLE paimon_schema_evolution (id INT, old_name STRING, small_value INT,
+  dropped STRING);
+INSERT INTO paimon_schema_evolution VALUES (1, 'a', 10, 'x'), (2, 'b', 20, 'y');
+ALTER TABLE paimon_schema_evolution ADD COLUMN added DOUBLE;
+ALTER TABLE paimon_schema_evolution RENAME COLUMN old_name TO new_name;
+ALTER TABLE paimon_schema_evolution ALTER COLUMN small_value TYPE BIGINT;
+ALTER TABLE paimon_schema_evolution DROP COLUMN dropped;
+INSERT INTO paimon_schema_evolution VALUES (3, 'c', 30000000000, 3.5);
+```
 ## TODO:
 Most of testing tables should be removed later once paimon write is supported
 for impala, if these table generation can be easily implemented using DML or
