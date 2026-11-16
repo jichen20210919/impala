@@ -77,6 +77,24 @@ class TestPaimonScan(ImpalaTestSuite):
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
 
+
+  @pytest.mark.execute_serially
+  def test_paimon_mem_limit(self, vector):
+    """A scan that exceeds the memory limit fails cleanly. The native reader checks the
+    limit itself, since paimon-cpp allocations never fail on it. The JNI scanner fails
+    when its Arrow allocator is created with a limit below its initial reservation."""
+    exec_option = dict(vector.get_value('exec_option'))
+    exec_option['mem_limit'] = '20k'
+    exec_option['disable_codegen'] = True
+    result = self.execute_query_expect_failure(self.client,
+        "select count(*), max(string_col) from functional_parquet.alltypes_paimon",
+        exec_option)
+    if vector.get_exec_option('paimon_scan_type') == 'native':
+      assert "Memory limit exceeded: Paimon native reader exceeded memory limit" \
+          in str(result)
+    self.impalad_test_service.wait_for_metric_value(
+        "impala-server.num-fragments-in-flight", 0)
+
   @pytest.mark.execute_serially
   def test_paimon_cancellation(self, vector):
     """Cancels scans while the scan node is opening and while it returns rows."""
