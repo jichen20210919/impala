@@ -1268,20 +1268,24 @@ public final class RuntimeFilterGenerator {
    * 2. If the RUNTIME_FILTER_MODE query option is set to LOCAL, a filter is only assigned
    *    to 'scanNode' if the filter is produced within the same fragment that contains the
    *    scan node.
-   * 3. Only Hdfs and Kudu scan nodes are supported:
+   * 3. Only Hdfs, Kudu and Paimon scan nodes are supported:
    *     a. If the target is an HdfsScanNode, the filter must be type BLOOM/IN_LIST for
    *        ORC tables, or type BLOOM/MIN_MAX for Parquet tables, or type BLOOM for other
    *        kind of tables.
    *     b. If the target is a KuduScanNode, the filter could be type MIN_MAX, and/or
    *        BLOOM, the target must be a slot ref on a column, and the comp op cannot
    *        be 'not distinct'.
+   *     c. If the target is a PaimonScanNode, the filter must be type BLOOM.
    * A scan node may be used as a destination node for multiple runtime filters. This
    * method is called once per scan node to process all filters accumulated for it
    * for the entire query, per top-down traversal nature of the calling method
    * generateFilters().
    */
   private void assignRuntimeFilters(PlannerContext ctx, ScanNode scanNode) {
-    if (!(scanNode instanceof HdfsScanNode || scanNode instanceof KuduScanNode)) return;
+    if (!(scanNode instanceof HdfsScanNode || scanNode instanceof KuduScanNode
+        || scanNode instanceof PaimonScanNode)) {
+      return;
+    }
     TupleId tid = scanNode.getTupleIds().get(0);
     if (!runtimeFiltersByTid_.containsKey(tid)) return;
     Analyzer analyzer = ctx.getRootAnalyzer();
@@ -1333,6 +1337,12 @@ public final class RuntimeFilterGenerator {
           if (!((HdfsScanNode) scanNode).getFileFormats().contains(HdfsFileFormat.ORC)) {
             continue;
           }
+        }
+      } else if (scanNode instanceof PaimonScanNode) {
+        // Paimon scan nodes only evaluate bloom filters on materialized rows.
+        if (filter.getType() != TRuntimeFilterType.BLOOM
+            || filter.isTimestampTruncation()) {
+          continue;
         }
       } else {
         // assign filters to KuduScanNode

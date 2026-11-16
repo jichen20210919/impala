@@ -49,3 +49,29 @@ PLAN-ROOT SINK
    paimon predicates: varchar_value IS NOT NULL, float_value = 0
    row-size=20B cardinality=1
 ====
+# Bloom runtime filters are assigned to paimon scans, which evaluate them on rows.
+select p.movieid from functional_parquet.paimon_partitioned p
+join functional_parquet.paimon_non_partitioned n
+on p.movieid = n.movieid and p.userid = n.userid
+where n.rating > 4;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+02:HASH JOIN [INNER JOIN]
+|  hash predicates: p.movieid = n.movieid, p.userid = n.userid
+|  runtime filters: RF000 <- n.movieid, RF001 <- n.userid
+|  row-size=20B cardinality=45
+|
+|--01:SCAN PAIMON [functional_parquet.paimon_non_partitioned n]
+|     scan type: native
+|     predicates: n.rating > 4
+|     paimon predicates: n.rating > 4
+|     row-size=16B cardinality=45
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned p]
+   scan type: native
+   runtime filters: RF000 -> p.movieid, RF001 -> p.userid
+   row-size=12B cardinality=45(filtered from 452)
+====

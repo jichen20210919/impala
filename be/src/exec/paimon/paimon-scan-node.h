@@ -48,13 +48,15 @@ class PaimonScannerFactory;
 /// Both scanners return Arrow C data interface structs. This node imports them and
 /// converts Arrow record batches to Impala tuples with ArrowToTupleConverter
 /// (IMPALA-14882): columnar conversion into a ScratchTupleBatch, then filtered rows
-/// are transferred to the output RowBatch.
+/// are transferred to the output RowBatch. Bloom runtime filters are evaluated on
+/// the materialized rows.
 ///
 /// The flow of scanning is:
 /// 1. Open(): create the scanner, prepare it with the splits from the scan ranges and
 ///    start the scan.
 /// 2. GetNext(): fetch the next Arrow batch from the scanner when the current one is
-///    consumed, materialize rows into the RowBatch and evaluate conjuncts.
+///    consumed, materialize rows into the RowBatch and evaluate runtime filters and
+///    conjuncts.
 /// 3. Close(): release the current Arrow batch, then close the scanner.
 ///
 /// Note:
@@ -63,6 +65,7 @@ class PaimonScanNode : public ScanNode {
  public:
   PaimonScanNode(
       ObjectPool* pool, const PaimonScanPlanNode& pnode, const DescriptorTbl& descs);
+  ~PaimonScanNode() override;
 
   /// Initializes counters and materialization helpers.
   Status Prepare(RuntimeState* state) override;
@@ -108,9 +111,21 @@ class PaimonScanNode : public ScanNode {
   /// are no more batches.
   Status FillScratchBatch(RuntimeState* state, bool* eos);
 
-  /// Adds the rows of 'scratch_batch_' that pass the conjuncts to 'row_batch' until
-  /// either is exhausted, the limit is reached or the row batch is full.
+  /// Adds the rows of 'scratch_batch_' that pass the runtime filters and conjuncts to
+  /// 'row_batch' until either is exhausted, the limit is reached or the row batch is
+  /// full.
   void TransferToRowBatch(RowBatch* row_batch);
+
+  /// Returns false if any runtime filter rejects 'row'.
+  bool EvalRuntimeFilters(TupleRow* row);
+
+  /// Adds the rows counted since the last call to the runtime filter profiles.
+  void UpdateFilterStats();
+
+  /// Per runtime filter counts of rows checked and rejected, indexed like
+  /// 'filter_ctxs_'.
+  std::vector<int64_t> filter_rows_considered_;
+  std::vector<int64_t> filter_rows_rejected_;
 
   /// Indicates whether the splits are empty. If so, the scanner is not created and
   /// GetNext() returns eos directly.

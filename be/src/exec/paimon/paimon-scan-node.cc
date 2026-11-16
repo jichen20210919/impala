@@ -20,10 +20,13 @@
 #include "exec/arrow-converter.h"
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
+#include "exec/filter-context.h"
 #include "exec/paimon/paimon-scanner-factory.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/scratch-tuple-batch.h"
 #include "gen-cpp/PaimonObjects_types.h"
+#include "runtime/row-batch.h"
+#include "runtime/runtime-filter.inline.h"
 #include "runtime/runtime-state.h"
 #include "runtime/tuple-row.h"
 #include "util/runtime-profile-counters.h"
@@ -43,6 +46,8 @@ PaimonScanNode::PaimonScanNode(
     table_name_(pnode.tnode_->paimon_table_scan_node.table_name),
     splits_empty_(false) {}
 
+PaimonScanNode::~PaimonScanNode() = default;
+
 Status PaimonScanNode::Prepare(RuntimeState* state) {
   RETURN_IF_ERROR(ScanNode::Prepare(state));
   DCHECK(scan_range_params_ != NULL)
@@ -58,6 +63,11 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
   }
 
   splits_empty_ = scan_range_params_->empty();
+  for (FilterContext& ctx : filter_ctxs_) {
+    ctx.stats->RegisterCounterGroup(FilterStats::ROWS_KEY);
+  }
+  filter_rows_considered_.resize(filter_ctxs_.size());
+  filter_rows_rejected_.resize(filter_ctxs_.size());
 
   scratch_batch_.reset(
       new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
@@ -70,6 +80,7 @@ Status PaimonScanNode::Open(RuntimeState* state) {
   SCOPED_TIMER(scan_open_timer_);
   RETURN_IF_ERROR(ScanNode::Open(state));
   if (splits_empty_) return Status::OK();
+  if (!filter_ctxs_.empty()) WaitForRuntimeFilters(state, filter_ctxs_);
   scanner_.reset(PaimonScannerFactory::CreateScanner(state, *this));
   RETURN_IF_ERROR(scanner_->Prepare(state));
   RETURN_IF_ERROR(scanner_->Init(state));
@@ -154,7 +165,8 @@ void PaimonScanNode::TransferToRowBatch(RowBatch* row_batch) {
     TupleRow* tuple_row = row_batch->GetRow(row_batch_row_idx);
     tuple_row->SetTuple(0, tuple);
 
-    if (ExecNode::EvalConjuncts(
+    if (EvalRuntimeFilters(tuple_row)
+        && ExecNode::EvalConjuncts(
             conjunct_evals().data(), conjunct_evals().size(), tuple_row)) {
       IncrementNumRowsReturned(1);
       num_rows_added++;
@@ -192,13 +204,41 @@ Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* e
     // Otherwise, handle remaining rows first.
     if (scratch_batch_->AtEnd()) {
       RETURN_IF_ERROR(FillScratchBatch(state, eos));
-      if (*eos) return Status::OK();
+      if (*eos) {
+        UpdateFilterStats();
+        return Status::OK();
+      }
     }
     TransferToRowBatch(row_batch);
   }
 
+  UpdateFilterStats();
   *eos = ReachedLimit();
   return Status::OK();
+}
+
+bool PaimonScanNode::EvalRuntimeFilters(TupleRow* row) {
+  for (int i = 0; i < filter_ctxs_.size(); ++i) {
+    const FilterContext& ctx = filter_ctxs_[i];
+    if (!ctx.filter->HasFilter() || ctx.filter->AlwaysTrue()) continue;
+    ++filter_rows_considered_[i];
+    if (!ctx.Eval(row)) {
+      ++filter_rows_rejected_[i];
+      return false;
+    }
+  }
+  return true;
+}
+
+void PaimonScanNode::UpdateFilterStats() {
+  for (int i = 0; i < filter_ctxs_.size(); ++i) {
+    if (filter_rows_considered_[i] == 0) continue;
+    filter_ctxs_[i].stats->IncrCounters(FilterStats::ROWS_KEY,
+        filter_rows_considered_[i], filter_rows_considered_[i],
+        filter_rows_rejected_[i]);
+    filter_rows_considered_[i] = 0;
+    filter_rows_rejected_[i] = 0;
+  }
 }
 
 void PaimonScanNode::Close(RuntimeState* state) {
