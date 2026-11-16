@@ -36,6 +36,7 @@ import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.ThriftSerializationCtx;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
+import org.apache.impala.planner.paimon.PaimonScanRouter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.planner.paimon.PredicateExtractor;
 import org.apache.impala.thrift.TExplainLevel;
@@ -57,6 +58,7 @@ import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.globalindex.IndexedSplit;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
@@ -102,8 +104,12 @@ public class PaimonScanNode extends ScanNode {
 
   // Scan ranges built from the planned splits. Empty when the table has no files.
   private List<PaimonSplit> paimonSplits_;
-  // True when PAIMON_SCAN_TYPE is NATIVE, so the fragment uses the native scanner.
+  // True when the scan uses the native reader. AUTO and NATIVE both require the
+  // capability router to pass.
   private boolean useNativeScan_ = false;
+  // When useNativeScan_ is false, a short reason for the explain plan. Null when native
+  // scan was selected.
+  private String nativeScanFallbackReason_;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -291,13 +297,49 @@ public class PaimonScanNode extends ScanNode {
   }
 
   /**
-   * Selects the scanner from PAIMON_SCAN_TYPE. NATIVE uses paimon-cpp. JNI and the
-   * default AUTO use the JNI scanner.
-   * TODO: Automatic selection for AUTO is added later.
+   * Chooses native or JNI scan from PAIMON_SCAN_TYPE. JNI forces the JNI reader. AUTO
+   * and NATIVE use the native reader when {@link PaimonScanRouter} accepts the table.
    */
   protected void choosePaimonTableScanType(Analyzer analyzer) {
+    useNativeScan_ = false;
+    nativeScanFallbackReason_ = null;
     TPaimonScanTypeMode mode = analyzer.getQueryOptions().getPaimon_scan_type();
-    useNativeScan_ = mode == TPaimonScanTypeMode.NATIVE;
+    if (mode == null) mode = TPaimonScanTypeMode.AUTO;
+    // Hard override. Do not evaluate table gates.
+    if (mode == TPaimonScanTypeMode.JNI) {
+      useJniScan(PaimonScanRouter.JNI_OVERRIDE_REASON);
+      return;
+    }
+    String probeReason = probeNativeCapability();
+    if (probeReason != null) {
+      useJniScan(probeReason);
+      return;
+    }
+    useNativeScan_ = true;
+  }
+
+  /** Records a JNI decision and the reason EXPLAIN prints. */
+  private void useJniScan(String reason) {
+    nativeScanFallbackReason_ = reason;
+    LOG.info("Paimon scan of {} uses the JNI reader: {}", table_.getFullName(), reason);
+  }
+
+  /**
+   * Returns null when the table and splits are eligible for paimon-cpp, otherwise a
+   * short reason for EXPLAIN. Split kind is checked first. Table gates (bucket, types,
+   * format, filesystem) live in {@link PaimonScanRouter}.
+   */
+  private String probeNativeCapability() {
+    if (paimonSplits_ == null || paimonSplits_.isEmpty()) return "no splits";
+    if (!(paimonApiTable_ instanceof DataTable)) return "not a DataTable";
+    if (!paimonSplits_.stream().allMatch(PaimonSplit::isNativeReadable)) {
+      return "contains non-data splits";
+    }
+    if (paimonSplits_.stream().anyMatch(PaimonSplit::hasFallbackDataSplit)) {
+      return "contains fallback data splits";
+    }
+    return PaimonScanRouter.nativeFallbackReason(
+        (DataTable) paimonApiTable_, paimonSplits_);
   }
 
   /**
@@ -330,8 +372,10 @@ public class PaimonScanNode extends ScanNode {
     if (paimonSplits_ == null) return null;
     for (PaimonSplit paimonSplit : paimonSplits_) {
       for (Split split : paimonSplit.getSplit()) {
-        if (split instanceof DataSplit) {
-          return ((DataSplit) split).snapshotId();
+        Split inner = split;
+        if (split instanceof IndexedSplit) inner = ((IndexedSplit) split).dataSplit();
+        if (inner instanceof DataSplit) {
+          return ((DataSplit) inner).snapshotId();
         }
       }
     }
@@ -403,8 +447,14 @@ public class PaimonScanNode extends ScanNode {
       case STANDARD: // Fallthrough intended.
       case EXTENDED: // Fallthrough intended.
       case VERBOSE: {
-        result.append(detailPrefix
-            + "scan type: " + (useNativeScan_ ? "native" : "jni") + "\n");
+        if (useNativeScan_) {
+          result.append(detailPrefix + "scan type: native\n");
+        } else if (nativeScanFallbackReason_ != null) {
+          result.append(detailPrefix + "scan type: jni (" + nativeScanFallbackReason_
+              + ")\n");
+        } else {
+          result.append(detailPrefix + "scan type: jni\n");
+        }
         if (!conjuncts_.isEmpty()) {
           result.append(detailPrefix
               + "predicates: " + Expr.getExplainString(conjuncts_, detailLevel) + "\n");

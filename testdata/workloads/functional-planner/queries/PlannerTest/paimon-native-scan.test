@@ -1,0 +1,51 @@
+# Default AUTO: eligible DataTable scans use the native scanner.
+select * from functional_parquet.paimon_partitioned where userid=1;
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   paimon predicates: userid = 1
+   paimon partition predicates: userid = 1
+   row-size=20B cardinality=53
+====
+# Forced JNI overrides the capability probe.
+select * from functional_parquet.paimon_partitioned where userid=1;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=jni
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: jni (paimon_scan_type is jni)
+   paimon predicates: userid = 1
+   paimon partition predicates: userid = 1
+   row-size=20B cardinality=53
+====
+# Explicit NATIVE matches AUTO for eligible tables.
+select * from functional_parquet.paimon_partitioned where userid=1;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   paimon predicates: userid = 1
+   paimon partition predicates: userid = 1
+   row-size=20B cardinality=53
+====
+# TIMESTAMP WITH LOCAL TIME ZONE keeps this table on the JNI reader.
+select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
+where float_value = 0 and varchar_value is not NULL;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_primitive_alltypes]
+   scan type: jni (type:timestamp-ltz)
+   predicates: varchar_value IS NOT NULL, float_value = 0
+   paimon predicates: varchar_value IS NOT NULL, float_value = 0
+   row-size=20B cardinality=1
+====

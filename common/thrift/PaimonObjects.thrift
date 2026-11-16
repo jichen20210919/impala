@@ -82,9 +82,23 @@ struct TPaimonJniScanParam {
   7: optional Types.TUniqueId fragment_id;
 }
 
+// Kind of a serialized Paimon split, one entry per data_split element.
+enum TPaimonSplitKind {
+  // paimon DataSplit, readable by paimon-cpp and the JNI scanner.
+  DATA_SPLIT = 0
+  // paimon IndexedSplit (global index row ranges), readable by paimon-cpp and the
+  // JNI scanner.
+  INDEXED_SPLIT = 1
+  // Java-serialized split, readable only by the JNI scanner.
+  JAVA_SERIALIZED = 2
+}
+
 struct TPaimonSplit {
   // whether the split is a data split.
   1: required bool is_data_split;
   // serialized form of split lists.
   2: required list<binary> data_split
+  // kind of each entry in data_split. Unset means every entry is a data split
+  // or Java-serialized, as indicated by is_data_split.
+  3: optional list<TPaimonSplitKind> split_kind
 }

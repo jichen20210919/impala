@@ -1,0 +1,1477 @@
+{
+  "generated_at": "2026-11-21T11:27:25.355748+00:00",
+  "matrix": "matrix/query_matrix_qm1_qm30.yaml",
+  "seed": 42,
+  "paimon_version": "2.1.0",
+  "database": "functional",
+  "warehouse": "output/warehouse/paimon_catalog/warehouse",
+  "scenarios": [
+    {
+      "id": "QM1",
+      "impala_table": "qm_01_append_parquet",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "payload": "string",
+        "val": "bigint"
+      },
+      "queries": [
+        {
+          "name": "slice",
+          "sql_impala": "select id, payload from functional_parquet.qm_01_append_parquet where id <= 5 order by id",
+          "sql_spark": "select id, payload from paimon.functional.qm_01_append_parquet where id <= 5 order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM1/slice.tsv",
+          "golden_rows": 5
+        }
+      ]
+    },
+    {
+      "id": "QM2",
+      "impala_table": "qm_02_pk_fixed_bucket",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 6,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "payload": "string",
+        "val": "bigint"
+      },
+      "queries": [
+        {
+          "name": "pk_lookup",
+          "sql_impala": "select id, val from functional_parquet.qm_02_pk_fixed_bucket where id = 1",
+          "sql_spark": "select id, val from paimon.functional.qm_02_pk_fixed_bucket where id = 1",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM2/pk_lookup.tsv",
+          "golden_rows": 1
+        }
+      ]
+    },
+    {
+      "id": "QM3",
+      "impala_table": "qm_03_pk_postpone_bucket",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 5,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "scan",
+          "sql_impala": "select id from functional_parquet.qm_03_pk_postpone_bucket where id < 10 order by id",
+          "sql_spark": "select id from paimon.functional.qm_03_pk_postpone_bucket where id < 10 order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM3/scan.tsv",
+          "golden_rows": 9
+        }
+      ]
+    },
+    {
+      "id": "QM4",
+      "impala_table": "qm_04_pk_first_row",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 12,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "seq": "int"
+      },
+      "queries": [
+        {
+          "name": "merge_read",
+          "sql_impala": "select id, seq from functional_parquet.qm_04_pk_first_row order by id",
+          "sql_spark": "select id, seq from paimon.functional.qm_04_pk_first_row order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM4/merge_read.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM5",
+      "impala_table": "qm_05_pk_dynamic_bucket",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "JNI",
+      "expected_reason": "bucket:dynamic",
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 5,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "jni_gate",
+          "sql_impala": "select id from functional_parquet.qm_05_pk_dynamic_bucket where id = 1",
+          "sql_spark": "select id from paimon.functional.qm_05_pk_dynamic_bucket where id = 1",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM5/jni_gate.tsv",
+          "golden_rows": 1
+        }
+      ]
+    },
+    {
+      "id": "QM6",
+      "impala_table": "qm_06_pk_deletion_vectors",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 10,
+      "index_files": null,
+      "actions": [
+        "deletion_vectors"
+      ],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "dv_scan",
+          "sql_impala": "select id, payload from functional_parquet.qm_06_pk_deletion_vectors order by id",
+          "sql_spark": "select id, payload from paimon.functional.qm_06_pk_deletion_vectors order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM6/dv_scan.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM7",
+      "impala_table": "qm_07_data_evolution",
+      "table_kind": "de",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [
+        "row_tracking"
+      ],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "de_scan",
+          "sql_impala": "select id from functional_parquet.qm_07_data_evolution order by id",
+          "sql_spark": "select id from paimon.functional.qm_07_data_evolution order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM7/de_scan.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM8",
+      "impala_table": "qm_08_de_with_dv",
+      "table_kind": "append",
+      "note": "Row tracking cannot be combined with a primary key, so DE x DV is an append table.",
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 4,
+      "index_files": null,
+      "actions": [
+        "row_tracking",
+        "deletion_vectors"
+      ],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "de_dv",
+          "sql_impala": "select id from functional_parquet.qm_08_de_with_dv where id >= 1 order by id",
+          "sql_spark": "select id from paimon.functional.qm_08_de_with_dv where id >= 1 order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM8/de_dv.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM9",
+      "impala_table": "qm_09_changelog_input",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 6,
+      "index_files": null,
+      "actions": [
+        "changelog"
+      ],
+      "columns": {
+        "id": "int",
+        "val": "bigint"
+      },
+      "queries": [
+        {
+          "name": "changelog_table",
+          "sql_impala": "select id, val from functional_parquet.qm_09_changelog_input order by id",
+          "sql_spark": "select id, val from paimon.functional.qm_09_changelog_input order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM9/changelog_table.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM10",
+      "impala_table": "qm_10_changelog_full_compaction",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 6,
+      "index_files": null,
+      "actions": [
+        "changelog"
+      ],
+      "columns": {
+        "id": "int",
+        "val": "bigint"
+      },
+      "queries": [
+        {
+          "name": "chg_read",
+          "sql_impala": "select count(*) as c from functional_parquet.qm_10_changelog_full_compaction",
+          "sql_spark": "select count(*) as c from paimon.functional.qm_10_changelog_full_compaction",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM10/chg_read.tsv",
+          "golden_rows": 1
+        }
+      ]
+    },
+    {
+      "id": "QM11",
+      "impala_table": "qm_11_append_partitioned",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "region": "string",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "part_prune",
+          "sql_impala": "select id, payload from functional_parquet.qm_11_append_partitioned where region = 'r0' order by id",
+          "sql_spark": "select id, payload from paimon.functional.qm_11_append_partitioned where region = 'r0' order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM11/part_prune.tsv",
+          "golden_rows": 26
+        }
+      ]
+    },
+    {
+      "id": "QM12",
+      "impala_table": "qm_12_time_travel_snapshot",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [
+        "multi_snapshot"
+      ],
+      "columns": {
+        "id": "int",
+        "tag": "string"
+      },
+      "queries": [
+        {
+          "name": "latest",
+          "sql_impala": "select id, tag from functional_parquet.qm_12_time_travel_snapshot order by id",
+          "sql_spark": "select id, tag from paimon.functional.qm_12_time_travel_snapshot order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM12/latest.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM13",
+      "impala_table": "qm_13_time_travel_tag",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [
+        "tag"
+      ],
+      "columns": {
+        "id": "int",
+        "v": "int"
+      },
+      "queries": [
+        {
+          "name": "current",
+          "sql_impala": "select id, v from functional_parquet.qm_13_time_travel_tag order by id",
+          "sql_spark": "select id, v from paimon.functional.qm_13_time_travel_tag order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM13/current.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM14",
+      "impala_table": "qm_14_system_options",
+      "table_kind": "system",
+      "note": null,
+      "engine": null,
+      "status": "not_a_table",
+      "detail": "query runs against another scenario's table",
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": "explain_only",
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [
+        "system_probe"
+      ],
+      "columns": {
+        "id": "int"
+      },
+      "queries": [
+        {
+          "name": "user_table",
+          "sql_impala": "select id from functional_parquet.qm_01_append_parquet order by id limit 3",
+          "sql_spark": "select id from paimon.functional.qm_01_append_parquet order by id limit 3",
+          "emit_query_test": false,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM15",
+      "impala_table": "qm_15_file_index",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 4,
+      "index_files": null,
+      "actions": [
+        "rewrite_file_index"
+      ],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "indexed_read",
+          "sql_impala": "select id from functional_parquet.qm_15_file_index where id = 42",
+          "sql_spark": "select id from paimon.functional.qm_15_file_index where id = 42",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM15/indexed_read.tsv",
+          "golden_rows": 1
+        }
+      ]
+    },
+    {
+      "id": "QM16",
+      "impala_table": "qm_16_global_index",
+      "table_kind": "append",
+      "note": "Global (btree) index on an append table needs row-tracking.enabled and data-evolution.enabled. The procedure only checks row tracking, but it reads the table as IndexedSplit, which only the data-evolution reader supports.",
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 4,
+      "index_files": null,
+      "actions": [
+        "create_global_index"
+      ],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "btree_scan",
+          "sql_impala": "select id from functional_parquet.qm_16_global_index where id between 1 and 5 order by id",
+          "sql_spark": "select id from paimon.functional.qm_16_global_index where id between 1 and 5 order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM16/btree_scan.tsv",
+          "golden_rows": 5
+        }
+      ]
+    },
+    {
+      "id": "QM17",
+      "impala_table": "qm_17_lumina_stub",
+      "table_kind": "append",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: setup action 'lumina_stub' not implemented in this generator (out of scope)",
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [
+        "lumina_stub"
+      ],
+      "columns": {
+        "id": "int",
+        "emb": "string"
+      },
+      "queries": [
+        {
+          "name": "base_scan",
+          "sql_impala": "select count(*) as c from functional_parquet.qm_17_lumina_stub",
+          "sql_spark": "select count(*) as c from paimon.functional.qm_17_lumina_stub",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM18",
+      "impala_table": "qm_18_vector_family_jni",
+      "table_kind": "append",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: setup action 'jni_placeholder' not implemented in this generator (out of scope)",
+      "expected_scan": "JNI",
+      "expected_reason": "index:vector-family",
+      "export": "explain_only",
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [
+        "jni_placeholder"
+      ],
+      "columns": {
+        "id": "int"
+      },
+      "queries": [
+        {
+          "name": "placeholder",
+          "sql_impala": "select id from functional_parquet.qm_18_vector_family_jni limit 1",
+          "sql_spark": "select id from paimon.functional.qm_18_vector_family_jni limit 1",
+          "emit_query_test": false,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM19",
+      "impala_table": "qm_19_fulltext_de_stub",
+      "table_kind": "de",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: setup action 'fulltext_stub' not implemented in this generator (out of scope)",
+      "expected_scan": "EXP",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [
+        "fulltext_stub"
+      ],
+      "columns": {
+        "id": "int",
+        "body": "string"
+      },
+      "queries": [
+        {
+          "name": "de_body",
+          "sql_impala": "select id from functional_parquet.qm_19_fulltext_de_stub where body is not null order by id",
+          "sql_spark": "select id from paimon.functional.qm_19_fulltext_de_stub where body is not null order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM20",
+      "impala_table": "qm_20_fulltext_pk_jni",
+      "table_kind": "pk",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: setup action 'jni_placeholder' not implemented in this generator (out of scope)",
+      "expected_scan": "JNI",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [
+        "jni_placeholder"
+      ],
+      "columns": {
+        "id": "int",
+        "body": "string"
+      },
+      "queries": [
+        {
+          "name": "pk_read",
+          "sql_impala": "select id from functional_parquet.qm_20_fulltext_pk_jni where id = 1",
+          "sql_spark": "select id from paimon.functional.qm_20_fulltext_pk_jni where id = 1",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM21",
+      "impala_table": "qm_21_hybrid_search_jni",
+      "table_kind": "append",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: setup action 'jni_placeholder' not implemented in this generator (out of scope)",
+      "expected_scan": "JNI",
+      "expected_reason": null,
+      "export": "explain_only",
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [
+        "jni_placeholder"
+      ],
+      "columns": {
+        "id": "int"
+      },
+      "queries": [
+        {
+          "name": "scan",
+          "sql_impala": "select id from functional_parquet.qm_21_hybrid_search_jni limit 2",
+          "sql_spark": "select id from paimon.functional.qm_21_hybrid_search_jni limit 2",
+          "emit_query_test": false,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM22",
+      "impala_table": "qm_22_variant",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [
+        "variant_string"
+      ],
+      "columns": {
+        "id": "int",
+        "v": "string"
+      },
+      "queries": [
+        {
+          "name": "variant",
+          "sql_impala": "select id, v from functional_parquet.qm_22_variant order by id",
+          "sql_spark": "select id, v from paimon.functional.qm_22_variant order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM22/variant.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM23",
+      "impala_table": "qm_23_map_shredding",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 6,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "attrs": "map<string,int>"
+      },
+      "queries": [
+        {
+          "name": "map_read",
+          "sql_impala": "select id from functional_parquet.qm_23_map_shredding order by id",
+          "sql_spark": "select id from paimon.functional.qm_23_map_shredding order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM23/map_read.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM24",
+      "impala_table": "qm_24_blob_string",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "payload": "string"
+      },
+      "queries": [
+        {
+          "name": "read",
+          "sql_impala": "select id, payload from functional_parquet.qm_24_blob_string where id < 5 order by id",
+          "sql_spark": "select id, payload from paimon.functional.qm_24_blob_string where id < 5 order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM24/read.tsv",
+          "golden_rows": 4
+        }
+      ]
+    },
+    {
+      "id": "QM25",
+      "impala_table": "qm_25_append_time",
+      "table_kind": "append",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: TIME column type is not supported by Impala (expected)",
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "t": "time"
+      },
+      "queries": [
+        {
+          "name": "time_col",
+          "sql_impala": "select id from functional_parquet.qm_25_append_time order by id",
+          "sql_spark": "select id from paimon.functional.qm_25_append_time order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM25B",
+      "impala_table": "qm_25b_pk_time_jni",
+      "table_kind": "pk",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: TIME column type is not supported by Impala (expected)",
+      "expected_scan": "JNI",
+      "expected_reason": "type:time-on-pk",
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "t": "time"
+      },
+      "queries": [
+        {
+          "name": "time_pk",
+          "sql_impala": "select id from functional_parquet.qm_25b_pk_time_jni where id = 1",
+          "sql_spark": "select id from paimon.functional.qm_25b_pk_time_jni where id = 1",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM26",
+      "impala_table": "qm_26_timestamp_ltz",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "JNI",
+      "expected_reason": "type:timestamp-ltz",
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "ts": "timestamp_with_local_time_zone"
+      },
+      "queries": [
+        {
+          "name": "ltz",
+          "sql_impala": "select id from functional_parquet.qm_26_timestamp_ltz order by id",
+          "sql_spark": "select id from paimon.functional.qm_26_timestamp_ltz order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=native",
+          "golden": "golden/spark/QM26/ltz.tsv",
+          "golden_rows": 100
+        }
+      ]
+    },
+    {
+      "id": "QM27",
+      "impala_table": "qm_27_vector_col",
+      "table_kind": "append",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: VECTOR column type is not supported by Impala (expected)",
+      "expected_scan": "JNI",
+      "expected_reason": "type:vector",
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "vec": "vector<float,4>"
+      },
+      "queries": [
+        {
+          "name": "vector_scan",
+          "sql_impala": "select id from functional_parquet.qm_27_vector_col order by id",
+          "sql_spark": "select id from paimon.functional.qm_27_vector_col order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM28",
+      "impala_table": "qm_28_format_table_stub",
+      "table_kind": "append",
+      "note": null,
+      "engine": null,
+      "status": "excluded",
+      "detail": "excluded: setup action 'format_table_stub' not implemented in this generator (out of scope)",
+      "expected_scan": "EXP",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": null,
+      "latest_snapshot_id": null,
+      "index_files": null,
+      "actions": [
+        "format_table_stub"
+      ],
+      "columns": {
+        "id": "int"
+      },
+      "queries": [
+        {
+          "name": "scan",
+          "sql_impala": "select id from functional_parquet.qm_28_format_table_stub order by id",
+          "sql_spark": "select id from paimon.functional.qm_28_format_table_stub order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": null,
+          "golden_rows": null
+        }
+      ]
+    },
+    {
+      "id": "QM29",
+      "impala_table": "qm_29_count_pushdown",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "NATIVE",
+      "expected_reason": null,
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "region": "string"
+      },
+      "queries": [
+        {
+          "name": "count_star",
+          "sql_impala": "select count(*) as c from functional_parquet.qm_29_count_pushdown where region = 'r1'",
+          "sql_spark": "select count(*) as c from paimon.functional.qm_29_count_pushdown where region = 'r1'",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM29/count_star.tsv",
+          "golden_rows": 1
+        }
+      ]
+    },
+    {
+      "id": "QM30",
+      "impala_table": "qm_30_metastore_partitioned",
+      "table_kind": "append",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "JNI",
+      "expected_reason": "metastore-partitioned",
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 3,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "p": "string"
+      },
+      "queries": [
+        {
+          "name": "metastore_part",
+          "sql_impala": "select id from functional_parquet.qm_30_metastore_partitioned where p = 'p0' order by id",
+          "sql_spark": "select id from paimon.functional.qm_30_metastore_partitioned where p = 'p0' order by id",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM30/metastore_part.tsv",
+          "golden_rows": 23
+        }
+      ]
+    },
+    {
+      "id": "QM23B",
+      "impala_table": "qm_23b_map_shred_postpone_jni",
+      "table_kind": "pk",
+      "note": null,
+      "engine": "spark",
+      "status": "ok",
+      "detail": null,
+      "expected_scan": "JNI",
+      "expected_reason": "map-shredding:postpone",
+      "export": null,
+      "seed": 42,
+      "row_count": 100,
+      "rows_written": null,
+      "rows_visible": 100,
+      "latest_snapshot_id": 5,
+      "index_files": null,
+      "actions": [],
+      "columns": {
+        "id": "int",
+        "attrs": "map<string,int>"
+      },
+      "queries": [
+        {
+          "name": "jni_maps",
+          "sql_impala": "select id from functional_parquet.qm_23b_map_shred_postpone_jni where id = 1",
+          "sql_spark": "select id from paimon.functional.qm_23b_map_shred_postpone_jni where id = 1",
+          "emit_query_test": true,
+          "emit_planner_test": true,
+          "impala_query_options": "paimon_scan_type=auto",
+          "golden": "golden/spark/QM23B/jni_maps.tsv",
+          "golden_rows": 1
+        }
+      ]
+    }
+  ],
+  "impala_validation": {
+    "status": "run",
+    "results": [
+      {
+        "id": "QM1",
+        "query": "slice",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=16.00MB Threads=2\nPer-Host Resource Estimates: Memory=16MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_01_append_parquet\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=16B cardinality=1\n|\n00:SCAN PAIMON [functional_parquet.qm_01_append_parquet]\n   scan type: native\n   predicates: id <= 5\n   paimon predicates: id <= 5\n   row-size=28B cardinality=1\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM2",
+        "query": "pk_lookup",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=4.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_02_pk_fixed_bucket\n\"\"\nPLAN-ROOT SINK\n|\n01:EXCHANGE [UNPARTITIONED]\n|\n00:SCAN PAIMON [functional_parquet.qm_02_pk_fixed_bucket]\n   scan type: native\n   predicates: id = 1\n   paimon predicates: id = 1\n   row-size=12B cardinality=4\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM3",
+        "query": "scan",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_03_pk_postpone_bucket\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=4B cardinality=8\n|\n00:SCAN PAIMON [functional_parquet.qm_03_pk_postpone_bucket]\n   scan type: native\n   predicates: id < 10\n   paimon predicates: id < 10\n   row-size=8B cardinality=8\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM4",
+        "query": "merge_read",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_04_pk_first_row\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=8B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_04_pk_first_row]\n   scan type: native\n   row-size=12B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM5",
+        "query": "jni_gate",
+        "expected_scan": "JNI",
+        "expected_reason": "bucket:dynamic",
+        "results_match": true,
+        "scan": {
+          "kind": "jni",
+          "reason": "bucket:dynamic"
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=4.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_05_pk_dynamic_bucket\n\"\"\nPLAN-ROOT SINK\n|\n01:EXCHANGE [UNPARTITIONED]\n|\n00:SCAN PAIMON [functional_parquet.qm_05_pk_dynamic_bucket]\n   scan type: jni (bucket:dynamic)\n   predicates: id = 1\n   paimon predicates: id = 1\n   row-size=4B cardinality=1\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM6",
+        "query": "dv_scan",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=16.00MB Threads=2\nPer-Host Resource Estimates: Memory=16MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_06_pk_deletion_vectors\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=16B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_06_pk_deletion_vectors]\n   scan type: native\n   row-size=28B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM7",
+        "query": "de_scan",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_07_data_evolution\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=4B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_07_data_evolution]\n   scan type: native\n   row-size=8B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM8",
+        "query": "de_dv",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_08_de_with_dv\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=4B cardinality=10\n|\n00:SCAN PAIMON [functional_parquet.qm_08_de_with_dv]\n   scan type: native\n   predicates: id >= 1\n   paimon predicates: id >= 1\n   row-size=8B cardinality=10\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM9",
+        "query": "changelog_table",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_09_changelog_input\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=12B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_09_changelog_input]\n   scan type: native\n   row-size=16B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM10",
+        "query": "chg_read",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=0B Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_10_changelog_full_compaction\n\"\"\nPLAN-ROOT SINK\n|\n03:AGGREGATE [FINALIZE]\n|  output: count:merge(*)\n|  row-size=8B cardinality=1\n|\n02:EXCHANGE [UNPARTITIONED]\n|\n01:AGGREGATE\n|  output: count(*)\n|  row-size=8B cardinality=1\n|\n00:SCAN PAIMON [functional_parquet.qm_10_changelog_full_compaction]\n   scan type: native\n   row-size=4B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM11",
+        "query": "part_prune",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=16.00MB Threads=2\nPer-Host Resource Estimates: Memory=16MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_11_append_partitioned\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=16B cardinality=26\n|\n00:SCAN PAIMON [functional_parquet.qm_11_append_partitioned]\n   scan type: native\n   paimon predicates: region = 'r0'\n   paimon partition predicates: region = 'r0'\n   row-size=48B cardinality=26\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM12",
+        "query": "latest",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=16.00MB Threads=2\nPer-Host Resource Estimates: Memory=16MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_12_time_travel_snapshot\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=16B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_12_time_travel_snapshot]\n   scan type: native\n   row-size=28B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM13",
+        "query": "current",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_13_time_travel_tag\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=8B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_13_time_travel_tag]\n   scan type: native\n   row-size=12B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM15",
+        "query": "indexed_read",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=4.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_15_file_index\n\"\"\nPLAN-ROOT SINK\n|\n01:EXCHANGE [UNPARTITIONED]\n|\n00:SCAN PAIMON [functional_parquet.qm_15_file_index]\n   scan type: native\n   predicates: id = 42\n   paimon predicates: id = 42\n   row-size=4B cardinality=1\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM16",
+        "query": "btree_scan",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_16_global_index\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=4B cardinality=1\n|\n00:SCAN PAIMON [functional_parquet.qm_16_global_index]\n   scan type: native\n   predicates: id <= 5, id >= 1\n   paimon predicates: id <= 5, id >= 1\n   row-size=8B cardinality=1\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM22",
+        "query": "variant",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=16.00MB Threads=2\nPer-Host Resource Estimates: Memory=16MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_22_variant\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=16B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_22_variant]\n   scan type: native\n   row-size=28B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM23",
+        "query": "map_read",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_23_map_shredding\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=4B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_23_map_shredding]\n   scan type: native\n   row-size=8B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM24",
+        "query": "read",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=16.00MB Threads=2\nPer-Host Resource Estimates: Memory=16MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_24_blob_string\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=16B cardinality=1\n|\n00:SCAN PAIMON [functional_parquet.qm_24_blob_string]\n   scan type: native\n   predicates: id < 5\n   paimon predicates: id < 5\n   row-size=28B cardinality=1\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM26",
+        "query": "ltz",
+        "expected_scan": "JNI",
+        "expected_reason": "type:timestamp-ltz",
+        "results_match": true,
+        "scan": {
+          "kind": "jni",
+          "reason": "type:timestamp-ltz"
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_26_timestamp_ltz\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=4B cardinality=100\n|\n00:SCAN PAIMON [functional_parquet.qm_26_timestamp_ltz]\n   scan type: jni (type:timestamp-ltz)\n   row-size=8B cardinality=100\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM29",
+        "query": "count_star",
+        "expected_scan": "NATIVE",
+        "expected_reason": null,
+        "results_match": true,
+        "scan": {
+          "kind": "native",
+          "reason": ""
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=0B Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_29_count_pushdown\n\"\"\nPLAN-ROOT SINK\n|\n03:AGGREGATE [FINALIZE]\n|  output: count:merge(*)\n|  row-size=8B cardinality=1\n|\n02:EXCHANGE [UNPARTITIONED]\n|\n01:AGGREGATE\n|  output: count(*)\n|  row-size=8B cardinality=1\n|\n00:SCAN PAIMON [functional_parquet.qm_29_count_pushdown]\n   scan type: native\n   paimon predicates: region = 'r1'\n   paimon partition predicates: region = 'r1'\n   row-size=24B cardinality=20\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM30",
+        "query": "metastore_part",
+        "expected_scan": "JNI",
+        "expected_reason": "metastore-partitioned",
+        "results_match": true,
+        "scan": {
+          "kind": "jni",
+          "reason": "metastore-partitioned"
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=10.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_30_metastore_partitioned\n\"\"\nPLAN-ROOT SINK\n|\n02:MERGING-EXCHANGE [UNPARTITIONED]\n|  order by: id ASC\n|\n01:SORT\n|  order by: id ASC\n|  row-size=4B cardinality=23\n|\n00:SCAN PAIMON [functional_parquet.qm_30_metastore_partitioned]\n   scan type: jni (metastore-partitioned)\n   paimon predicates: p = 'p0'\n   paimon partition predicates: p = 'p0'\n   row-size=28B cardinality=23\n",
+        "mismatch": null
+      },
+      {
+        "id": "QM23B",
+        "query": "jni_maps",
+        "expected_scan": "JNI",
+        "expected_reason": "map-shredding:postpone",
+        "results_match": true,
+        "scan": {
+          "kind": "jni",
+          "reason": "map-shredding:postpone"
+        },
+        "scan_ok": true,
+        "explain": "Max Per-Host Resource Reservation: Memory=4.00MB Threads=2\nPer-Host Resource Estimates: Memory=10MB\nWARNING: The following tables are missing relevant table and/or column statistics.\nfunctional_parquet.qm_23b_map_shred_postpone_jni\n\"\"\nPLAN-ROOT SINK\n|\n01:EXCHANGE [UNPARTITIONED]\n|\n00:SCAN PAIMON [functional_parquet.qm_23b_map_shred_postpone_jni]\n   scan type: jni (map-shredding:postpone)\n   predicates: id = 1\n   paimon predicates: id = 1\n   row-size=4B cardinality=8\n",
+        "mismatch": null
+      }
+    ]
+  }
+}

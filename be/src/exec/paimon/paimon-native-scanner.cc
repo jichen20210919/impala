@@ -131,7 +131,18 @@ Status PaimonNativeScanner::DeserializeSplits(
           "Invalid serialized Paimon split for table $0: $1", table_name_,
           status.GetDetail()));
     }
-    if (!t_split.is_data_split) {
+    // Data and indexed splits are read natively. Java-serialized splits are JNI-only.
+    if (t_split.__isset.split_kind) {
+      if (t_split.split_kind.size() != t_split.data_split.size()) {
+        return Status("Invalid serialized Paimon split kinds for table " + table_name_);
+      }
+      for (TPaimonSplitKind::type kind : t_split.split_kind) {
+        if (kind == TPaimonSplitKind::JAVA_SERIALIZED) {
+          return Status("Native Paimon scan only supports data and indexed splits, table "
+              + table_name_);
+        }
+      }
+    } else if (!t_split.is_data_split) {
       return Status(
           "Native Paimon scan only supports data splits, table " + table_name_);
     }
