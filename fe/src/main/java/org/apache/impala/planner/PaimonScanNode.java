@@ -477,6 +477,10 @@ public class PaimonScanNode extends ScanNode {
                   extractedPredicates_.getPartitionExprs(), detailLevel)
               + "\n");
         }
+        if (!runtimeFilters_.isEmpty()) {
+          result.append(detailPrefix + "runtime filters: ");
+          result.append(getRuntimeFilterExplainString(false, detailLevel));
+        }
         break;
       }
     }
