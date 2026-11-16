@@ -1,0 +1,149 @@
+====
+---- QUERY
+# Predicates on struct fields are evaluated by Impala.
+select id, struct_val.int_col, struct_val.string_col
+from functional_parquet.alltypes_structs_paimon
+where struct_val.int_col > 7 and year = 2009 and month = 1
+order by id limit 4
+---- RESULTS
+8,8,'8'
+9,9,'9'
+18,8,'8'
+19,9,'9'
+---- TYPES
+INT,INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.alltypes_structs_paimon
+where struct_val.bool_col and struct_val.tinyint_col < 4
+---- RESULTS
+1460
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The fields of a struct nested in structs.
+select p.bool_value, p.tiny_value, p.small_value, p.int_value, p.big_value,
+  p.float_value, p.double_value, p.decimal_value, p.char_value, p.varchar_value,
+  length(p.binary_value), p.date_value
+from (select t.root_row.nested_row.row_of_all.all_primitives p
+  from functional_parquet.paimon_depth5_nested_alltypes t) v
+---- RESULTS
+true,127,32767,2147483647,9223372036854775807,3.402823466385289e+38,1.797693134862316e+308,1234567.89,'char      ','varchar',3,2023-03-01
+---- TYPES
+BOOLEAN,TINYINT,SMALLINT,INT,BIGINT,FLOAT,DOUBLE,DECIMAL,CHAR,VARCHAR,INT,DATE
+====
+---- QUERY
+select t.root_row.nested_row.row_of_all.all_primitives.int_value,
+  t.root_row.nested_row.row_of_all.all_primitives.decimal_value
+from functional_parquet.paimon_depth5_nested_alltypes t
+---- RESULTS
+2147483647,1234567.89
+---- TYPES
+INT,DECIMAL
+====
+---- QUERY
+# A whole MAP of structs with an ARRAY.
+select t.root_row.nested_row.row_of_all.complex_map
+from functional_parquet.paimon_depth5_nested_alltypes t
+---- RESULTS
+'{1:{"map_row_bool":true,"map_row_array":[{"arr_el_decimal":1234567.89,"arr_el_date":"2023-03-01"},{"arr_el_decimal":1234567.89,"arr_el_date":"2023-03-01"}]}}'
+---- TYPES
+STRING
+====
+---- QUERY
+select a.pos, a.item.row_of_all.all_primitives.int_value,
+  a.item.row_of_all.all_primitives.varchar_value
+from functional_parquet.paimon_depth5_nested_alltypes t, t.root_row.nested_array a
+order by a.pos
+---- RESULTS
+0,2147483647,'varchar'
+1,2147483647,'varchar'
+---- TYPES
+BIGINT,INT,VARCHAR
+====
+---- QUERY
+select m.key, m.value.row_of_all.all_primitives.varchar_value,
+  m.value.row_of_all.all_primitives.date_value
+from functional_parquet.paimon_depth5_nested_alltypes t, t.root_row.nested_map m
+order by m.key
+---- RESULTS
+1,'varchar',2023-03-01
+2,'varchar',2023-03-01
+---- TYPES
+INT,VARCHAR,DATE
+====
+---- QUERY
+select mo.key, mo.value.all_primitives.small_value
+from functional_parquet.paimon_depth5_nested_alltypes t,
+  t.root_row.nested_row.map_of_all mo
+order by mo.key
+---- RESULTS
+'key1',32767
+'key2',32767
+---- TYPES
+VARCHAR,SMALLINT
+====
+---- QUERY
+# A MAP in an ARRAY.
+select c.pos, c.item.arr_bool, mm.key, mm.value.map_int
+from functional_parquet.paimon_depth5_nested_alltypes t,
+  t.root_row.nested_row.row_of_all.complex_array c, c.item.arr_map mm
+order by c.pos
+---- RESULTS
+0,false,'map_key',42
+1,true,'map_key',42
+---- TYPES
+BIGINT,BOOLEAN,VARCHAR,INT
+====
+---- QUERY
+# An ARRAY in a MAP.
+select cm.key, cm.value.map_row_bool, e.pos, e.item.arr_el_decimal, e.item.arr_el_date
+from functional_parquet.paimon_depth5_nested_alltypes t,
+  t.root_row.nested_row.row_of_all.complex_map cm, cm.value.map_row_array e
+order by e.pos
+---- RESULTS
+1,true,0,1234567.89,2023-03-01
+1,true,1,1234567.89,2023-03-01
+---- TYPES
+INT,BOOLEAN,BIGINT,DECIMAL,DATE
+====
+---- QUERY
+select m.key from functional_parquet.paimon_depth5_nested_alltypes t, t.root_map m
+order by m.key
+---- RESULTS
+'final_key1'
+'final_key2'
+---- TYPES
+VARCHAR
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_depth5_nested_alltypes t,
+  t.root_array a, a.item.nested_row.array_of_all aa, aa.item.complex_array c
+---- RESULTS
+8
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_depth5_nested_alltypes t, t.root_array a
+where a.item.nested_row.row_of_all.all_primitives.int_value = 2147483647
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_depth5_nested_alltypes t,
+  t.root_map m, m.value.nested_array na
+where na.item.row_of_all.all_primitives.bool_value
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+select * from functional_parquet.paimon_depth5_nested_alltypes.root_array
+---- CATCH
+AnalysisException: Referencing a Paimon collection column as a table is not supported.
+====
