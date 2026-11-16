@@ -19,7 +19,6 @@ namespace py impala_thrift_gen.PaimonObjects
 namespace cpp impala
 namespace java org.apache.impala.thrift
 
-include "Exprs.thrift"
 include "Types.thrift"
 
 // Scan type for paimon scan node.
@@ -29,6 +28,93 @@ enum TPaimonScanType {
   // Native based scan
   PAIMON_SCAN_NATIVE = 1
 }
+
+// Node kind in a flat pre-order TPaimonPredicate tree.
+enum TPaimonPredicateKind {
+  LEAF = 0
+  AND = 1
+  OR = 2
+  NOT = 3
+}
+
+// Leaf comparison / null / string ops, aligned with paimon-cpp PredicateBuilder.
+enum TPaimonPredicateOp {
+  EQ = 0
+  NE = 1
+  LT = 2
+  LE = 3
+  GT = 4
+  GE = 5
+  IS_NULL = 6
+  IS_NOT_NULL = 7
+  IN = 8
+  NOT_IN = 9
+  STARTS_WITH = 10
+  ENDS_WITH = 11
+  CONTAINS = 12
+  LIKE = 13
+}
+
+// Primitive field types aligned with paimon::FieldType in defs.h.
+enum TPaimonFieldType {
+  BOOLEAN = 1
+  TINYINT = 2
+  SMALLINT = 3
+  INT = 4
+  BIGINT = 5
+  FLOAT = 6
+  DOUBLE = 7
+  STRING = 8
+  BINARY = 9
+  TIMESTAMP = 10
+  DECIMAL = 11
+  DATE = 12
+}
+
+// Typed literal for a leaf predicate.
+struct TPaimonLiteral {
+  1: required TPaimonFieldType type
+  2: optional bool is_null
+  3: optional bool bool_val
+  // Used for TINYINT, SMALLINT, INT and BIGINT.
+  4: optional i64 i64_val
+  // Used for FLOAT and DOUBLE.
+  5: optional double double_val
+  6: optional string string_val
+  7: optional binary binary_val
+  8: optional binary decimal_unscaled
+  9: optional i32 decimal_precision
+  10: optional i32 decimal_scale
+  // Days since Unix epoch.
+  11: optional i32 date_days
+  12: optional i64 ts_millis
+  // Nanos within the millisecond, range 0..999999.
+  13: optional i32 ts_nanos_of_millis
+}
+
+struct TPaimonLeafPredicate {
+  1: required TPaimonPredicateOp op
+  // 0-based index into the table row type.
+  2: required i32 field_index
+  3: required string field_name
+  4: required TPaimonFieldType field_type
+  5: optional list<TPaimonLiteral> literals
+}
+
+// One node in a flat pre-order predicate tree.
+struct TPaimonPredicateNode {
+  1: required TPaimonPredicateKind kind
+  // 0 for LEAF, N for AND/OR, 1 for NOT.
+  2: required i32 num_children
+  // Set when kind is LEAF.
+  3: optional TPaimonLeafPredicate leaf
+}
+
+// Flat pre-order tree of predicate nodes.
+struct TPaimonPredicate {
+  1: required list<TPaimonPredicateNode> nodes
+}
+
 // Jni scan setting for paimon scan node.
 struct TPaimonJNIScanSetting {
   // Serialized paimon api table java object.
@@ -42,8 +128,8 @@ struct TPaimonNativeScanSetting {
   1: required string table_location
   // snapshot id for native scan.
   2: optional i64 snapshot_id
-  // List of paimon predicate thrift object.
-  3: optional list<Exprs.TExpr> native_predicate
+  // Paimon predicate tree for native scan (paimon-cpp PredicateBuilder).
+  3: optional TPaimonPredicate predicate
   // JSON of the Paimon TableSchema, used by paimon-cpp SetTableSchema.
   4: optional string table_schema_json
   // Table options forwarded to paimon-cpp ReadContextBuilder.SetOptions.

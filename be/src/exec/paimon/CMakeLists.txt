@@ -28,6 +28,7 @@ add_library(ExecPaimon
  paimon-jni-scanner.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc
+ paimon-predicate-converter.cc
  paimon-scan-plan-node.cc
 )
 
@@ -116,7 +117,9 @@ endif()
 
 add_library(ExecPaimonTests STATIC
   impala-paimon-file-system-test.cc
+  paimon-predicate-converter-test.cc
 )
 add_dependencies(ExecPaimonTests gen-deps)
 
 ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-file-system-test ImpalaPaimonFileSystemTest.*)
+ADD_UNIFIED_BE_LSAN_TEST(paimon-predicate-converter-test PaimonPredicateConverterTest.*)
