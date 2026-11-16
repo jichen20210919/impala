@@ -58,6 +58,10 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
 
   scan_open_timer_ = ADD_TIMER(runtime_profile(), "ScanOpenTime");
   paimon_api_scan_timer_ = ADD_TIMER(runtime_profile(), "PaimonApiScanTime");
+  // Only native scans read data files through the IoMgr.
+  if (scan_node_.paimon_scan_type == TPaimonScanType::PAIMON_SCAN_NATIVE) {
+    AddBytesReadCounters();
+  }
 
   tuple_desc_ = state->desc_tbl().GetTupleDescriptor(tuple_id_);
   if (tuple_desc_ == nullptr) {
