@@ -1,0 +1,113 @@
+====
+---- QUERY
+# Primary key table with uncompacted updates and deletes is merged on read.
+select * from functional_parquet.paimon_pk_mor
+---- RESULTS
+1,'a',1.10,0
+2,'b2',22.20,0
+4,'d2',44.40,1
+5,'e',5.50,1
+6,'f',6.60,0
+---- TYPES
+INT, STRING, DECIMAL, INT
+====
+---- QUERY
+# Only key and partition columns are materialized.
+select id, part from functional_parquet.paimon_pk_mor
+---- RESULTS
+1,0
+2,0
+4,1
+5,1
+6,0
+---- TYPES
+INT, INT
+====
+---- QUERY
+select name from functional_parquet.paimon_pk_mor where part = 1
+---- RESULTS
+'d2'
+'e'
+---- TYPES
+STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_pk_mor
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+select id, amount from functional_parquet.paimon_pk_mor where amount > 5
+---- RESULTS
+2,22.20
+4,44.40
+5,5.50
+6,6.60
+---- TYPES
+INT, DECIMAL
+====
+---- QUERY
+# Primary key table with deletion vectors.
+select * from functional_parquet.paimon_pk_dv
+---- RESULTS
+1,'a',10
+2,'b2',200
+4,'d',40
+5,'e',50
+---- TYPES
+INT, STRING, BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_pk_dv
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Append table with deletion vectors.
+select * from functional_parquet.paimon_append_dv
+---- RESULTS
+1,'a'
+3,'c'
+5,'e'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_append_dv
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Files written before the schema changed are read with the latest schema: renamed
+# columns keep their values, added columns are NULL and widened columns are cast.
+select * from functional_parquet.paimon_schema_evolution
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',30000000000,3.5
+---- TYPES
+INT, STRING, BIGINT, DOUBLE
+====
+---- QUERY
+select new_name, added from functional_parquet.paimon_schema_evolution
+---- RESULTS
+'a',NULL
+'b',NULL
+'c',3.5
+---- TYPES
+STRING, DOUBLE
+====
+---- QUERY
+select id from functional_parquet.paimon_schema_evolution where small_value > 15
+---- RESULTS
+2
+3
+---- TYPES
+INT
+====

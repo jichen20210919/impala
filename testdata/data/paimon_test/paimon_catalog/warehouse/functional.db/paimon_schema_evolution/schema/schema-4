@@ -1,0 +1,28 @@
+{
+  "version" : 3,
+  "id" : 4,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "id",
+    "type" : "INT"
+  }, {
+    "id" : 1,
+    "name" : "new_name",
+    "type" : "STRING"
+  }, {
+    "id" : 2,
+    "name" : "small_value",
+    "type" : "BIGINT"
+  }, {
+    "id" : 4,
+    "name" : "added",
+    "type" : "DOUBLE"
+  } ],
+  "highestFieldId" : 4,
+  "partitionKeys" : [ ],
+  "primaryKeys" : [ ],
+  "options" : {
+    "owner" : "jichen"
+  },
+  "timeMillis" : 1791224858630
+}

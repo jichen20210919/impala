@@ -1,0 +1,30 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "id",
+    "type" : "INT NOT NULL"
+  }, {
+    "id" : 1,
+    "name" : "name",
+    "type" : "STRING"
+  }, {
+    "id" : 2,
+    "name" : "amount",
+    "type" : "DECIMAL(10, 2)"
+  }, {
+    "id" : 3,
+    "name" : "part",
+    "type" : "INT NOT NULL"
+  } ],
+  "highestFieldId" : 3,
+  "partitionKeys" : [ "part" ],
+  "primaryKeys" : [ "id", "part" ],
+  "options" : {
+    "bucket" : "2",
+    "write-only" : "true",
+    "owner" : "jichen"
+  },
+  "timeMillis" : 1791224848500
+}
