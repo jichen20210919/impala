@@ -17,15 +17,20 @@
 
 #include "exec/paimon/paimon-native-scanner.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
 #include <arrow/c/abi.h>
+#include <gflags/gflags.h>
 #include <glog/logging.h>
+#include <paimon/defs.h>
 
+#include "common/object-pool.h"
 #include "common/status.h"
 #include "gutil/strings/substitute.h"
 #include "exec/paimon/impala-paimon-file-system.h"
+#include "exec/paimon/impala-paimon-memory-pool.h"
 #include "exec/paimon/paimon-native-util.h"
 #include "exec/paimon/paimon-predicate-converter.h"
 #include "exec/paimon/paimon-scan-node.h"
@@ -35,24 +40,37 @@
 #include "runtime/exec-env.h"
 #include "runtime/io/disk-io-mgr.h"
 #include "runtime/io/request-context.h"
+#include "runtime/mem-tracker.h"
 #include "runtime/runtime-state.h"
+#include "util/gflag-validator-util.h"
 #include "util/hdfs-util.h"
 #include "util/runtime-profile-counters.h"
+
+DEFINE_bool(paimon_native_scan_prefetch, false,
+    "If true, native Paimon scans prefetch batches from data files on background "
+    "threads. The number of threads per scan node is set by "
+    "--paimon_native_scan_prefetch_parallelism.");
+DEFINE_int32(paimon_native_scan_prefetch_parallelism, 3,
+    "Maximum number of data files that a native Paimon scan node prefetches in "
+    "parallel when --paimon_native_scan_prefetch is true.");
+DEFINE_validator(paimon_native_scan_prefetch_parallelism, ge_one);
+DEFINE_int32(paimon_native_scan_row_to_batch_threads, 4,
+    "Number of threads a native Paimon scan node uses to convert merged rows to "
+    "batches when reading primary key tables. 1 disables multi-threaded conversion.");
+DEFINE_validator(paimon_native_scan_row_to_batch_threads, ge_one);
 
 DECLARE_bool(always_use_data_cache);
 
 namespace impala {
 
 PaimonNativeScanner::PaimonNativeScanner(PaimonScanNode& scan_node)
-  : PaimonScannerBase(scan_node), pool_(paimon::GetDefaultPool()) {}
+  : PaimonScannerBase(scan_node) {}
 
 PaimonNativeScanner::~PaimonNativeScanner() {
-  // The IoMgr context must be unregistered even if Prepare() failed before Close().
+  // The IoMgr context and the MemTracker must be released even if Prepare() failed
+  // before Close().
   ReleaseResources();
 }
-
-/// Number of threads that convert merged rows to batches for primary key tables.
-static constexpr int ROW_TO_BATCH_THREADS = 4;
 
 int PaimonNativeScanner::ChooseCacheOptions(
     RuntimeState* state, const std::string& table_location) {
@@ -84,20 +102,37 @@ void PaimonNativeScanner::SetupFileSystem(
       reader_context_.get(), ChooseCacheOptions(state, table_location));
 }
 
-Status PaimonNativeScanner::CreateTableRead(const TPaimonNativeScanSetting& setting,
+Status PaimonNativeScanner::CheckMemLimit(RuntimeState* state) {
+  if (!mem_tracker_->AnyLimitExceeded(MemLimit::HARD)) return Status::OK();
+  return mem_tracker_->MemLimitExceeded(
+      state, "Paimon native reader exceeded memory limit for table " + table_name_);
+}
+
+Status PaimonNativeScanner::CreateTableRead(RuntimeState* state,
+    const TPaimonNativeScanSetting& setting,
     const std::shared_ptr<paimon::Predicate>& predicate) {
   paimon::ReadContextBuilder read_context_builder(setting.table_location);
   read_context_builder.WithFileSystem(file_system_);
+  read_context_builder.WithMemoryPool(pool_);
   read_context_builder.SetReadFieldIds(project_field_ids_);
   if (setting.__isset.table_schema_json && !setting.table_schema_json.empty()) {
     read_context_builder.SetTableSchema(setting.table_schema_json);
   }
-  if (setting.__isset.table_options && !setting.table_options.empty()) {
-    read_context_builder.SetOptions(setting.table_options);
-  }
+  std::map<std::string, std::string> options;
+  if (setting.__isset.table_options) options = setting.table_options;
+  // Match the size of the batches returned by paimon-cpp to Impala's row batches.
+  options[paimon::Options::READ_BATCH_SIZE] = std::to_string(state->batch_size());
+  read_context_builder.SetOptions(options);
   if (predicate != nullptr) read_context_builder.SetPredicate(predicate);
-  read_context_builder.EnableMultiThreadRowToBatch(true);
-  read_context_builder.SetRowToBatchThreadNumber(ROW_TO_BATCH_THREADS);
+  read_context_builder.EnablePrefetch(FLAGS_paimon_native_scan_prefetch);
+  if (FLAGS_paimon_native_scan_prefetch) {
+    read_context_builder.SetPrefetchMaxParallelNum(
+        FLAGS_paimon_native_scan_prefetch_parallelism);
+  }
+  read_context_builder.EnableMultiThreadRowToBatch(
+      FLAGS_paimon_native_scan_row_to_batch_threads > 1);
+  read_context_builder.SetRowToBatchThreadNumber(
+      FLAGS_paimon_native_scan_row_to_batch_threads);
   std::unique_ptr<paimon::ReadContext> read_context;
   IMPALA_PAIMON_ASSIGN_OR_RETURN(read_context, read_context_builder.Finish());
   IMPALA_PAIMON_ASSIGN_OR_RETURN(
@@ -115,6 +150,9 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
   }
   const TPaimonNativeScanSetting& setting = scan_node.native_scan_setting;
 
+  mem_tracker_ = state->obj_pool()->Add(
+      new MemTracker(-1, "Paimon Native Reader", scan_node_.mem_tracker()));
+  pool_ = std::make_shared<ImpalaPaimonMemoryPool>(mem_tracker_);
   SetupFileSystem(state, setting.table_location);
 
   std::shared_ptr<paimon::Predicate> predicate;
@@ -139,7 +177,7 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
   std::vector<std::shared_ptr<paimon::Split>> data_splits;
   RETURN_IF_ERROR(DeserializeSplits(&data_splits));
 
-  Status status = CreateReader(setting, predicate, data_splits);
+  Status status = CreateReader(state, setting, predicate, data_splits);
   if (!status.ok() && predicate != nullptr) {
     // Reading without the predicate is still correct. Conjuncts that were pushed
     // down but not evaluated by paimon-cpp are rechecked by the scan node. Exact
@@ -150,15 +188,17 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
                  << status.GetDetail();
     batch_reader_.reset();
     table_read_.reset();
-    status = CreateReader(setting, nullptr, data_splits);
+    status = CreateReader(state, setting, nullptr, data_splits);
   }
-  return status;
+  RETURN_IF_ERROR(status);
+  return CheckMemLimit(state);
 }
 
-Status PaimonNativeScanner::CreateReader(const TPaimonNativeScanSetting& setting,
+Status PaimonNativeScanner::CreateReader(RuntimeState* state,
+    const TPaimonNativeScanSetting& setting,
     const std::shared_ptr<paimon::Predicate>& predicate,
     const std::vector<std::shared_ptr<paimon::Split>>& data_splits) {
-  RETURN_IF_ERROR(CreateTableRead(setting, predicate));
+  RETURN_IF_ERROR(CreateTableRead(state, setting, predicate));
   IMPALA_PAIMON_ASSIGN_OR_RETURN(batch_reader_, table_read_->CreateReader(data_splits));
   return Status::OK();
 }
@@ -208,8 +248,10 @@ Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
     *rows = 0;
     return Status::OK();
   }
+  // Close() releases these if the batch is not imported.
   arrow_array_.reset(batch.first.release());
   arrow_schema_.reset(batch.second.release());
+  RETURN_IF_ERROR(CheckMemLimit(state));
   *array = arrow_array_.get();
   *schema = arrow_schema_.get();
   *rows = arrow_array_->length;
@@ -254,6 +296,19 @@ void PaimonNativeScanner::ReleaseResources() {
   if (reader_context_ != nullptr) {
     ExecEnv::GetInstance()->disk_io_mgr()->UnregisterContext(reader_context_.get());
     reader_context_.reset();
+  }
+  if (pool_ != nullptr) {
+    // Arrow buffers may still hold a reference to the pool and free into it later.
+    int64_t remaining = pool_->Detach();
+    if (remaining > 0) {
+      VLOG_QUERY << "Paimon native reader for table " << table_name_ << " still had "
+                 << remaining << " bytes allocated at close";
+    }
+    pool_.reset();
+  }
+  if (mem_tracker_ != nullptr) {
+    mem_tracker_->Close();
+    mem_tracker_ = nullptr;
   }
 }
 
