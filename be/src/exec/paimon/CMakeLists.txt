@@ -22,8 +22,12 @@ set(LIBRARY_OUTPUT_PATH "${BUILD_OUTPUT_ROOT_DIRECTORY}/exec/paimon")
 set(EXECUTABLE_OUTPUT_PATH "${BUILD_OUTPUT_ROOT_DIRECTORY}/exec/paimon")
 
 add_library(ExecPaimon
- paimon-jni-scan-node.cc
+ impala-paimon-file-system.cc
+ paimon-scan-node.cc
+ paimon-scanner-base.cc
  paimon-jni-scanner.cc
+ paimon-scanner-factory.cc
+ paimon-native-scanner.cc
  paimon-scan-plan-node.cc
 )
 

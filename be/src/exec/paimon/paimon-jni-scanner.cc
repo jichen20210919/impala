@@ -16,14 +16,23 @@
 // under the License.
 
 #include "exec/paimon/paimon-jni-scanner.h"
+#include "exec/paimon/paimon-scan-node.h"
+#include "common/status.h"
+#include "exec/exec-node-util.h"
+#include "exec/exec-node.inline.h"
 #include <jni.h>
+#include "exec/paimon/paimon-scanner-base.h"
+#include "util/jni-util.h"
+#include "rpc/thrift-util.h"
+#include "runtime/exec-env.h"
+#include "runtime/runtime-state.h"
+#include "runtime/tuple-row.h"
 #include "util/jni-util.h"
 
 namespace impala {
 
-PaimonJniScanner::PaimonJniScanner(const std::string& scan_param,
-    const TupleDescriptor* tuple_desc, const std::string& table_name)
-  : paimon_scan_param_(scan_param), tuple_desc_(tuple_desc), table_name_(table_name) {}
+PaimonJniScanner::PaimonJniScanner(PaimonScanNode& scan_node)
+  : PaimonScannerBase(scan_node) {}
 
 Status PaimonJniScanner::InitJNI() {
   DCHECK(paimon_jni_scanner_cl_ == nullptr) << "InitJNI() already called!";
@@ -47,11 +56,13 @@ Status PaimonJniScanner::InitJNI() {
   return Status::OK();
 }
 
-Status PaimonJniScanner::Init(JNIEnv* env) {
-  jbyteArray jbytes_scan_param = env->NewByteArray(paimon_scan_param_.size());
+Status PaimonJniScanner::Init(RuntimeState * state) {
+  JNIEnv* env = JniUtil::GetJNIEnv();
+
+  jbyteArray jbytes_scan_param = env->NewByteArray(paimon_jni_scan_param_serialized_.size());
   RETURN_ERROR_IF_EXC(env);
-  env->SetByteArrayRegion(jbytes_scan_param, 0, paimon_scan_param_.size(),
-      reinterpret_cast<const jbyte*>(paimon_scan_param_.data()));
+  env->SetByteArrayRegion(jbytes_scan_param, 0, paimon_jni_scan_param_serialized_.size(),
+      reinterpret_cast<const jbyte*>(paimon_jni_scan_param_serialized_.data()));
   RETURN_ERROR_IF_EXC(env);
   jobject j_jni_scanner =
       env->NewObject(paimon_jni_scanner_cl_, paimon_jni_scanner_ctor_, jbytes_scan_param);
@@ -60,14 +71,22 @@ Status PaimonJniScanner::Init(JNIEnv* env) {
   return Status::OK();
 }
 
-Status PaimonJniScanner::ScanTable(JNIEnv* env) {
+Status PaimonJniScanner::ScanTable(RuntimeState * state) {
+  JNIEnv* env = JniUtil::GetJNIEnv();
+
   env->CallObjectMethod(j_jni_scanner_, paimon_jni_scanner_scan_table_);
   RETURN_ERROR_IF_EXC(env);
   return Status::OK();
 }
 
-Status PaimonJniScanner::GetNextBatchDirect(JNIEnv* env, struct ArrowArray** array,
-    struct ArrowSchema** schema, long* rows, long* offheap_used) {
+void* PaimonJniScanner::GetNextBatchArg(RuntimeState* state) {
+  return &paimon_last_arrow_record_batch_consumed_bytes_;
+}
+
+Status PaimonJniScanner::GetNextBatchDirect(RuntimeState * state, struct ArrowArray** array,
+    struct ArrowSchema** schema, long* rows, void* v_offheap_used) {
+  JNIEnv* env = JniUtil::GetJNIEnv();
+  long * offheap_used = static_cast<long *>(v_offheap_used);
   /// Will pass a long array to java method, and the returned are two memory address.
   /// 1st is the schema memory address, the second is the memory address of arrow
   /// array vector. the two memory address are in the offheap region of JVM,
@@ -87,19 +106,24 @@ Status PaimonJniScanner::GetNextBatchDirect(JNIEnv* env, struct ArrowArray** arr
   return Status::OK();
 }
 
+Status PaimonJniScanner::OnArrowBatchFetched(long offheap_consumed_bytes) {
+  OffheapTrackFree();
+  return OffheapTrackAllocation(offheap_consumed_bytes);
+}
+
 void PaimonJniScanner::Close(RuntimeState* state) {
   JNIEnv* env = JniUtil::GetJNIEnv();
   if (env != nullptr) {
     if (j_jni_scanner_ != nullptr) {
       /// Call close method to free resources of java PaimonJniScanner.
-      Status status = JniCall::instance_method(j_jni_scanner_,
-          paimon_jni_scanner_close_).Call();
-      if (!status.ok()) {
-        LOG(WARNING) << "Failed to close PaimonJniScanner: " << status.GetDetail();
-      }
+      env->CallObjectMethod(j_jni_scanner_, paimon_jni_scanner_close_);
       env->DeleteGlobalRef(j_jni_scanner_);
       j_jni_scanner_ = nullptr;
     }
+  }
+  OffheapTrackFree();
+  if (arrow_batch_mem_tracker_ != nullptr) {
+    arrow_batch_mem_tracker_->Close();
   }
 }
 
@@ -108,6 +132,45 @@ string PaimonJniScanner::DebugString() {
   out << "PaimonJniScanner: [ Paimon table name: " << table_name_ << "; ";
   out << tuple_desc_->DebugString() << "]";
   return out.str();
+}
+
+Status PaimonJniScanner::Prepare(RuntimeState * state) {
+  if (JniUtil::GetJNIEnv() == nullptr) return Status("Failed to get/create JVM");
+  RETURN_IF_ERROR(PaimonScannerBase::Prepare(state));
+  arrow_batch_mem_tracker_.reset(
+      new MemTracker(-1, "Arrow Batch", scan_node_.mem_tracker(), false));
+ /// Construct the jni scan param, the param will be used in PaimonJniScanner.
+  const TPaimonScanNode& paimon_scan_node = scan_node_.scan_node_;
+  DCHECK(paimon_scan_node.paimon_scan_type == TPaimonScanType::PAIMON_SCAN_JNI);
+  DCHECK(paimon_scan_node.__isset.jni_scan_setting);
+  const TPaimonJNIScanSetting& paimon_jni_scan_setting = paimon_scan_node.jni_scan_setting;
+  paimon_jni_scan_param_.__set_paimon_table_obj(
+      paimon_jni_scan_setting.paimon_table_obj);
+  if (paimon_jni_scan_setting.__isset.predicates_list_obj) {
+    paimon_jni_scan_param_.__set_predicates_list_obj(
+        paimon_jni_scan_setting.predicates_list_obj);
+  }
+  /// update projection id, will get the top-level field ids of each tuple.
+
+  paimon_jni_scan_param_.__set_projection(project_field_ids_);
+  paimon_jni_scan_param_.__set_mem_limit_bytes(
+      arrow_batch_mem_tracker_->GetLowestLimit(MemLimit::HARD));
+  paimon_jni_scan_param_.__set_batch_size(state->batch_size());
+  paimon_jni_scan_param_.__set_fragment_id(state->fragment_instance_id());
+  std::vector<std::string> scan_range_vector;
+  const google::protobuf::RepeatedPtrField<ScanRangeParamsPB>& scan_range_params =
+      *scan_node_.scan_range_params_;
+  for (const ScanRangeParamsPB& params : scan_range_params) {
+    DCHECK(params.scan_range().has_paimon_split());
+    const std::string& split = params.scan_range().paimon_split();
+    scan_range_vector.push_back(split);
+  }
+  paimon_jni_scan_param_.__set_splits(scan_range_vector);
+  /// serialize the jni scan param to binary.
+  impala::ThriftSerializer serializer(false);
+  RETURN_IF_ERROR(serializer.SerializeToString<TPaimonJniScanParam>(
+      &paimon_jni_scan_param_, &paimon_jni_scan_param_serialized_));
+  return Status::OK();
 }
 
 } // namespace impala

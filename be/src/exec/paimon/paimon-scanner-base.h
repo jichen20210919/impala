@@ -1,0 +1,75 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+#pragma once
+
+#include "common/status.h"
+#include "gen-cpp/Query_types.h"
+#include "runtime/descriptors.h"
+
+#include <memory>
+#include <string>
+#include <arrow/c/bridge.h>
+
+namespace impala {
+
+class RuntimeState;
+class PaimonScanNode;
+
+/// Base class for Paimon scanners. A scanner produces Arrow C data interface batches
+/// for the splits assigned to its PaimonScanNode.
+class PaimonScannerBase {
+ public:
+  explicit PaimonScannerBase(PaimonScanNode& scan_node);
+  virtual ~PaimonScannerBase() = default;
+
+  /// Collects the projected field ids and prepares scanner specific state.
+  virtual Status Prepare(RuntimeState* state);
+
+  /// Initializes this object after Prepare().
+  virtual Status Init(RuntimeState* state);
+
+  /// Starts the scan.
+  virtual Status ScanTable(RuntimeState* state);
+
+  /// Gets the next arrow batch. Sets 'rows' to 0 when there are no more batches.
+  virtual Status GetNextBatchDirect(RuntimeState* state, struct ArrowArray** array,
+      struct ArrowSchema** schema, long* rows, void* arg);
+
+  /// Returns the scanner specific argument passed to GetNextBatchDirect().
+  virtual void* GetNextBatchArg(RuntimeState* state);
+
+  /// Called after a batch is fetched. JNI scanner tracks JVM off-heap usage;
+  /// native scanner is a no-op.
+  virtual Status OnArrowBatchFetched(long offheap_consumed_bytes);
+
+  /// Releases all resources held by the scanner. Must be safe to call even if
+  /// Prepare() failed or was never called.
+  virtual void Close(RuntimeState* state);
+
+ protected:
+  Status CollectProjectionFieldIds(
+      const TupleDescriptor* tuple_desc, vector<int32_t>& projection);
+
+  PaimonScanNode& scan_node_;
+  /// Top level TupleDescriptor.
+  const TupleDescriptor* tuple_desc_;
+  const std::string table_name_;
+  std::vector<int32_t> project_field_ids_;
+};
+
+} // namespace impala

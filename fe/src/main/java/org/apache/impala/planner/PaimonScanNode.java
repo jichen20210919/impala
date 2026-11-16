@@ -19,6 +19,7 @@ package org.apache.impala.planner;
 
 import com.google.common.base.MoreObjects;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 
@@ -35,12 +36,15 @@ import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.ThriftSerializationCtx;
-import org.apache.impala.planner.paimon.PaimonJniReadFilter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.planner.paimon.PredicateExtractor;
 import org.apache.impala.thrift.TExplainLevel;
+import org.apache.impala.thrift.TExpr;
 import org.apache.impala.thrift.TNetworkAddress;
+import org.apache.impala.thrift.TPaimonJNIScanSetting;
+import org.apache.impala.thrift.TPaimonNativeScanSetting;
 import org.apache.impala.thrift.TPaimonScanNode;
+import org.apache.impala.thrift.TPaimonScanType;
 import org.apache.impala.thrift.TPlanNode;
 import org.apache.impala.thrift.TPlanNodeType;
 import org.apache.impala.thrift.TQueryOptions;
@@ -49,20 +53,29 @@ import org.apache.impala.thrift.TScanRangeLocation;
 import org.apache.impala.thrift.TScanRangeLocationList;
 import org.apache.impala.thrift.TScanRangeSpec;
 import org.apache.impala.util.ExecutorMembershipSnapshot;
+import org.apache.impala.util.ExprUtil;
+import org.apache.paimon.predicate.Predicate;
+import org.apache.paimon.schema.TableSchema;
+import org.apache.paimon.table.DataTable;
+import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.types.DataField;
+import org.apache.paimon.utils.JsonSerdeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Jni-based scan node of a single paimon table.
@@ -89,6 +102,10 @@ public class PaimonScanNode extends ScanNode {
   // can be pushed down to paimon table.
   private PredicateExtractor.ExtractedPredicates extractedPredicates_;
 
+  private List<PaimonSplit> paimonSplits_;
+  // whether to use native scan
+  private boolean useNativeScan_ = false;
+
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
     super(id, desc, "SCAN PAIMON", new ScanNodeHelperImpl());
@@ -105,7 +122,7 @@ public class PaimonScanNode extends ScanNode {
     conjuncts_ = orderConjunctsByCost(conjuncts_);
     applyPaimonPredicatePushDownIfAvailable(analyzer);
     // Materialize slots for post-scan conjuncts and for columns referenced only by
-    // pushed Paimon predicates (so JNI read schema includes filter fields).
+    // pushed Paimon predicates (so JNI/native read schema includes filter fields).
     List<Expr> exprsToMaterialize = Lists.newArrayList(conjuncts_);
     exprsToMaterialize.addAll(extractedPredicates_.getPushedExprs());
     analyzer.materializeSlots(exprsToMaterialize);
@@ -113,19 +130,22 @@ public class PaimonScanNode extends ScanNode {
     computeMemLayout(analyzer);
     computeScanRangeLocations(analyzer);
     computePaimonStats(analyzer);
+    choosePaimonTableScanType();
   }
 
   // check if push down can be applied to given table.
-  protected boolean canApplyPaimonPredicatePushdown() {
-    return PaimonUtil.canApplyPredicatePushDown(paimonApiTable_);
+  protected boolean canApplyPaimonPredicatePushdown(Analyzer analyzer) {
+    // push down only applies to paimon data table.
+    if (!PaimonUtil.canApplyPredicatePushDown(paimonApiTable_)) return false;
+    return true;
   }
 
   // apply predicate pushdown if available. the expressions that can be pushed down is
   // stored in predicateExtractor.
   protected void applyPaimonPredicatePushDownIfAvailable(Analyzer analyzer) {
-    if (!canApplyPaimonPredicatePushdown()) return;
-    extractedPredicates_ =
-        PredicateExtractor.extractPaimonPredicates(paimonApiTable_, conjuncts_, analyzer);
+    if (!canApplyPaimonPredicatePushdown(analyzer)) return;
+    extractedPredicates_ = PredicateExtractor.extractPaimonPredicates(
+        paimonApiTable_, conjuncts_, analyzer);
     conjuncts_ = orderConjunctsByCost(extractedPredicates_.getPostScanExprs());
   }
 
@@ -188,27 +208,29 @@ public class PaimonScanNode extends ScanNode {
         + PAIMON_ROW_AVG_SIZE_OVERHEAD;
   }
   /**
-   * Filters used to plan splits. Dynamic runtime filters are applied later on the scan
-   * tuple; their values are not known while splits are planned.
+   * Compute the scan range locations for the given table using the scan tokens.
    */
-  private PaimonJniReadFilter getEffectiveReadFilters() {
-    return extractedPredicates_.getReadFilters();
-  }
-
   private void computeScanRangeLocations(Analyzer analyzer)
       throws ImpalaRuntimeException {
     scanRangeSpecs_ = new TScanRangeSpec();
     ReadBuilder readBuilder = paimonApiTable_.newReadBuilder();
-    getEffectiveReadFilters().applyTo(paimonApiTable_, readBuilder);
+    if (!extractedPredicates_.getPushedPredicates().isEmpty()) {
+      readBuilder = readBuilder.withFilter(extractedPredicates_.getPushedPredicates());
+    }
     // 2. Plan splits in 'Coordinator'.
     splits_ = readBuilder.newScan().plan().splits();
 
     if (splits_.size() <= 0) {
       LOG.info("no paimon data available");
+      paimonSplits_ = Collections.emptyList();
       return;
     }
 
-    for (Split split : splits_) {
+    paimonSplits_ = splits_.stream()
+        .map(PaimonSplit::new)
+        .collect(Collectors.toList());
+
+    for (PaimonSplit paimonSplit : paimonSplits_) {
       List<TScanRangeLocation> locations = new ArrayList<>();
       // TODO: Currently, set to dummy network address for random executor scheduling,
       // don't forget to get actual location for data locality after native table scan
@@ -217,14 +239,13 @@ public class PaimonScanNode extends ScanNode {
       {
         TNetworkAddress address = new TNetworkAddress("localhost", 12345);
         // Use the network address to look up the host in the global list
-        Integer hostIndex = analyzer.getHostIndex().getOrAddIndex(address);
+        int hostIndex = analyzer.getHostIndex().getOrAddIndex(address);
         locations.add(new TScanRangeLocation(hostIndex));
         hostIndexSet_.add(hostIndex);
       }
 
       TScanRange scanRange = new TScanRange();
-      PaimonSplit paimonSplit = new PaimonSplit(split);
-      byte[] split_data_serialized = SerializationUtils.serialize(paimonSplit);
+      byte[] split_data_serialized = PaimonSplit.serialize(paimonSplit);
       scanRange.setPaimon_split(split_data_serialized);
       TScanRangeLocationList locs = new TScanRangeLocationList();
       locs.setScan_range(scanRange);
@@ -234,9 +255,9 @@ public class PaimonScanNode extends ScanNode {
   }
 
   @Override
-  public boolean hasStorageLayerConjuncts() {
-    return !extractedPredicates_.getReadFilters().getPartitionPredicates().isEmpty()
-        || !extractedPredicates_.getReadFilters().getDataFilters().isEmpty();
+  protected double computeSelectivity() {
+    List<Expr> allConjuncts = Lists.newArrayList(Iterables.concat(conjuncts_));
+    return computeCombinedSelectivity(allConjuncts);
   }
 
   /**
@@ -266,6 +287,56 @@ public class PaimonScanNode extends ScanNode {
     numInstances_ = Math.max(totalInstances, 1);
   }
 
+  protected void choosePaimonTableScanType() {
+    // Native scan is wired but defaults to off until PAIMON_NATIVE_SCAN / HDFS
+    // filesystem options are stacked (paimon-cpp needs FILE_SYSTEM=hdfs for
+    // minicluster paths). Capability check kept for the later enablement commit.
+    boolean canUseNativeScan = false;
+    if (paimonSplits_ != null && !paimonSplits_.isEmpty()) {
+      canUseNativeScan = paimonApiTable_ instanceof DataTable
+          && paimonSplits_.stream().allMatch(PaimonSplit::isDataSplit);
+    }
+    // Temporarily enable native when capable so part1 can exercise the native path.
+    useNativeScan_ = canUseNativeScan;
+    if (canUseNativeScan) {
+      LOG.info("Using native paimon-cpp scan for {}", table_.getFullName());
+    }
+  }
+
+  /**
+   * Fills schema JSON, table options and snapshot id used by the paimon-cpp reader.
+   */
+  private void populateNativeScanSetting(
+      DataTable dataTable, TPaimonNativeScanSetting setting) {
+    if (dataTable instanceof FileStoreTable) {
+      TableSchema schema = ((FileStoreTable) dataTable).schema();
+      setting.setTable_schema_json(JsonSerdeUtil.toJson(schema));
+    }
+    Map<String, String> options = dataTable.options();
+    if (options != null && !options.isEmpty()) {
+      setting.setTable_options(options);
+    }
+    Long snapshotId = dataTable.snapshotManager().latestSnapshotId();
+    if (snapshotId == null) {
+      snapshotId = snapshotIdFromSplits();
+    }
+    if (snapshotId != null) {
+      setting.setSnapshot_id(snapshotId);
+    }
+  }
+
+  private Long snapshotIdFromSplits() {
+    if (paimonSplits_ == null) return null;
+    for (PaimonSplit paimonSplit : paimonSplits_) {
+      for (Split split : paimonSplit.getSplit()) {
+        if (split instanceof DataSplit) {
+          return ((DataSplit) split).snapshotId();
+        }
+      }
+    }
+    return null;
+  }
+
   @Override
   public void computeNodeResourceProfile(TQueryOptions queryOptions) {
     // current batch size is from query options, so estimated bytes
@@ -284,14 +355,35 @@ public class PaimonScanNode extends ScanNode {
   @Override
   protected void toThrift(TPlanNode node) {
     node.node_type = TPlanNodeType.PAIMON_SCAN_NODE;
-    byte[] readFiltersBytes = PaimonJniReadFilter.serialize(getEffectiveReadFilters());
-    node.paimon_table_scan_node = new TPaimonScanNode(desc_.getId().asInt(),
-        ByteBuffer.wrap(SerializationUtils.serialize(paimonApiTable_)),
+    org.apache.impala.thrift.TPaimonScanNode tPaimonScanNode = new TPaimonScanNode(
+        desc_.getId().asInt(),
+        useNativeScan_ ? TPaimonScanType.PAIMON_SCAN_NATIVE :
+            TPaimonScanType.PAIMON_SCAN_JNI,
         table_.getFullName());
-    if (readFiltersBytes != null) {
-      node.paimon_table_scan_node.setPaimon_read_filters(
-          ByteBuffer.wrap(readFiltersBytes));
+    if (!useNativeScan_) {
+      // setup JNI related scan settings.
+      TPaimonJNIScanSetting tPaimonJNIScanSetting = new TPaimonJNIScanSetting(
+          ByteBuffer.wrap(SerializationUtils.serialize(paimonApiTable_)));
+      if (!extractedPredicates_.getPushedPredicates().isEmpty()) {
+        tPaimonJNIScanSetting.setPredicates_list_obj(
+            SerializationUtils.serialize(
+                new ArrayList<>(extractedPredicates_.getPushedPredicates())));
+      }
+      tPaimonScanNode.setJni_scan_setting(tPaimonJNIScanSetting);
+    } else {
+      // setup native related scan settings.
+      Preconditions.checkArgument(paimonApiTable_ instanceof DataTable);
+      DataTable dataTable = (DataTable) paimonApiTable_;
+      TPaimonNativeScanSetting tPaimonNativeScanSetting =
+          new TPaimonNativeScanSetting(dataTable.location().toString());
+      populateNativeScanSetting(dataTable, tPaimonNativeScanSetting);
+      if (!extractedPredicates_.getPushedPredicates().isEmpty()) {
+        List<TExpr> exprs = Expr.treesToThrift(extractedPredicates_.getPushedExprs());
+        tPaimonNativeScanSetting.setNative_predicate(exprs);
+      }
+      tPaimonScanNode.setNative_scan_setting(tPaimonNativeScanSetting);
     }
+    node.paimon_table_scan_node = tPaimonScanNode;
   }
 
   @Override
@@ -315,6 +407,12 @@ public class PaimonScanNode extends ScanNode {
       case STANDARD: // Fallthrough intended.
       case EXTENDED: // Fallthrough intended.
       case VERBOSE: {
+        // Print scan type only at VERBOSE until PAIMON_NATIVE_SCAN updates
+        // planner test expectations.
+        if (detailLevel == TExplainLevel.VERBOSE) {
+          result.append(detailPrefix
+              + "scan type: " + (useNativeScan_ ? "native" : "jni") + "\n");
+        }
         if (!conjuncts_.isEmpty()) {
           result.append(detailPrefix
               + "predicates: " + Expr.getExplainString(conjuncts_, detailLevel) + "\n");

@@ -1,0 +1,181 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+#include "exec/paimon/paimon-native-scanner.h"
+
+#include <string>
+#include <vector>
+
+#include <arrow/c/abi.h>
+#include <glog/logging.h>
+
+#include "common/status.h"
+#include "exec/paimon/impala-paimon-file-system.h"
+#include "exec/paimon/paimon-native-util.h"
+#include "exec/paimon/paimon-scan-node.h"
+#include "gen-cpp/PaimonObjects_types.h"
+#include "rpc/thrift-util.h"
+#include "runtime/exec-env.h"
+#include "runtime/io/disk-io-mgr.h"
+#include "runtime/io/request-context.h"
+#include "runtime/runtime-state.h"
+#include "util/hdfs-util.h"
+#include "util/runtime-profile-counters.h"
+
+DECLARE_bool(always_use_data_cache);
+
+namespace impala {
+
+/// Size in bytes of the length prefix written by the frontend PaimonSplit.serialize().
+static constexpr int PAIMON_SPLIT_LENGTH_PREFIX_BYTES = 4;
+
+PaimonNativeScanner::PaimonNativeScanner(PaimonScanNode& scan_node)
+  : PaimonScannerBase(scan_node), pool_(paimon::GetDefaultPool()) {}
+
+PaimonNativeScanner::~PaimonNativeScanner() {
+  // The IoMgr context must be unregistered even if Prepare() failed before Close().
+  if (reader_context_ != nullptr) Close(nullptr);
+}
+
+void PaimonNativeScanner::SetupFileSystem(
+    RuntimeState* state, const std::string& table_location) {
+  reader_context_ = ExecEnv::GetInstance()->disk_io_mgr()->RegisterContext();
+  RuntimeProfile* profile = scan_node_.runtime_profile();
+  reader_context_->set_data_cache_hit_counter(
+      ADD_COUNTER(profile, "DataCacheHitCount", TUnit::UNIT));
+  reader_context_->set_data_cache_partial_hit_counter(
+      ADD_COUNTER(profile, "DataCachePartialHitCount", TUnit::UNIT));
+  reader_context_->set_data_cache_miss_counter(
+      ADD_COUNTER(profile, "DataCacheMissCount", TUnit::UNIT));
+  reader_context_->set_data_cache_hit_bytes_counter(
+      ADD_COUNTER(profile, "DataCacheHitBytes", TUnit::BYTES));
+  reader_context_->set_data_cache_miss_bytes_counter(
+      ADD_COUNTER(profile, "DataCacheMissBytes", TUnit::BYTES));
+
+  // Block locations aren't known, so treat HDFS reads as possibly local and only cache
+  // them when forced, the same way HdfsScanNodeBase does for local ranges.
+  int cache_options = io::BufferOpts::NO_CACHING;
+  if (!state->query_options().disable_data_cache
+      && (!IsHdfsPath(table_location.c_str()) || FLAGS_always_use_data_cache)) {
+    cache_options = io::BufferOpts::USE_DATA_CACHE;
+  }
+  file_system_ =
+      std::make_shared<ImpalaPaimonFileSystem>(reader_context_.get(), cache_options);
+}
+
+Status PaimonNativeScanner::CreateTableRead(const TPaimonNativeScanSetting& setting) {
+  paimon::ReadContextBuilder read_context_builder(setting.table_location);
+  read_context_builder.WithFileSystem(file_system_);
+  read_context_builder.SetReadFieldIds(project_field_ids_);
+  if (setting.__isset.table_schema_json && !setting.table_schema_json.empty()) {
+    read_context_builder.SetTableSchema(setting.table_schema_json);
+  }
+  if (setting.__isset.table_options && !setting.table_options.empty()) {
+    read_context_builder.SetOptions(setting.table_options);
+  }
+  read_context_builder.EnableMultiThreadRowToBatch(true);
+  read_context_builder.SetRowToBatchThreadNumber(4);
+  std::unique_ptr<paimon::ReadContext> read_context;
+  IMPALA_PAIMON_ASSIGN_OR_RETURN(read_context, read_context_builder.Finish());
+  IMPALA_PAIMON_ASSIGN_OR_RETURN(
+      table_read_, paimon::TableRead::Create(std::move(read_context)));
+  return Status::OK();
+}
+
+Status PaimonNativeScanner::Prepare(RuntimeState* state) {
+  RETURN_IF_ERROR(PaimonScannerBase::Prepare(state));
+
+  const TPaimonScanNode& scan_node = scan_node_.scan_node_;
+  DCHECK(scan_node.paimon_scan_type == TPaimonScanType::PAIMON_SCAN_NATIVE);
+  if (!scan_node.__isset.native_scan_setting) {
+    return Status("Native scan setting is missing for Paimon table " + table_name_);
+  }
+  const TPaimonNativeScanSetting& setting = scan_node.native_scan_setting;
+
+  SetupFileSystem(state, setting.table_location);
+  RETURN_IF_ERROR(CreateTableRead(setting));
+
+  std::vector<std::shared_ptr<paimon::Split>> data_splits;
+  for (const ScanRangeParamsPB& params : *scan_node_.scan_range_params_) {
+    DCHECK(params.scan_range().has_paimon_split());
+    const std::string& split_bytes = params.scan_range().paimon_split();
+    if (split_bytes.size() <= PAIMON_SPLIT_LENGTH_PREFIX_BYTES) {
+      return Status("Invalid serialized Paimon split for table " + table_name_);
+    }
+    uint32_t len = split_bytes.size() - PAIMON_SPLIT_LENGTH_PREFIX_BYTES;
+    const uint8_t* ptr =
+        reinterpret_cast<const uint8_t*>(split_bytes.data())
+        + PAIMON_SPLIT_LENGTH_PREFIX_BYTES;
+    TPaimonSplit t_split;
+    RETURN_IF_ERROR(DeserializeThriftMsg(ptr, &len, false, &t_split));
+    if (!t_split.is_data_split) {
+      return Status(
+          "Native Paimon scan only supports data splits, table " + table_name_);
+    }
+    for (const std::string& data_split : t_split.data_split) {
+      std::shared_ptr<paimon::Split> split;
+      IMPALA_PAIMON_ASSIGN_OR_RETURN(split,
+          paimon::Split::Deserialize(data_split.data(), data_split.size(), pool_));
+      data_splits.push_back(std::move(split));
+    }
+  }
+  IMPALA_PAIMON_ASSIGN_OR_RETURN(batch_reader_, table_read_->CreateReader(data_splits));
+  return Status::OK();
+}
+
+Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
+    struct ArrowArray** array, struct ArrowSchema** schema, long* rows, void* arg) {
+  DCHECK(batch_reader_ != nullptr);
+  paimon::BatchReader::ReadBatch batch;
+  IMPALA_PAIMON_ASSIGN_OR_RETURN(batch, batch_reader_->NextBatch());
+  if (paimon::BatchReader::IsEofBatch(batch)) {
+    *rows = 0;
+    return Status::OK();
+  }
+  arrow_array_ = std::move(batch.first);
+  arrow_schema_ = std::move(batch.second);
+  *array = arrow_array_.get();
+  *schema = arrow_schema_.get();
+  *rows = arrow_array_->length;
+  return Status::OK();
+}
+
+void PaimonNativeScanner::Close(RuntimeState* state) {
+  // Unblock any read in flight before tearing down the paimon-cpp reader.
+  if (reader_context_ != nullptr) reader_context_->Cancel();
+  // Release any batch that was not imported by the scan node.
+  if (arrow_array_ != nullptr && arrow_array_->release != nullptr) {
+    arrow_array_->release(arrow_array_.get());
+  }
+  if (arrow_schema_ != nullptr && arrow_schema_->release != nullptr) {
+    arrow_schema_->release(arrow_schema_.get());
+  }
+  arrow_array_.reset();
+  arrow_schema_.reset();
+  if (batch_reader_ != nullptr) {
+    batch_reader_->Close();
+    batch_reader_.reset();
+  }
+  table_read_.reset();
+  file_system_.reset();
+  if (reader_context_ != nullptr) {
+    ExecEnv::GetInstance()->disk_io_mgr()->UnregisterContext(reader_context_.get());
+    reader_context_.reset();
+  }
+}
+
+} // namespace impala

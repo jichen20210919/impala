@@ -23,11 +23,11 @@ import org.apache.commons.lang3.SerializationUtils;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.JniUtil;
-import org.apache.impala.planner.paimon.PaimonJniReadFilter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TPaimonJniScanParam;
 import org.apache.paimon.arrow.vector.ArrowCStruct;
 import org.apache.paimon.data.InternalRow;
+import org.apache.paimon.predicate.Predicate;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.reader.RecordReaderIterator;
 import org.apache.paimon.table.Table;
@@ -42,6 +42,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -60,8 +61,7 @@ public class PaimonJniScanner implements AutoCloseable {
   private Table table_ = null;
   // Paimon splits assigned to the scanner.
   private List<PaimonSplit> splits_ = null;
-  // Read filters sent once per scan fragment.
-  private PaimonJniReadFilter readFilters_;
+  private List<Predicate> predicates_;
   // Paimon schema after projection.
   private RowType projectedSchema_;
   // Paimon data record iterator.
@@ -80,7 +80,7 @@ public class PaimonJniScanner implements AutoCloseable {
 
   /**
    * Constructor for PaimonJniScanner, will be called in Open
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * @param jni_scan_param_thrift: thrift form of paimon scan param.
    * */
   public PaimonJniScanner(byte[] jni_scan_param_thrift) {
@@ -95,23 +95,22 @@ public class PaimonJniScanner implements AutoCloseable {
     splits_ = Lists.newArrayList();
     for (ByteBuffer split_data : paimonJniScanParam.getSplits()) {
       ByteBuffer split_data_serialized = split_data.compact();
-      splits_.add(SerializationUtils.deserialize(split_data_serialized.array()));
+      splits_.add(PaimonSplit.deserialize(split_data_serialized.array()));
     }
     // projection field ids
     int[] projectionFieldIds =
         paimonJniScanParam.getProjection().stream().mapToInt(Integer::intValue).toArray();
+    if (paimonJniScanParam.isSetPredicates_list_obj()) {
+      predicates_ = SerializationUtils.deserialize(paimonJniScanParam.getPredicates_list_obj());
+    } else {
+      predicates_ = Lists.newArrayList();
+    }
     // projected fields and schema
     DataField[] projectedFields =
         Arrays.stream(projectionFieldIds)
             .mapToObj(fieldId -> table_.rowType().getField(fieldId))
             .toArray(DataField[] ::new);
     projectedSchema_ = RowType.of(projectedFields);
-    if (paimonJniScanParam.isSetPaimon_read_filters()) {
-      readFilters_ = PaimonJniReadFilter.deserialize(
-          paimonJniScanParam.getPaimon_read_filters());
-    } else {
-      readFilters_ = PaimonJniReadFilter.empty();
-    }
     // get batch size
     batchSize_ = paimonJniScanParam.getBatch_size();
     if (batchSize_ <= 0) { batchSize_ = DEFAULT_ROWBATCH_SIZE; }
@@ -134,7 +133,7 @@ public class PaimonJniScanner implements AutoCloseable {
 
   /**
    * Perform table splits scanning, will be called in Open
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * */
   public void ScanTable() {
     // If we are on a stack frame that was created through JNI we need to set the context
@@ -143,14 +142,13 @@ public class PaimonJniScanner implements AutoCloseable {
     JniUtil.setContextClassLoaderForThisThread(this.getClass().getClassLoader());
     writer_ = new PaimonArrowFormatNativeWriter(
         projectedSchema_, batchSize_, false, bufferAllocator_);
-    // Create and scan the metadata table. A failure must surface to the backend;
-    // a null iterator would fail later as a generic NPE.
+    // Create and scan the metadata table
     initReader();
   }
 
   /**
    * Get the next arrow batch, will be called in GetNext
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * @param address: return three long values to BE
    *        address[0]: schema address of arrow batch.
    *        address[1]: vector address of arrow batch.
@@ -179,28 +177,34 @@ public class PaimonJniScanner implements AutoCloseable {
     }
   }
 
-  protected void initReader() {
+  protected boolean initReader() {
     try {
       ReadBuilder readBuilder = table_.newReadBuilder().withReadType(projectedSchema_);
-      // Data filters stay in logical-row index space. Paimon projects them onto
-      // the read schema. Remapping them here filters the wrong column.
-      readFilters_.applyTo(table_, readBuilder);
+      // Apply push down predicates if present.
+      // Currently predicates are always null/empty,
+      // All conjuncts are evaluated by the C++ scanner.
+      List<Predicate> predicates = predicates_;
+      if (predicates != null && !predicates.isEmpty()) {
+        readBuilder.withFilter(predicates);
+      }
       // Create Iterator for given splits.
       List<Split> splits =
-          splits_.stream().map(PaimonSplit::getSplit).collect(Collectors.toList());
+          splits_.stream().map(PaimonSplit::getSplit).flatMap(Collection::stream)
+              .collect(Collectors.toList());
       RecordReader<InternalRow> reader = readBuilder.newRead().createReader(splits);
       iterator_ = new RecordReaderIterator<>(reader);
       LOG.info(
           String.format("Reading %d splits for %s", splits.size(), table_.fullName()));
+      return true;
     } catch (Exception ex) {
-      throw new RuntimeException(
-          "failed to init reader for " + table_.fullName(), ex);
+      LOG.error("failed to init reader for " + table_.fullName(), ex);
+      return false;
     }
   }
 
   /**
    * Perform clean up operation , will be called in Close
-   * method of BE PaimonJniScanNode.
+   * method of BE PaimonScanNode.
    * */
   @Override
   public void close() throws Exception {

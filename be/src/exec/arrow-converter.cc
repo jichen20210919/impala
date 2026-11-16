@@ -760,7 +760,9 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
   DCHECK_LE(start_row_idx, end_row_idx);
   DCHECK_LE(end_row_idx, record_batch.num_rows());
   int num_slots = slot_writers_.size();
-  if (UNLIKELY(record_batch.num_columns() != num_slots)) {
+  // Empty projection (e.g. COUNT(*)) only needs the row count. Some readers
+  // still return data columns for an empty projection; ignore those columns.
+  if (UNLIKELY(num_slots != 0 && record_batch.num_columns() != num_slots)) {
     return Status(Substitute("Arrow record batch has $0 columns, expected $1.",
         record_batch.num_columns(), num_slots));
   }

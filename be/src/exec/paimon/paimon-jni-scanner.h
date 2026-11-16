@@ -18,7 +18,9 @@
 #pragma once
 
 #include "common/status.h"
+#include "exec/paimon/paimon-scanner-base.h"
 #include "runtime/descriptors.h"
+#include "runtime/mem-tracker.h"
 
 #include <jni.h>
 #include <string>
@@ -27,30 +29,36 @@
 namespace impala {
 
 class RuntimeState;
-
+class PaimonScanNode;
+class MemTracker;
 /// Adapter class of the FE PaimonJniScanner, wraps the JNI calls as C++ methods.
-class PaimonJniScanner {
+class PaimonJniScanner: public PaimonScannerBase {
  public:
-  PaimonJniScanner(const std::string& scan_param, const TupleDescriptor* tuple_desc,
-      const std::string& table_name);
+  explicit PaimonJniScanner(PaimonScanNode& scan_node);
 
   /// JNI setup. Creates global references for Java classes and finds method ids.
   /// Initializes static members, should be called once per process lifecycle.
   static Status InitJNI() WARN_UNUSED_RESULT;
 
+  virtual Status Prepare(RuntimeState * state) override ;
+
   // Initializes this object, creates the java metadata scanner object.
-  Status Init(JNIEnv* env) WARN_UNUSED_RESULT;
+  Status Init(RuntimeState * state) override ;
 
   /// Executes an Paimon scan through JNI.
-  Status ScanTable(JNIEnv* env) WARN_UNUSED_RESULT;
+  Status ScanTable(RuntimeState * state) override ;
 
   /// Gets the next arrow batch from 'org.apache.impala.util.paimon.PaimonJniScanner'.
-  Status GetNextBatchDirect(JNIEnv* env, struct ArrowArray** array,
-      struct ArrowSchema** schema, long* rows, long* offheap_used) WARN_UNUSED_RESULT;
+  Status GetNextBatchDirect(RuntimeState * state, struct ArrowArray** array,
+      struct ArrowSchema** schema, long* rows, void* arg) override ;
+  void* GetNextBatchArg(RuntimeState* state) override;
+  Status OnArrowBatchFetched(long offheap_consumed_bytes) override;
+  /// Removes global references.
+  void Close(RuntimeState* state) override;
 
-  /// Removes global references. Safe to call if Init() failed or was not called.
-  void Close(RuntimeState* state);
-
+ protected:
+  Status OffheapTrackAllocation(long bytes);
+  void OffheapTrackFree();
  private:
   /// Global class references created with JniUtil.
   inline static jclass paimon_jni_scanner_cl_ = nullptr;
@@ -61,18 +69,43 @@ class PaimonJniScanner {
   inline static jmethodID paimon_jni_scanner_get_next_ = nullptr;
   inline static jmethodID paimon_jni_scanner_close_ = nullptr;
 
+ protected:
   /// The Paimon table scan parameters.
-  const std::string& paimon_scan_param_;
-  /// Top level TupleDescriptor.
-  const TupleDescriptor* tuple_desc_;
-  /// metastore table name
-  const std::string& table_name_;
+  // Paimon scan param.
+  TPaimonJniScanParam paimon_jni_scan_param_;
+  // thrift serialized bytes of paimon table scan
+  // param.
+  std::string paimon_jni_scan_param_serialized_;
+
   /// Paimon scanner Java object, it helps preparing the  table and
   /// executes an Paimon table scan. Allows the ScanNode to fetch the row batch from
-  /// the Java Off Heap. Set by Init(); nullptr before that, if Init() failed, and after
-  /// Close().
+  /// the Java Off Heap.
   jobject j_jni_scanner_ = nullptr;
-
+  /// MemTracker for tracing arrow used JVM offheap memory.
+  /// Initialized in Prepare(). Owned by RuntimeState.
+  std::unique_ptr<MemTracker> arrow_batch_mem_tracker_;
+    /// last consumed offheap bytes for arrow batch
+  long paimon_last_arrow_record_batch_consumed_bytes_ = 0;
   std::string DebugString();
 };
+
+inline Status PaimonJniScanner::OffheapTrackAllocation(long consumed_bytes) {
+  if (consumed_bytes > 0) {
+    if (arrow_batch_mem_tracker_->TryConsume(consumed_bytes)) {
+      paimon_last_arrow_record_batch_consumed_bytes_ = consumed_bytes;
+      return Status::OK();
+    } else {
+      return Status::MemLimitExceeded("Arrow batch size exceed the mem limit.");
+    }
+  } else {
+    return Status::OK();
+  }
+}
+
+inline void PaimonJniScanner::OffheapTrackFree() {
+  if (paimon_last_arrow_record_batch_consumed_bytes_ > 0) {
+    arrow_batch_mem_tracker_->Release(paimon_last_arrow_record_batch_consumed_bytes_);
+    paimon_last_arrow_record_batch_consumed_bytes_ = 0;
+  }
+}
 } // namespace impala

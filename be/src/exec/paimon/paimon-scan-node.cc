@@ -15,38 +15,38 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#include "exec/paimon/paimon-jni-scan-node.h"
-
+#include "exec/paimon/paimon-scan-node.h"
 #include "common/status.h"
 #include "exec/arrow-converter.h"
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
-#include "exec/paimon/paimon-jni-scanner.h"
+#include "exec/paimon/paimon-scanner-factory.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/scratch-tuple-batch.h"
-#include "rpc/thrift-util.h"
-#include "runtime/exec-env.h"
+#include "gen-cpp/PaimonObjects_types.h"
 #include "runtime/runtime-state.h"
 #include "runtime/tuple-row.h"
-#include "util/jni-util.h"
-#include "util/periodic-counter-updater.h"
 #include "util/runtime-profile-counters.h"
 
-#include <jni.h>
-#include <vector>
 #include <arrow/c/bridge.h>
 #include <glog/logging.h>
+
+#include "common/names.h"
+
 using namespace impala;
 
-PaimonJniScanNode::PaimonJniScanNode(
+/// Name of the row kind column that paimon-cpp batch readers prepend to every batch.
+static const char* VALUE_KIND_COLUMN = "_VALUE_KIND";
+
+PaimonScanNode::PaimonScanNode(
     ObjectPool* pool, const PaimonScanPlanNode& pnode, const DescriptorTbl& descs)
   : ScanNode(pool, pnode, descs),
     tuple_id_(pnode.tnode_->paimon_table_scan_node.tuple_id),
+    scan_node_(pnode.tnode_->paimon_table_scan_node),
     table_name_(pnode.tnode_->paimon_table_scan_node.table_name),
-    splits_empty_(false),
-    paimon_last_arrow_record_batch_consumed_bytes_(0) {}
+    splits_empty_(false) {}
 
-Status PaimonJniScanNode::Prepare(RuntimeState* state) {
+Status PaimonScanNode::Prepare(RuntimeState* state) {
   RETURN_IF_ERROR(ScanNode::Prepare(state));
   DCHECK(scan_range_params_ != NULL)
       << "Must call SetScanRanges() before calling Prepare()";
@@ -59,38 +59,9 @@ Status PaimonJniScanNode::Prepare(RuntimeState* state) {
     return Status(
         "Failed to get tuple descriptor, tuple id: " + std::to_string(tuple_id_));
   }
-  arrow_batch_mem_tracker_.reset(
-      new MemTracker(-1, "Arrow Batch", this->mem_tracker(), false));
-  /// Construct the jni scan param, the param will be used in PaimonJniScanner.
-  paimon_jni_scan_param_.__set_paimon_table_obj(
-      plan_node_.tnode_->paimon_table_scan_node.paimon_table_obj);
-  /// update projection id, will get the top-level field ids of each tuple.
-  std::vector<int32_t> field_ids;
-  RETURN_IF_ERROR(CollectProjectionFieldIds(tuple_desc_, field_ids));
-  paimon_jni_scan_param_.__set_projection(field_ids);
-  LOG(INFO) << table_name_ << " Contains " << field_ids.size() << " field ids."
-            << std::endl;
-  paimon_jni_scan_param_.__set_mem_limit_bytes(
-      arrow_batch_mem_tracker_->GetLowestLimit(MemLimit::HARD));
-  paimon_jni_scan_param_.__set_batch_size(state->batch_size());
-  paimon_jni_scan_param_.__set_fragment_id(state->fragment_instance_id());
-  if (plan_node_.tnode_->paimon_table_scan_node.__isset.paimon_read_filters) {
-    paimon_jni_scan_param_.__set_paimon_read_filters(
-        plan_node_.tnode_->paimon_table_scan_node.paimon_read_filters);
-  }
-  std::vector<std::string> scan_range_vector;
-  for (const ScanRangeParamsPB& params : *scan_range_params_) {
-    DCHECK(params.scan_range().has_paimon_split());
-    const std::string& split = params.scan_range().paimon_split();
-    scan_range_vector.push_back(split);
-  }
-  paimon_jni_scan_param_.__set_splits(scan_range_vector);
-  /// Check if splits is empty
-  splits_empty_ = scan_range_vector.empty();
-  impala::ThriftSerializer serializer(false);
-  /// serialize the jni scan param to binary.
-  RETURN_IF_ERROR(serializer.SerializeToString<TPaimonJniScanParam>(
-      &paimon_jni_scan_param_, &paimon_jni_scan_param_serialized_));
+
+  splits_empty_ = scan_range_params_->empty();
+
   scratch_batch_.reset(
       new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
   arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc_));
@@ -98,77 +69,66 @@ Status PaimonJniScanNode::Prepare(RuntimeState* state) {
   return Status::OK();
 }
 
-Status PaimonJniScanNode::Open(RuntimeState* state) {
+Status PaimonScanNode::Open(RuntimeState* state) {
   SCOPED_TIMER(scan_open_timer_);
   RETURN_IF_ERROR(ScanNode::Open(state));
-  /// Skip if splits is empty.
-  if (splits_empty_) {
-    return Status::OK();
-  }
-  JNIEnv* env = JniUtil::GetJNIEnv();
-  if (env == nullptr) return Status("Failed to get/create JVM");
-  jni_scanner_.reset(
-      new PaimonJniScanner(paimon_jni_scan_param_serialized_, tuple_desc_, table_name_));
-  RETURN_IF_ERROR(jni_scanner_->Init(env));
+  if (splits_empty_) return Status::OK();
+  scanner_.reset(PaimonScannerFactory::CreateScanner(state, *this));
+  RETURN_IF_ERROR(scanner_->Prepare(state));
+  RETURN_IF_ERROR(scanner_->Init(state));
   SCOPED_TIMER(paimon_api_scan_timer_);
-  RETURN_IF_ERROR(jni_scanner_->ScanTable(env));
+  RETURN_IF_ERROR(scanner_->ScanTable(state));
   return Status::OK();
 }
 
-Status PaimonJniScanNode::CollectProjectionFieldIds(
-    const TupleDescriptor* tuple_desc_, vector<int32_t>& projection) {
-  for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
-    int field_id = -1;
-    if (slot_desc->col_path().size() == 1) {
-      // Top level slots have ColumnDescriptors that store the field ids.
-      field_id = tuple_desc_->table_desc()->GetColumnDesc(slot_desc).field_id();
-    } else {
-      // TODO: support the nested field later.
-      return Status("Paimon Scanner currently doesn't support nested type now");
-    }
-    DCHECK_NE(field_id, -1);
-    projection.push_back(field_id);
-  }
-  return Status::OK();
-}
-
-Status PaimonJniScanNode::GetNextBatch(bool* is_empty_batch) {
+Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
   SCOPED_TIMER(paimon_api_scan_timer_);
-  JNIEnv* env = JniUtil::GetJNIEnv();
   struct ArrowArray* array;
   struct ArrowSchema* schema;
   long row_count;
-  long offheap_consumed_bytes;
+  // Pass a separate offheap size so OnArrowBatchFetched can free the previous
+  // allocation using paimon_last_arrow_record_batch_consumed_bytes_ before
+  // tracking the new batch size.
+  long offheap_consumed_bytes = 0;
 
   DCHECK(is_empty_batch != nullptr);
 
-  RETURN_IF_ERROR(jni_scanner_->GetNextBatchDirect(
-      env, &array, &schema, &row_count, &offheap_consumed_bytes));
+  RETURN_IF_ERROR(scanner_->GetNextBatchDirect(
+      state, &array, &schema, &row_count, &offheap_consumed_bytes));
+  RETURN_IF_ERROR(scanner_->OnArrowBatchFetched(offheap_consumed_bytes));
 
   *is_empty_batch = false;
   if (row_count > 0) {
-    auto resultImportVectorSchemaRoot = arrow::ImportRecordBatch(array, schema);
+    auto import_result = arrow::ImportRecordBatch(array, schema);
     /// since the result type is arrow::Status, need to check status manually
     /// without using macro RETURN_IF_ERROR
-    if (!resultImportVectorSchemaRoot.ok()) {
-      return Status(resultImportVectorSchemaRoot.status().message());
+    if (!import_result.ok()) {
+      return Status(import_result.status().message());
     }
-    paimon_arrow_record_batch_holder_ = resultImportVectorSchemaRoot.ValueUnsafe();
+    paimon_arrow_record_batch_holder_ = import_result.ValueUnsafe();
+    // paimon-cpp prepends a row kind column to every batch.
+    if (paimon_arrow_record_batch_holder_->num_columns() > 0
+        && paimon_arrow_record_batch_holder_->column_name(0) == VALUE_KIND_COLUMN) {
+      auto remove_result = paimon_arrow_record_batch_holder_->RemoveColumn(0);
+      if (!remove_result.ok()) return Status(remove_result.status().message());
+      paimon_arrow_record_batch_holder_ = remove_result.ValueUnsafe();
+    }
+    // With no materialized slots (e.g. count(*)) only the row count is used, and
+    // paimon-cpp returns all columns for an empty projection.
+    if (!tuple_desc_->slots().empty()
+        && paimon_arrow_record_batch_holder_->num_columns()
+            != tuple_desc_->slots().size()) {
+      return Status(Substitute("Paimon batch for table $0 has $1 columns, expected $2",
+          table_name_, paimon_arrow_record_batch_holder_->num_columns(),
+          tuple_desc_->slots().size()));
+    }
     DCHECK_EQ(row_count, paimon_arrow_record_batch_holder_->num_rows());
-    /// update allocated offheap memory reported from Jni.
-    /// need to do for each batch since we need to check the
-    /// memory usage hit the limit of mem tracker.
-    OffheapTrackFree();
-    RETURN_IF_ERROR(OffheapTrackAllocation(offheap_consumed_bytes));
-
   } else {
     /// No more batches to fetch.
     paimon_arrow_record_batch_holder_ = nullptr;
-    OffheapTrackFree();
   }
 
   *is_empty_batch = row_count == 0;
-
   return Status::OK();
 }
 
@@ -177,14 +137,13 @@ Status PaimonJniScanNode::GetNextBatch(bool* is_empty_batch) {
 //   2. Rows are added to row_batch from scratch_batch_
 // If at either point unconverted rows remain, they will be converted in the following
 // GetNext call.
-Status PaimonJniScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* eos) {
+Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* eos) {
   SCOPED_TIMER(runtime_profile_->total_time_counter());
   ScopedGetNextEventAdder ea(this, eos);
   RETURN_IF_ERROR(ExecDebugAction(TExecNodePhase::GETNEXT, state));
   RETURN_IF_CANCELLED(state);
   RETURN_IF_ERROR(QueryMaintenance(state));
 
-  /// Return eos if empty splits or reached limit.
   if (splits_empty_ || ReachedLimit()) {
     *eos = true;
     return Status::OK();
@@ -203,7 +162,7 @@ Status PaimonJniScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool
       if (paimon_arrow_record_batch_holder_ == nullptr
           || arrow_batch_row_idx_ >= paimon_arrow_record_batch_holder_->num_rows()) {
         bool is_empty_batch;
-        RETURN_IF_ERROR(GetNextBatch(&is_empty_batch));
+        RETURN_IF_ERROR(GetNextBatch(state, &is_empty_batch));
         if (is_empty_batch) {
           *eos = true;
           return Status::OK();
@@ -256,22 +215,14 @@ Status PaimonJniScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool
   return Status::OK();
 }
 
-void PaimonJniScanNode::Close(RuntimeState* state) {
+void PaimonScanNode::Close(RuntimeState* state) {
   if (is_closed()) return;
-  /// Eagerly release arrow batch before calling
-  /// frontend method close, in case of
-  /// mem leak. leak was observed when query was
-  /// canceled.
-  if (paimon_arrow_record_batch_holder_ != nullptr) {
-    paimon_arrow_record_batch_holder_.reset();
-  }
-  /// 'jni_scanner_' is only created in Open(), and only if there are splits. Close()
+  /// Eagerly release arrow batch before closing the scanner, in case of
+  /// mem leak. Leak was observed when query was canceled.
+  paimon_arrow_record_batch_holder_.reset();
+  /// 'scanner_' is only created in Open(), and only if there are splits. Close()
   /// is also called if Prepare() or Open() failed before that, or Open() was not called.
-  if (jni_scanner_ != nullptr) jni_scanner_->Close(state);
-  OffheapTrackFree();
-  if (arrow_batch_mem_tracker_ != nullptr) {
-    arrow_batch_mem_tracker_->Close();
-  }
+  if (scanner_ != nullptr) scanner_->Close(state);
   if (scratch_batch_ != nullptr) {
     scratch_batch_->ReleaseResources(nullptr);
   }
