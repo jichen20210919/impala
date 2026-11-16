@@ -1,0 +1,3749 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "root_row",
+    "type" : {
+      "type" : "ROW",
+      "fields" : [ {
+        "id" : 76,
+        "name" : "nested_row",
+        "type" : {
+          "type" : "ROW",
+          "fields" : [ {
+            "id" : 25,
+            "name" : "row_of_all",
+            "type" : {
+              "type" : "ROW",
+              "fields" : [ {
+                "id" : 14,
+                "name" : "all_primitives",
+                "type" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 1,
+                    "name" : "bool_value",
+                    "type" : "BOOLEAN"
+                  }, {
+                    "id" : 2,
+                    "name" : "tiny_value",
+                    "type" : "TINYINT"
+                  }, {
+                    "id" : 3,
+                    "name" : "small_value",
+                    "type" : "SMALLINT"
+                  }, {
+                    "id" : 4,
+                    "name" : "int_value",
+                    "type" : "INT"
+                  }, {
+                    "id" : 5,
+                    "name" : "big_value",
+                    "type" : "BIGINT"
+                  }, {
+                    "id" : 6,
+                    "name" : "float_value",
+                    "type" : "FLOAT"
+                  }, {
+                    "id" : 7,
+                    "name" : "double_value",
+                    "type" : "DOUBLE"
+                  }, {
+                    "id" : 8,
+                    "name" : "decimal_value",
+                    "type" : "DECIMAL(10, 2)"
+                  }, {
+                    "id" : 9,
+                    "name" : "char_value",
+                    "type" : "CHAR(10)"
+                  }, {
+                    "id" : 10,
+                    "name" : "varchar_value",
+                    "type" : "VARCHAR(100)"
+                  }, {
+                    "id" : 11,
+                    "name" : "binary_value",
+                    "type" : "BINARY(100)"
+                  }, {
+                    "id" : 12,
+                    "name" : "date_value",
+                    "type" : "DATE"
+                  }, {
+                    "id" : 13,
+                    "name" : "ts_value",
+                    "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                  } ]
+                }
+              }, {
+                "id" : 19,
+                "name" : "complex_array",
+                "type" : {
+                  "type" : "ARRAY",
+                  "element" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 15,
+                      "name" : "arr_bool",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 18,
+                      "name" : "arr_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "VARCHAR(100)",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 16,
+                            "name" : "map_int",
+                            "type" : "INT"
+                          }, {
+                            "id" : 17,
+                            "name" : "map_ts",
+                            "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              }, {
+                "id" : 24,
+                "name" : "complex_map",
+                "type" : {
+                  "type" : "MAP",
+                  "key" : "INT",
+                  "value" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 20,
+                      "name" : "map_row_bool",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 23,
+                      "name" : "map_row_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 21,
+                            "name" : "arr_el_decimal",
+                            "type" : "DECIMAL(10, 2)"
+                          }, {
+                            "id" : 22,
+                            "name" : "arr_el_date",
+                            "type" : "DATE"
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              } ]
+            }
+          }, {
+            "id" : 50,
+            "name" : "array_of_all",
+            "type" : {
+              "type" : "ARRAY",
+              "element" : {
+                "type" : "ROW",
+                "fields" : [ {
+                  "id" : 39,
+                  "name" : "all_primitives",
+                  "type" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 26,
+                      "name" : "bool_value",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 27,
+                      "name" : "tiny_value",
+                      "type" : "TINYINT"
+                    }, {
+                      "id" : 28,
+                      "name" : "small_value",
+                      "type" : "SMALLINT"
+                    }, {
+                      "id" : 29,
+                      "name" : "int_value",
+                      "type" : "INT"
+                    }, {
+                      "id" : 30,
+                      "name" : "big_value",
+                      "type" : "BIGINT"
+                    }, {
+                      "id" : 31,
+                      "name" : "float_value",
+                      "type" : "FLOAT"
+                    }, {
+                      "id" : 32,
+                      "name" : "double_value",
+                      "type" : "DOUBLE"
+                    }, {
+                      "id" : 33,
+                      "name" : "decimal_value",
+                      "type" : "DECIMAL(10, 2)"
+                    }, {
+                      "id" : 34,
+                      "name" : "char_value",
+                      "type" : "CHAR(10)"
+                    }, {
+                      "id" : 35,
+                      "name" : "varchar_value",
+                      "type" : "VARCHAR(100)"
+                    }, {
+                      "id" : 36,
+                      "name" : "binary_value",
+                      "type" : "BINARY(100)"
+                    }, {
+                      "id" : 37,
+                      "name" : "date_value",
+                      "type" : "DATE"
+                    }, {
+                      "id" : 38,
+                      "name" : "ts_value",
+                      "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                    } ]
+                  }
+                }, {
+                  "id" : 44,
+                  "name" : "complex_array",
+                  "type" : {
+                    "type" : "ARRAY",
+                    "element" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 40,
+                        "name" : "arr_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 43,
+                        "name" : "arr_map",
+                        "type" : {
+                          "type" : "MAP",
+                          "key" : "VARCHAR(100)",
+                          "value" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 41,
+                              "name" : "map_int",
+                              "type" : "INT"
+                            }, {
+                              "id" : 42,
+                              "name" : "map_ts",
+                              "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                }, {
+                  "id" : 49,
+                  "name" : "complex_map",
+                  "type" : {
+                    "type" : "MAP",
+                    "key" : "INT",
+                    "value" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 45,
+                        "name" : "map_row_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 48,
+                        "name" : "map_row_array",
+                        "type" : {
+                          "type" : "ARRAY",
+                          "element" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 46,
+                              "name" : "arr_el_decimal",
+                              "type" : "DECIMAL(10, 2)"
+                            }, {
+                              "id" : 47,
+                              "name" : "arr_el_date",
+                              "type" : "DATE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                } ]
+              }
+            }
+          }, {
+            "id" : 75,
+            "name" : "map_of_all",
+            "type" : {
+              "type" : "MAP",
+              "key" : "VARCHAR(100)",
+              "value" : {
+                "type" : "ROW",
+                "fields" : [ {
+                  "id" : 64,
+                  "name" : "all_primitives",
+                  "type" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 51,
+                      "name" : "bool_value",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 52,
+                      "name" : "tiny_value",
+                      "type" : "TINYINT"
+                    }, {
+                      "id" : 53,
+                      "name" : "small_value",
+                      "type" : "SMALLINT"
+                    }, {
+                      "id" : 54,
+                      "name" : "int_value",
+                      "type" : "INT"
+                    }, {
+                      "id" : 55,
+                      "name" : "big_value",
+                      "type" : "BIGINT"
+                    }, {
+                      "id" : 56,
+                      "name" : "float_value",
+                      "type" : "FLOAT"
+                    }, {
+                      "id" : 57,
+                      "name" : "double_value",
+                      "type" : "DOUBLE"
+                    }, {
+                      "id" : 58,
+                      "name" : "decimal_value",
+                      "type" : "DECIMAL(10, 2)"
+                    }, {
+                      "id" : 59,
+                      "name" : "char_value",
+                      "type" : "CHAR(10)"
+                    }, {
+                      "id" : 60,
+                      "name" : "varchar_value",
+                      "type" : "VARCHAR(100)"
+                    }, {
+                      "id" : 61,
+                      "name" : "binary_value",
+                      "type" : "BINARY(100)"
+                    }, {
+                      "id" : 62,
+                      "name" : "date_value",
+                      "type" : "DATE"
+                    }, {
+                      "id" : 63,
+                      "name" : "ts_value",
+                      "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                    } ]
+                  }
+                }, {
+                  "id" : 69,
+                  "name" : "complex_array",
+                  "type" : {
+                    "type" : "ARRAY",
+                    "element" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 65,
+                        "name" : "arr_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 68,
+                        "name" : "arr_map",
+                        "type" : {
+                          "type" : "MAP",
+                          "key" : "VARCHAR(100)",
+                          "value" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 66,
+                              "name" : "map_int",
+                              "type" : "INT"
+                            }, {
+                              "id" : 67,
+                              "name" : "map_ts",
+                              "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                }, {
+                  "id" : 74,
+                  "name" : "complex_map",
+                  "type" : {
+                    "type" : "MAP",
+                    "key" : "INT",
+                    "value" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 70,
+                        "name" : "map_row_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 73,
+                        "name" : "map_row_array",
+                        "type" : {
+                          "type" : "ARRAY",
+                          "element" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 71,
+                              "name" : "arr_el_decimal",
+                              "type" : "DECIMAL(10, 2)"
+                            }, {
+                              "id" : 72,
+                              "name" : "arr_el_date",
+                              "type" : "DATE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                } ]
+              }
+            }
+          } ]
+        }
+      }, {
+        "id" : 152,
+        "name" : "nested_array",
+        "type" : {
+          "type" : "ARRAY",
+          "element" : {
+            "type" : "ROW",
+            "fields" : [ {
+              "id" : 101,
+              "name" : "row_of_all",
+              "type" : {
+                "type" : "ROW",
+                "fields" : [ {
+                  "id" : 90,
+                  "name" : "all_primitives",
+                  "type" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 77,
+                      "name" : "bool_value",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 78,
+                      "name" : "tiny_value",
+                      "type" : "TINYINT"
+                    }, {
+                      "id" : 79,
+                      "name" : "small_value",
+                      "type" : "SMALLINT"
+                    }, {
+                      "id" : 80,
+                      "name" : "int_value",
+                      "type" : "INT"
+                    }, {
+                      "id" : 81,
+                      "name" : "big_value",
+                      "type" : "BIGINT"
+                    }, {
+                      "id" : 82,
+                      "name" : "float_value",
+                      "type" : "FLOAT"
+                    }, {
+                      "id" : 83,
+                      "name" : "double_value",
+                      "type" : "DOUBLE"
+                    }, {
+                      "id" : 84,
+                      "name" : "decimal_value",
+                      "type" : "DECIMAL(10, 2)"
+                    }, {
+                      "id" : 85,
+                      "name" : "char_value",
+                      "type" : "CHAR(10)"
+                    }, {
+                      "id" : 86,
+                      "name" : "varchar_value",
+                      "type" : "VARCHAR(100)"
+                    }, {
+                      "id" : 87,
+                      "name" : "binary_value",
+                      "type" : "BINARY(100)"
+                    }, {
+                      "id" : 88,
+                      "name" : "date_value",
+                      "type" : "DATE"
+                    }, {
+                      "id" : 89,
+                      "name" : "ts_value",
+                      "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                    } ]
+                  }
+                }, {
+                  "id" : 95,
+                  "name" : "complex_array",
+                  "type" : {
+                    "type" : "ARRAY",
+                    "element" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 91,
+                        "name" : "arr_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 94,
+                        "name" : "arr_map",
+                        "type" : {
+                          "type" : "MAP",
+                          "key" : "VARCHAR(100)",
+                          "value" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 92,
+                              "name" : "map_int",
+                              "type" : "INT"
+                            }, {
+                              "id" : 93,
+                              "name" : "map_ts",
+                              "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                }, {
+                  "id" : 100,
+                  "name" : "complex_map",
+                  "type" : {
+                    "type" : "MAP",
+                    "key" : "INT",
+                    "value" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 96,
+                        "name" : "map_row_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 99,
+                        "name" : "map_row_array",
+                        "type" : {
+                          "type" : "ARRAY",
+                          "element" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 97,
+                              "name" : "arr_el_decimal",
+                              "type" : "DECIMAL(10, 2)"
+                            }, {
+                              "id" : 98,
+                              "name" : "arr_el_date",
+                              "type" : "DATE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                } ]
+              }
+            }, {
+              "id" : 126,
+              "name" : "array_of_all",
+              "type" : {
+                "type" : "ARRAY",
+                "element" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 115,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 102,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 103,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 104,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 105,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 106,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 107,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 108,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 109,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 110,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 111,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 112,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 113,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 114,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 120,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 116,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 119,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 117,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 118,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 125,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 121,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 124,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 122,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 123,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            }, {
+              "id" : 151,
+              "name" : "map_of_all",
+              "type" : {
+                "type" : "MAP",
+                "key" : "VARCHAR(100)",
+                "value" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 140,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 127,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 128,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 129,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 130,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 131,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 132,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 133,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 134,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 135,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 136,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 137,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 138,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 139,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 145,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 141,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 144,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 142,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 143,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 150,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 146,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 149,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 147,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 148,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            } ]
+          }
+        }
+      }, {
+        "id" : 228,
+        "name" : "nested_map",
+        "type" : {
+          "type" : "MAP",
+          "key" : "INT",
+          "value" : {
+            "type" : "ROW",
+            "fields" : [ {
+              "id" : 177,
+              "name" : "row_of_all",
+              "type" : {
+                "type" : "ROW",
+                "fields" : [ {
+                  "id" : 166,
+                  "name" : "all_primitives",
+                  "type" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 153,
+                      "name" : "bool_value",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 154,
+                      "name" : "tiny_value",
+                      "type" : "TINYINT"
+                    }, {
+                      "id" : 155,
+                      "name" : "small_value",
+                      "type" : "SMALLINT"
+                    }, {
+                      "id" : 156,
+                      "name" : "int_value",
+                      "type" : "INT"
+                    }, {
+                      "id" : 157,
+                      "name" : "big_value",
+                      "type" : "BIGINT"
+                    }, {
+                      "id" : 158,
+                      "name" : "float_value",
+                      "type" : "FLOAT"
+                    }, {
+                      "id" : 159,
+                      "name" : "double_value",
+                      "type" : "DOUBLE"
+                    }, {
+                      "id" : 160,
+                      "name" : "decimal_value",
+                      "type" : "DECIMAL(10, 2)"
+                    }, {
+                      "id" : 161,
+                      "name" : "char_value",
+                      "type" : "CHAR(10)"
+                    }, {
+                      "id" : 162,
+                      "name" : "varchar_value",
+                      "type" : "VARCHAR(100)"
+                    }, {
+                      "id" : 163,
+                      "name" : "binary_value",
+                      "type" : "BINARY(100)"
+                    }, {
+                      "id" : 164,
+                      "name" : "date_value",
+                      "type" : "DATE"
+                    }, {
+                      "id" : 165,
+                      "name" : "ts_value",
+                      "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                    } ]
+                  }
+                }, {
+                  "id" : 171,
+                  "name" : "complex_array",
+                  "type" : {
+                    "type" : "ARRAY",
+                    "element" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 167,
+                        "name" : "arr_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 170,
+                        "name" : "arr_map",
+                        "type" : {
+                          "type" : "MAP",
+                          "key" : "VARCHAR(100)",
+                          "value" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 168,
+                              "name" : "map_int",
+                              "type" : "INT"
+                            }, {
+                              "id" : 169,
+                              "name" : "map_ts",
+                              "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                }, {
+                  "id" : 176,
+                  "name" : "complex_map",
+                  "type" : {
+                    "type" : "MAP",
+                    "key" : "INT",
+                    "value" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 172,
+                        "name" : "map_row_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 175,
+                        "name" : "map_row_array",
+                        "type" : {
+                          "type" : "ARRAY",
+                          "element" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 173,
+                              "name" : "arr_el_decimal",
+                              "type" : "DECIMAL(10, 2)"
+                            }, {
+                              "id" : 174,
+                              "name" : "arr_el_date",
+                              "type" : "DATE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                } ]
+              }
+            }, {
+              "id" : 202,
+              "name" : "array_of_all",
+              "type" : {
+                "type" : "ARRAY",
+                "element" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 191,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 178,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 179,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 180,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 181,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 182,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 183,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 184,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 185,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 186,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 187,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 188,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 189,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 190,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 196,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 192,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 195,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 193,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 194,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 201,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 197,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 200,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 198,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 199,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            }, {
+              "id" : 227,
+              "name" : "map_of_all",
+              "type" : {
+                "type" : "MAP",
+                "key" : "VARCHAR(100)",
+                "value" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 216,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 203,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 204,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 205,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 206,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 207,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 208,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 209,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 210,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 211,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 212,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 213,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 214,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 215,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 221,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 217,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 220,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 218,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 219,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 226,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 222,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 225,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 223,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 224,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            } ]
+          }
+        }
+      } ]
+    }
+  }, {
+    "id" : 229,
+    "name" : "root_array",
+    "type" : {
+      "type" : "ARRAY",
+      "element" : {
+        "type" : "ROW",
+        "fields" : [ {
+          "id" : 305,
+          "name" : "nested_row",
+          "type" : {
+            "type" : "ROW",
+            "fields" : [ {
+              "id" : 254,
+              "name" : "row_of_all",
+              "type" : {
+                "type" : "ROW",
+                "fields" : [ {
+                  "id" : 243,
+                  "name" : "all_primitives",
+                  "type" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 230,
+                      "name" : "bool_value",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 231,
+                      "name" : "tiny_value",
+                      "type" : "TINYINT"
+                    }, {
+                      "id" : 232,
+                      "name" : "small_value",
+                      "type" : "SMALLINT"
+                    }, {
+                      "id" : 233,
+                      "name" : "int_value",
+                      "type" : "INT"
+                    }, {
+                      "id" : 234,
+                      "name" : "big_value",
+                      "type" : "BIGINT"
+                    }, {
+                      "id" : 235,
+                      "name" : "float_value",
+                      "type" : "FLOAT"
+                    }, {
+                      "id" : 236,
+                      "name" : "double_value",
+                      "type" : "DOUBLE"
+                    }, {
+                      "id" : 237,
+                      "name" : "decimal_value",
+                      "type" : "DECIMAL(10, 2)"
+                    }, {
+                      "id" : 238,
+                      "name" : "char_value",
+                      "type" : "CHAR(10)"
+                    }, {
+                      "id" : 239,
+                      "name" : "varchar_value",
+                      "type" : "VARCHAR(100)"
+                    }, {
+                      "id" : 240,
+                      "name" : "binary_value",
+                      "type" : "BINARY(100)"
+                    }, {
+                      "id" : 241,
+                      "name" : "date_value",
+                      "type" : "DATE"
+                    }, {
+                      "id" : 242,
+                      "name" : "ts_value",
+                      "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                    } ]
+                  }
+                }, {
+                  "id" : 248,
+                  "name" : "complex_array",
+                  "type" : {
+                    "type" : "ARRAY",
+                    "element" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 244,
+                        "name" : "arr_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 247,
+                        "name" : "arr_map",
+                        "type" : {
+                          "type" : "MAP",
+                          "key" : "VARCHAR(100)",
+                          "value" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 245,
+                              "name" : "map_int",
+                              "type" : "INT"
+                            }, {
+                              "id" : 246,
+                              "name" : "map_ts",
+                              "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                }, {
+                  "id" : 253,
+                  "name" : "complex_map",
+                  "type" : {
+                    "type" : "MAP",
+                    "key" : "INT",
+                    "value" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 249,
+                        "name" : "map_row_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 252,
+                        "name" : "map_row_array",
+                        "type" : {
+                          "type" : "ARRAY",
+                          "element" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 250,
+                              "name" : "arr_el_decimal",
+                              "type" : "DECIMAL(10, 2)"
+                            }, {
+                              "id" : 251,
+                              "name" : "arr_el_date",
+                              "type" : "DATE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                } ]
+              }
+            }, {
+              "id" : 279,
+              "name" : "array_of_all",
+              "type" : {
+                "type" : "ARRAY",
+                "element" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 268,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 255,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 256,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 257,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 258,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 259,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 260,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 261,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 262,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 263,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 264,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 265,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 266,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 267,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 273,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 269,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 272,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 270,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 271,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 278,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 274,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 277,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 275,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 276,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            }, {
+              "id" : 304,
+              "name" : "map_of_all",
+              "type" : {
+                "type" : "MAP",
+                "key" : "VARCHAR(100)",
+                "value" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 293,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 280,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 281,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 282,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 283,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 284,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 285,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 286,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 287,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 288,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 289,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 290,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 291,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 292,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 298,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 294,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 297,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 295,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 296,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 303,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 299,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 302,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 300,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 301,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            } ]
+          }
+        }, {
+          "id" : 381,
+          "name" : "nested_array",
+          "type" : {
+            "type" : "ARRAY",
+            "element" : {
+              "type" : "ROW",
+              "fields" : [ {
+                "id" : 330,
+                "name" : "row_of_all",
+                "type" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 319,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 306,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 307,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 308,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 309,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 310,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 311,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 312,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 313,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 314,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 315,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 316,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 317,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 318,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 324,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 320,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 323,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 321,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 322,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 329,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 325,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 328,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 326,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 327,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }, {
+                "id" : 355,
+                "name" : "array_of_all",
+                "type" : {
+                  "type" : "ARRAY",
+                  "element" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 344,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 331,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 332,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 333,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 334,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 335,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 336,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 337,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 338,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 339,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 340,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 341,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 342,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 343,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 349,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 345,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 348,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 346,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 347,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 354,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 350,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 353,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 351,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 352,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              }, {
+                "id" : 380,
+                "name" : "map_of_all",
+                "type" : {
+                  "type" : "MAP",
+                  "key" : "VARCHAR(100)",
+                  "value" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 369,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 356,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 357,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 358,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 359,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 360,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 361,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 362,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 363,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 364,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 365,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 366,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 367,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 368,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 374,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 370,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 373,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 371,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 372,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 379,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 375,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 378,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 376,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 377,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              } ]
+            }
+          }
+        }, {
+          "id" : 457,
+          "name" : "nested_map",
+          "type" : {
+            "type" : "MAP",
+            "key" : "INT",
+            "value" : {
+              "type" : "ROW",
+              "fields" : [ {
+                "id" : 406,
+                "name" : "row_of_all",
+                "type" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 395,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 382,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 383,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 384,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 385,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 386,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 387,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 388,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 389,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 390,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 391,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 392,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 393,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 394,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 400,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 396,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 399,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 397,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 398,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 405,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 401,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 404,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 402,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 403,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }, {
+                "id" : 431,
+                "name" : "array_of_all",
+                "type" : {
+                  "type" : "ARRAY",
+                  "element" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 420,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 407,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 408,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 409,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 410,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 411,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 412,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 413,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 414,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 415,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 416,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 417,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 418,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 419,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 425,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 421,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 424,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 422,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 423,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 430,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 426,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 429,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 427,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 428,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              }, {
+                "id" : 456,
+                "name" : "map_of_all",
+                "type" : {
+                  "type" : "MAP",
+                  "key" : "VARCHAR(100)",
+                  "value" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 445,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 432,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 433,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 434,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 435,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 436,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 437,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 438,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 439,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 440,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 441,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 442,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 443,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 444,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 450,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 446,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 449,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 447,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 448,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 455,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 451,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 454,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 452,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 453,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              } ]
+            }
+          }
+        } ]
+      }
+    }
+  }, {
+    "id" : 458,
+    "name" : "root_map",
+    "type" : {
+      "type" : "MAP",
+      "key" : "VARCHAR(100)",
+      "value" : {
+        "type" : "ROW",
+        "fields" : [ {
+          "id" : 534,
+          "name" : "nested_row",
+          "type" : {
+            "type" : "ROW",
+            "fields" : [ {
+              "id" : 483,
+              "name" : "row_of_all",
+              "type" : {
+                "type" : "ROW",
+                "fields" : [ {
+                  "id" : 472,
+                  "name" : "all_primitives",
+                  "type" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 459,
+                      "name" : "bool_value",
+                      "type" : "BOOLEAN"
+                    }, {
+                      "id" : 460,
+                      "name" : "tiny_value",
+                      "type" : "TINYINT"
+                    }, {
+                      "id" : 461,
+                      "name" : "small_value",
+                      "type" : "SMALLINT"
+                    }, {
+                      "id" : 462,
+                      "name" : "int_value",
+                      "type" : "INT"
+                    }, {
+                      "id" : 463,
+                      "name" : "big_value",
+                      "type" : "BIGINT"
+                    }, {
+                      "id" : 464,
+                      "name" : "float_value",
+                      "type" : "FLOAT"
+                    }, {
+                      "id" : 465,
+                      "name" : "double_value",
+                      "type" : "DOUBLE"
+                    }, {
+                      "id" : 466,
+                      "name" : "decimal_value",
+                      "type" : "DECIMAL(10, 2)"
+                    }, {
+                      "id" : 467,
+                      "name" : "char_value",
+                      "type" : "CHAR(10)"
+                    }, {
+                      "id" : 468,
+                      "name" : "varchar_value",
+                      "type" : "VARCHAR(100)"
+                    }, {
+                      "id" : 469,
+                      "name" : "binary_value",
+                      "type" : "BINARY(100)"
+                    }, {
+                      "id" : 470,
+                      "name" : "date_value",
+                      "type" : "DATE"
+                    }, {
+                      "id" : 471,
+                      "name" : "ts_value",
+                      "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                    } ]
+                  }
+                }, {
+                  "id" : 477,
+                  "name" : "complex_array",
+                  "type" : {
+                    "type" : "ARRAY",
+                    "element" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 473,
+                        "name" : "arr_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 476,
+                        "name" : "arr_map",
+                        "type" : {
+                          "type" : "MAP",
+                          "key" : "VARCHAR(100)",
+                          "value" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 474,
+                              "name" : "map_int",
+                              "type" : "INT"
+                            }, {
+                              "id" : 475,
+                              "name" : "map_ts",
+                              "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                }, {
+                  "id" : 482,
+                  "name" : "complex_map",
+                  "type" : {
+                    "type" : "MAP",
+                    "key" : "INT",
+                    "value" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 478,
+                        "name" : "map_row_bool",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 481,
+                        "name" : "map_row_array",
+                        "type" : {
+                          "type" : "ARRAY",
+                          "element" : {
+                            "type" : "ROW",
+                            "fields" : [ {
+                              "id" : 479,
+                              "name" : "arr_el_decimal",
+                              "type" : "DECIMAL(10, 2)"
+                            }, {
+                              "id" : 480,
+                              "name" : "arr_el_date",
+                              "type" : "DATE"
+                            } ]
+                          }
+                        }
+                      } ]
+                    }
+                  }
+                } ]
+              }
+            }, {
+              "id" : 508,
+              "name" : "array_of_all",
+              "type" : {
+                "type" : "ARRAY",
+                "element" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 497,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 484,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 485,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 486,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 487,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 488,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 489,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 490,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 491,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 492,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 493,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 494,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 495,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 496,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 502,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 498,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 501,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 499,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 500,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 507,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 503,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 506,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 504,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 505,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            }, {
+              "id" : 533,
+              "name" : "map_of_all",
+              "type" : {
+                "type" : "MAP",
+                "key" : "VARCHAR(100)",
+                "value" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 522,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 509,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 510,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 511,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 512,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 513,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 514,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 515,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 516,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 517,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 518,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 519,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 520,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 521,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 527,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 523,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 526,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 524,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 525,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 532,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 528,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 531,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 529,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 530,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }
+            } ]
+          }
+        }, {
+          "id" : 610,
+          "name" : "nested_array",
+          "type" : {
+            "type" : "ARRAY",
+            "element" : {
+              "type" : "ROW",
+              "fields" : [ {
+                "id" : 559,
+                "name" : "row_of_all",
+                "type" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 548,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 535,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 536,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 537,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 538,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 539,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 540,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 541,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 542,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 543,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 544,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 545,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 546,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 547,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 553,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 549,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 552,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 550,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 551,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 558,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 554,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 557,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 555,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 556,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }, {
+                "id" : 584,
+                "name" : "array_of_all",
+                "type" : {
+                  "type" : "ARRAY",
+                  "element" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 573,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 560,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 561,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 562,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 563,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 564,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 565,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 566,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 567,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 568,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 569,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 570,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 571,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 572,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 578,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 574,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 577,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 575,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 576,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 583,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 579,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 582,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 580,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 581,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              }, {
+                "id" : 609,
+                "name" : "map_of_all",
+                "type" : {
+                  "type" : "MAP",
+                  "key" : "VARCHAR(100)",
+                  "value" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 598,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 585,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 586,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 587,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 588,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 589,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 590,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 591,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 592,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 593,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 594,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 595,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 596,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 597,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 603,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 599,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 602,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 600,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 601,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 608,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 604,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 607,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 605,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 606,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              } ]
+            }
+          }
+        }, {
+          "id" : 686,
+          "name" : "nested_map",
+          "type" : {
+            "type" : "MAP",
+            "key" : "INT",
+            "value" : {
+              "type" : "ROW",
+              "fields" : [ {
+                "id" : 635,
+                "name" : "row_of_all",
+                "type" : {
+                  "type" : "ROW",
+                  "fields" : [ {
+                    "id" : 624,
+                    "name" : "all_primitives",
+                    "type" : {
+                      "type" : "ROW",
+                      "fields" : [ {
+                        "id" : 611,
+                        "name" : "bool_value",
+                        "type" : "BOOLEAN"
+                      }, {
+                        "id" : 612,
+                        "name" : "tiny_value",
+                        "type" : "TINYINT"
+                      }, {
+                        "id" : 613,
+                        "name" : "small_value",
+                        "type" : "SMALLINT"
+                      }, {
+                        "id" : 614,
+                        "name" : "int_value",
+                        "type" : "INT"
+                      }, {
+                        "id" : 615,
+                        "name" : "big_value",
+                        "type" : "BIGINT"
+                      }, {
+                        "id" : 616,
+                        "name" : "float_value",
+                        "type" : "FLOAT"
+                      }, {
+                        "id" : 617,
+                        "name" : "double_value",
+                        "type" : "DOUBLE"
+                      }, {
+                        "id" : 618,
+                        "name" : "decimal_value",
+                        "type" : "DECIMAL(10, 2)"
+                      }, {
+                        "id" : 619,
+                        "name" : "char_value",
+                        "type" : "CHAR(10)"
+                      }, {
+                        "id" : 620,
+                        "name" : "varchar_value",
+                        "type" : "VARCHAR(100)"
+                      }, {
+                        "id" : 621,
+                        "name" : "binary_value",
+                        "type" : "BINARY(100)"
+                      }, {
+                        "id" : 622,
+                        "name" : "date_value",
+                        "type" : "DATE"
+                      }, {
+                        "id" : 623,
+                        "name" : "ts_value",
+                        "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                      } ]
+                    }
+                  }, {
+                    "id" : 629,
+                    "name" : "complex_array",
+                    "type" : {
+                      "type" : "ARRAY",
+                      "element" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 625,
+                          "name" : "arr_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 628,
+                          "name" : "arr_map",
+                          "type" : {
+                            "type" : "MAP",
+                            "key" : "VARCHAR(100)",
+                            "value" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 626,
+                                "name" : "map_int",
+                                "type" : "INT"
+                              }, {
+                                "id" : 627,
+                                "name" : "map_ts",
+                                "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  }, {
+                    "id" : 634,
+                    "name" : "complex_map",
+                    "type" : {
+                      "type" : "MAP",
+                      "key" : "INT",
+                      "value" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 630,
+                          "name" : "map_row_bool",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 633,
+                          "name" : "map_row_array",
+                          "type" : {
+                            "type" : "ARRAY",
+                            "element" : {
+                              "type" : "ROW",
+                              "fields" : [ {
+                                "id" : 631,
+                                "name" : "arr_el_decimal",
+                                "type" : "DECIMAL(10, 2)"
+                              }, {
+                                "id" : 632,
+                                "name" : "arr_el_date",
+                                "type" : "DATE"
+                              } ]
+                            }
+                          }
+                        } ]
+                      }
+                    }
+                  } ]
+                }
+              }, {
+                "id" : 660,
+                "name" : "array_of_all",
+                "type" : {
+                  "type" : "ARRAY",
+                  "element" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 649,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 636,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 637,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 638,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 639,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 640,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 641,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 642,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 643,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 644,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 645,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 646,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 647,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 648,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 654,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 650,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 653,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 651,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 652,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 659,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 655,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 658,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 656,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 657,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              }, {
+                "id" : 685,
+                "name" : "map_of_all",
+                "type" : {
+                  "type" : "MAP",
+                  "key" : "VARCHAR(100)",
+                  "value" : {
+                    "type" : "ROW",
+                    "fields" : [ {
+                      "id" : 674,
+                      "name" : "all_primitives",
+                      "type" : {
+                        "type" : "ROW",
+                        "fields" : [ {
+                          "id" : 661,
+                          "name" : "bool_value",
+                          "type" : "BOOLEAN"
+                        }, {
+                          "id" : 662,
+                          "name" : "tiny_value",
+                          "type" : "TINYINT"
+                        }, {
+                          "id" : 663,
+                          "name" : "small_value",
+                          "type" : "SMALLINT"
+                        }, {
+                          "id" : 664,
+                          "name" : "int_value",
+                          "type" : "INT"
+                        }, {
+                          "id" : 665,
+                          "name" : "big_value",
+                          "type" : "BIGINT"
+                        }, {
+                          "id" : 666,
+                          "name" : "float_value",
+                          "type" : "FLOAT"
+                        }, {
+                          "id" : 667,
+                          "name" : "double_value",
+                          "type" : "DOUBLE"
+                        }, {
+                          "id" : 668,
+                          "name" : "decimal_value",
+                          "type" : "DECIMAL(10, 2)"
+                        }, {
+                          "id" : 669,
+                          "name" : "char_value",
+                          "type" : "CHAR(10)"
+                        }, {
+                          "id" : 670,
+                          "name" : "varchar_value",
+                          "type" : "VARCHAR(100)"
+                        }, {
+                          "id" : 671,
+                          "name" : "binary_value",
+                          "type" : "BINARY(100)"
+                        }, {
+                          "id" : 672,
+                          "name" : "date_value",
+                          "type" : "DATE"
+                        }, {
+                          "id" : 673,
+                          "name" : "ts_value",
+                          "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                        } ]
+                      }
+                    }, {
+                      "id" : 679,
+                      "name" : "complex_array",
+                      "type" : {
+                        "type" : "ARRAY",
+                        "element" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 675,
+                            "name" : "arr_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 678,
+                            "name" : "arr_map",
+                            "type" : {
+                              "type" : "MAP",
+                              "key" : "VARCHAR(100)",
+                              "value" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 676,
+                                  "name" : "map_int",
+                                  "type" : "INT"
+                                }, {
+                                  "id" : 677,
+                                  "name" : "map_ts",
+                                  "type" : "TIMESTAMP(6) WITH LOCAL TIME ZONE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    }, {
+                      "id" : 684,
+                      "name" : "complex_map",
+                      "type" : {
+                        "type" : "MAP",
+                        "key" : "INT",
+                        "value" : {
+                          "type" : "ROW",
+                          "fields" : [ {
+                            "id" : 680,
+                            "name" : "map_row_bool",
+                            "type" : "BOOLEAN"
+                          }, {
+                            "id" : 683,
+                            "name" : "map_row_array",
+                            "type" : {
+                              "type" : "ARRAY",
+                              "element" : {
+                                "type" : "ROW",
+                                "fields" : [ {
+                                  "id" : 681,
+                                  "name" : "arr_el_decimal",
+                                  "type" : "DECIMAL(10, 2)"
+                                }, {
+                                  "id" : 682,
+                                  "name" : "arr_el_date",
+                                  "type" : "DATE"
+                                } ]
+                              }
+                            }
+                          } ]
+                        }
+                      }
+                    } ]
+                  }
+                }
+              } ]
+            }
+          }
+        } ]
+      }
+    }
+  } ],
+  "highestFieldId" : 686,
+  "partitionKeys" : [ ],
+  "primaryKeys" : [ ],
+  "options" : { },
+  "timeMillis" : 1755411033807
+}

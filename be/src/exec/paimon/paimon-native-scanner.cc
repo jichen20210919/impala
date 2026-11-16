@@ -169,16 +169,10 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
 
   std::shared_ptr<paimon::Predicate> predicate;
   if (setting.__isset.predicate) {
-    std::vector<std::string> read_field_names;
-    read_field_names.reserve(tuple_desc_->slots().size());
-    for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
-      read_field_names.push_back(
-          tuple_desc_->table_desc()->GetColumnDesc(slot_desc).name());
-    }
     // The predicate only reduces the amount of data read, so a malformed tree is
     // not worth failing the scan for.
     Status convert_status = PaimonPredicateConverter::Convert(
-        setting.predicate, read_field_names, &predicate);
+        setting.predicate, project_field_names_, &predicate);
     if (!convert_status.ok()) {
       LOG(WARNING) << "Ignoring pushed predicate for Paimon table " << table_name_
                    << ": " << convert_status.GetDetail();
@@ -286,12 +280,13 @@ Status PaimonNativeScanner::NormalizeBatch(
     *batch = remove_result.ValueUnsafe();
   }
   // With no materialized slots (e.g. count(*)) only the row count is used, and
-  // paimon-cpp returns all columns for an empty projection.
+  // paimon-cpp returns all columns for an empty projection. Nested slots share a
+  // top-level column, so the batch has one column per distinct top-level column.
   if (!tuple_desc_->slots().empty()
-      && (*batch)->num_columns() != tuple_desc_->slots().size()) {
+      && (*batch)->num_columns() != project_field_ids_.size()) {
     return Status(strings::Substitute("Paimon batch for table $0 has $1 columns, "
         "expected $2", table_name_, (*batch)->num_columns(),
-        tuple_desc_->slots().size()));
+        project_field_ids_.size()));
   }
   return Status::OK();
 }
