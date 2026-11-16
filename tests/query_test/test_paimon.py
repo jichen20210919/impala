@@ -107,6 +107,10 @@ class TestPaimonScan(ImpalaTestSuite):
       assert (re.search(r"- PaimonJniSplits: [1-9]", profile)
           or re.search(r"- PaimonJniRows: [1-9]", profile))
 
+  def test_paimon_complex_types(self, vector):
+    """STRUCT, ARRAY and MAP columns, nested fields and unnesting."""
+    self.run_test_case('QueryTest/paimon-complex-types', vector)
+
   @pytest.mark.execute_serially
   def test_paimon_mem_limit(self, vector):
     """A scan that exceeds the memory limit fails cleanly. alltypes_paimon has a

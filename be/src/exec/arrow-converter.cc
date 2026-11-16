@@ -17,6 +17,8 @@
 
 #include "exec/arrow-converter.h"
 
+#include <unordered_map>
+
 #include <arrow/api.h>
 #include <arrow/array/array_base.h>
 #include <arrow/array/array_binary.h>
@@ -730,8 +732,47 @@ Status ArrowConverter::ConvertArrowArrayToRawValues(const arrow::Array* array,
   return Status::OK();
 }
 
+namespace {
+
+/// Returns the field reached from 'array' by following the struct field indexes
+/// path[begin:]. A row of the result is null if the row of the field or of any struct
+/// containing it is null.
+Status GetNestedArray(const std::shared_ptr<arrow::Array>& array,
+    const SchemaPath& path, int begin, std::shared_ptr<arrow::Array>* result) {
+  std::shared_ptr<arrow::Array> current = array;
+  for (int i = begin; i < path.size(); ++i) {
+    if (current->type_id() != arrow::Type::STRUCT
+        || path[i] >= current->type()->num_fields()) {
+      return Status(Substitute(
+          "Failed to read nested Arrow field: path index $0 out of range for type $1",
+          path[i], current->type()->ToString()));
+    }
+    arrow::Result<std::shared_ptr<arrow::Array>> field =
+        static_cast<const arrow::StructArray&>(*current).GetFlattenedField(path[i]);
+    if (!field.ok()) {
+      return Status(Substitute("Failed to read nested Arrow field: $0",
+          field.status().ToString()));
+    }
+    current = std::move(field).ValueOrDie();
+  }
+  *result = std::move(current);
+  return Status::OK();
+}
+
+} // namespace
+
 ArrowToTupleConverter::ArrowToTupleConverter(const TupleDescriptor* tuple_desc) :
     tuple_desc_(tuple_desc) {
+  DCHECK(tuple_desc != nullptr);
+  std::unordered_map<int, int> col_to_column;
+  const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
+  for (int i = 0; i < slots.size(); ++i) {
+    // Slots without a path (unit tests) map one-to-one onto batch columns.
+    const int col_key = slots[i]->col_path().empty() ? i : slots[i]->col_path()[0];
+    auto it = col_to_column.emplace(col_key, num_columns_).first;
+    if (it->second == num_columns_) ++num_columns_;
+    slot_columns_.push_back(it->second);
+  }
 }
 
 ArrowToTupleConverter::~ArrowToTupleConverter() = default;
@@ -741,6 +782,10 @@ Status ArrowToTupleConverter::Init(RuntimeState* state) {
   state_ = state;
   slot_writers_.reserve(tuple_desc_->slots().size());
   for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
+    if (slot_desc->type().IsComplexType()) {
+      slot_writers_.emplace_back();
+      continue;
+    }
     std::unique_ptr<SlotWriter> writer;
     RETURN_IF_ERROR(CreateSlotWriter(slot_desc, slot_desc->type(), state, &writer));
     slot_writers_.push_back(std::move(writer));
@@ -759,26 +804,219 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
   DCHECK_LE(0, start_row_idx);
   DCHECK_LE(start_row_idx, end_row_idx);
   DCHECK_LE(end_row_idx, record_batch.num_rows());
-  int num_slots = slot_writers_.size();
+  const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
   // Empty projection (e.g. COUNT(*)) only needs the row count. Some readers
   // still return data columns for an empty projection; ignore those columns.
-  if (UNLIKELY(num_slots != 0 && record_batch.num_columns() != num_slots)) {
+  if (!slots.empty() && UNLIKELY(record_batch.num_columns() != num_columns_)) {
     return Status(Substitute("Arrow record batch has $0 columns, expected $1.",
-        record_batch.num_columns(), num_slots));
+        record_batch.num_columns(), num_columns_));
   }
   int tuple_size = tuple_desc_->byte_size();
   int num_rows = end_row_idx - start_row_idx;
   // Clear tuple memory to null. This unsets all null flags, when encountering a non-null
   // value in a slot, the flag doesn't have to be cleared.
   memset(tuple_mem, 0, num_rows * tuple_size);
-  for (int col = 0; col < num_slots; ++col) {
-    std::shared_ptr<arrow::Array> arr = record_batch.column(col);
-    SlotWriter* writer = slot_writers_[col].get();
-    RETURN_IF_ERROR(writer->SetArray(arr.get()));
+  for (int i = 0; i < slots.size(); ++i) {
+    std::shared_ptr<arrow::Array> array;
+    RETURN_IF_ERROR(GetNestedArray(
+        record_batch.column(slot_columns_[i]), slots[i]->col_path(), 1, &array));
+    if (slots[i]->type().IsComplexType()) {
+      RETURN_IF_ERROR(WriteSlot(
+          *array, *slots[i], start_row_idx, num_rows, tuple_mem, tuple_size, mem_pool));
+      continue;
+    }
+    SlotWriter* writer = slot_writers_[i].get();
+    DCHECK(writer != nullptr);
+    RETURN_IF_ERROR(writer->SetArray(array.get()));
     RETURN_IF_ERROR(writer->WriteSlotBatch(
         tuple_mem, tuple_size, start_row_idx, end_row_idx, mem_pool, state_));
   }
+  return Status::OK();
+}
 
+Status ArrowToTupleConverter::WriteSlot(const arrow::Array& array,
+    const SlotDescriptor& slot_desc, int64_t start_row, int num_rows,
+    uint8_t* tuple_mem, int tuple_size, MemPool* pool) {
+  switch (slot_desc.type().type) {
+    case TYPE_STRUCT:
+      if (UNLIKELY(array.type_id() != arrow::Type::STRUCT)) {
+        return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+      }
+      return WriteStructSlot(
+          array, slot_desc, start_row, num_rows, tuple_mem, tuple_size, pool);
+    case TYPE_ARRAY:
+      if (array.type_id() == arrow::Type::LARGE_LIST) {
+        return WriteCollectionSlot<arrow::LargeListArray>(
+            array, slot_desc, start_row, num_rows, tuple_mem, tuple_size, pool);
+      }
+      if (UNLIKELY(array.type_id() != arrow::Type::LIST)) {
+        return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+      }
+      return WriteCollectionSlot<arrow::ListArray>(
+          array, slot_desc, start_row, num_rows, tuple_mem, tuple_size, pool);
+    case TYPE_MAP:
+      if (UNLIKELY(array.type_id() != arrow::Type::MAP)) {
+        return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+      }
+      return WriteCollectionSlot<arrow::MapArray>(
+          array, slot_desc, start_row, num_rows, tuple_mem, tuple_size, pool);
+    default:
+      return WriteScalarSlot(
+          array, slot_desc, start_row, num_rows, tuple_mem, tuple_size, pool);
+  }
+}
+
+Status ArrowToTupleConverter::WriteScalarSlot(const arrow::Array& array,
+    const SlotDescriptor& slot_desc, int64_t start_row, int num_rows,
+    uint8_t* tuple_mem, int tuple_size, MemPool* pool) {
+  std::unique_ptr<SlotWriter> writer;
+  RETURN_IF_ERROR(CreateSlotWriter(&slot_desc, slot_desc.type(), state_, &writer));
+  RETURN_IF_ERROR(writer->SetArray(&array));
+  return writer->WriteSlotBatch(
+      tuple_mem, tuple_size, start_row, start_row + num_rows, pool, state_);
+}
+
+Status ArrowToTupleConverter::WriteStructSlot(const arrow::Array& array,
+    const SlotDescriptor& slot_desc, int64_t start_row, int num_rows,
+    uint8_t* tuple_mem, int tuple_size, MemPool* pool) {
+  DCHECK_EQ(array.type_id(), arrow::Type::STRUCT);
+  if (array.null_count() > 0) {
+    if (UNLIKELY(!slot_desc.is_nullable())) {
+      return Status("Arrow array contains null values for a non-nullable slot.");
+    }
+    const NullIndicatorOffset& null_offset = slot_desc.null_indicator_offset();
+    for (int i = 0; i < num_rows; ++i) {
+      if (array.IsNull(start_row + i)) {
+        reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size)->SetNull(null_offset);
+      }
+    }
+  }
+  const TupleDescriptor* children_desc = slot_desc.children_tuple_descriptor();
+  DCHECK(children_desc != nullptr);
+  // The fields of the struct are stored in the tuple of the struct. A field is null
+  // where the struct is null, since GetNestedArray() merges the null rows.
+  const std::shared_ptr<arrow::Array> struct_array = arrow::MakeArray(array.data());
+  const vector<SlotDescriptor*>& children = children_desc->slots();
+  const int path_begin = slot_desc.col_path().size();
+  // Pathless descriptors (unit tests) map fields by slot order and require the same
+  // number of Arrow fields. Path-based descriptors may project a subset of fields.
+  const bool pathless = children.empty()
+      || children[0]->col_path().size() <= path_begin;
+  if (pathless
+      && UNLIKELY(struct_array->type()->num_fields() != children.size())) {
+    return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+  }
+  for (int child_idx = 0; child_idx < children.size(); ++child_idx) {
+    const SlotDescriptor* child = children[child_idx];
+    std::shared_ptr<arrow::Array> field;
+    if (child->col_path().size() > path_begin) {
+      RETURN_IF_ERROR(
+          GetNestedArray(struct_array, child->col_path(), path_begin, &field));
+    } else {
+      // Unit-test descriptors have empty paths; select Arrow fields by slot order.
+      if (struct_array->type_id() != arrow::Type::STRUCT
+          || child_idx >= struct_array->type()->num_fields()) {
+        return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+      }
+      arrow::Result<std::shared_ptr<arrow::Array>> arrow_field =
+          static_cast<const arrow::StructArray&>(*struct_array)
+              .GetFlattenedField(child_idx);
+      if (!arrow_field.ok()) {
+        return Status(ERROR_ARROW_IMPALA_TYPE_MISMATCH);
+      }
+      field = std::move(arrow_field).ValueOrDie();
+    }
+    RETURN_IF_ERROR(
+        WriteSlot(*field, *child, start_row, num_rows, tuple_mem, tuple_size, pool));
+  }
+  return Status::OK();
+}
+
+template <typename ListArrayT>
+Status ArrowToTupleConverter::WriteCollectionSlot(const arrow::Array& array,
+    const SlotDescriptor& slot_desc, int64_t start_row, int num_rows,
+    uint8_t* tuple_mem, int tuple_size, MemPool* pool) {
+  const auto& list_array = static_cast<const ListArrayT&>(array);
+  const TupleDescriptor* item_desc = slot_desc.children_tuple_descriptor();
+  DCHECK(item_desc != nullptr);
+  const int item_size = item_desc->byte_size();
+  // The items of all rows are adjacent in the child arrays, so they are written into
+  // one buffer of item tuples.
+  const int64_t first_item = list_array.value_offset(start_row);
+  const int64_t num_items = list_array.value_offset(start_row + num_rows) - first_item;
+  uint8_t* items = nullptr;
+  if (num_items > 0 && item_size > 0) {
+    const int64_t buffer_size = num_items * item_size;
+    items = pool->TryAllocate(buffer_size);
+    if (UNLIKELY(items == nullptr)) {
+      string details = Substitute(
+          "Failed to allocate $0 bytes for Arrow collection items.", buffer_size);
+      return pool->mem_tracker()->MemLimitExceeded(nullptr, details, buffer_size);
+    }
+    memset(items, 0, buffer_size);
+  }
+
+  const NullIndicatorOffset& null_offset = slot_desc.null_indicator_offset();
+  const int slot_offset = slot_desc.tuple_offset();
+  for (int i = 0; i < num_rows; ++i) {
+    Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+    const int64_t row = start_row + i;
+    if (list_array.IsNull(row)) {
+      if (UNLIKELY(!slot_desc.is_nullable())) {
+        return Status("Arrow array contains null values for a non-nullable slot.");
+      }
+      tuple->SetNull(null_offset);
+      continue;
+    }
+    CollectionValue* value =
+        reinterpret_cast<CollectionValue*>(tuple->GetSlot(slot_offset));
+    value->num_tuples = list_array.value_length(row);
+    if (items != nullptr) {
+      value->ptr = items + (list_array.value_offset(row) - first_item) * item_size;
+    }
+  }
+  if (items == nullptr) return Status::OK();
+
+  // Item slots are the item or 'pos' of an array, or the key or value of a map,
+  // possibly followed by a path to a field of a struct. Unit-test descriptors from
+  // DescriptorTableBuilder have empty paths; use slot order then.
+  const int item_path_idx = slot_desc.col_path().size();
+  const vector<SlotDescriptor*>& item_slots = item_desc->slots();
+  for (int item_slot_idx = 0; item_slot_idx < item_slots.size(); ++item_slot_idx) {
+    const SlotDescriptor* item_slot = item_slots[item_slot_idx];
+    const SchemaPath& path = item_slot->col_path();
+    std::shared_ptr<arrow::Array> child;
+    if (slot_desc.type().IsMapType()) {
+      const auto& map_array = static_cast<const arrow::MapArray&>(array);
+      const bool is_key = path.size() > item_path_idx ?
+          path[item_path_idx] == SchemaPathConstants::MAP_KEY : item_slot_idx == 0;
+      child = is_key ? map_array.keys() : map_array.items();
+    } else if (path.size() > item_path_idx
+        && path[item_path_idx] == SchemaPathConstants::ARRAY_POS) {
+      DCHECK_EQ(path.size(), item_path_idx + 1);
+      for (int i = 0; i < num_rows; ++i) {
+        const int64_t row = start_row + i;
+        if (list_array.IsNull(row)) continue;
+        uint8_t* row_items =
+            items + (list_array.value_offset(row) - first_item) * item_size;
+        for (int64_t pos = 0; pos < list_array.value_length(row); ++pos) {
+          Tuple* item = reinterpret_cast<Tuple*>(row_items + pos * item_size);
+          *reinterpret_cast<int64_t*>(item->GetSlot(item_slot->tuple_offset())) = pos;
+        }
+      }
+      continue;
+    } else {
+      child = list_array.values();
+    }
+    std::shared_ptr<arrow::Array> field;
+    if (path.size() > item_path_idx + 1) {
+      RETURN_IF_ERROR(GetNestedArray(child, path, item_path_idx + 1, &field));
+    } else {
+      field = std::move(child);
+    }
+    RETURN_IF_ERROR(WriteSlot(*field, *item_slot, first_item,
+        static_cast<int>(num_items), items, item_size, pool));
+  }
   return Status::OK();
 }
 

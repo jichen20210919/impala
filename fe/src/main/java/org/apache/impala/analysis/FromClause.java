@@ -27,6 +27,7 @@ import org.apache.impala.analysis.TableRef.ZippingUnnestType;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.util.AcidUtils;
 
@@ -92,6 +93,7 @@ public class FromClause extends StmtNode implements Iterable<TableRef> {
       leftTblRef = tblRef;
       if (tblRef instanceof CollectionTableRef) {
         checkKuduCollectionSupport((CollectionTableRef)tblRef);
+        checkPaimonCollectionSupport((CollectionTableRef)tblRef);
         checkIcebergCollectionSupport((CollectionTableRef)tblRef);
         checkTopLevelComplexAcidScan(analyzer, (CollectionTableRef)tblRef);
         if (firstZippingUnnestRef != null && tblRef.isZippingUnnest() &&
@@ -180,6 +182,16 @@ public class FromClause extends StmtNode implements Iterable<TableRef> {
     if (tblRef.getTable() instanceof FeKuduTable && !tblRef.isRelative()) {
       throw new AnalysisException(
           "Referencing a Kudu collection column as a table is not supported.");
+    }
+  }
+
+  private void checkPaimonCollectionSupport(CollectionTableRef tblRef)
+      throws AnalysisException {
+    // The Paimon scanner only produces rows of the table, so a collection can only be
+    // unnested relative to its table, e.g. 'FROM t, t.arr'.
+    if (tblRef.getTable() instanceof FePaimonTable && !tblRef.isRelative()) {
+      throw new AnalysisException(
+          "Referencing a Paimon collection column as a table is not supported.");
     }
   }
 

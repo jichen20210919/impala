@@ -482,6 +482,7 @@ table_name:qm_26_timestamp_ltz, constraint:restrict_to, table_format:parquet/non
 table_name:qm_29_count_pushdown, constraint:restrict_to, table_format:parquet/none/none
 table_name:qm_30_metastore_partitioned, constraint:restrict_to, table_format:parquet/none/none
 table_name:qm_23b_map_shred_postpone_jni, constraint:restrict_to, table_format:parquet/none/none
+table_name:paimon_depth5_nested_alltypes, constraint:restrict_to, table_format:parquet/none/none
 
 table_name:alltypes_nonpartitioned, constraint:restrict_to, table_format:text/none/none
 table_name:alltypes_nonpartitioned, constraint:restrict_to, table_format:parquet/none/none
