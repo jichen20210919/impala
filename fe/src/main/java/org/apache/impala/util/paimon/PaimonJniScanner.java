@@ -201,6 +201,19 @@ public class PaimonJniScanner implements AutoCloseable {
   }
 
   /**
+   * Returns profile counters for the backend to copy before {@link #close()}.
+   * result[0] is the number of rows read. result[1] is the peak Arrow off-heap
+   * bytes of this scanner's allocator.
+   */
+  public long[] GetProfileStats() {
+    long peakBytes = 0;
+    if (bufferAllocator_ != null) {
+      peakBytes = bufferAllocator_.getPeakMemoryAllocation();
+    }
+    return new long[] {totalRows_, peakBytes};
+  }
+
+  /**
    * Perform clean up operation , will be called in Close
    * method of BE PaimonScanNode.
    * */

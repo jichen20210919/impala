@@ -44,6 +44,8 @@
 #include "runtime/runtime-state.h"
 #include "util/gflag-validator-util.h"
 #include "util/hdfs-util.h"
+#include "util/impalad-metrics.h"
+#include "util/metrics.h"
 #include "util/runtime-profile-counters.h"
 
 DEFINE_bool(paimon_native_scan_prefetch, false,
@@ -87,6 +89,9 @@ void PaimonNativeScanner::SetupFileSystem(
     RuntimeState* state, const std::string& table_location) {
   reader_context_ = ExecEnv::GetInstance()->disk_io_mgr()->RegisterContext();
   RuntimeProfile* profile = scan_node_.runtime_profile();
+  reader_context_->set_bytes_read_counter(scan_node_.bytes_read_counter());
+  reader_context_->set_read_timer(ADD_TIMER(profile, "TotalRawHdfsReadTime"));
+  reader_context_->set_open_file_timer(ADD_TIMER(profile, "TotalRawHdfsOpenFileTime"));
   reader_context_->set_data_cache_hit_counter(
       ADD_COUNTER(profile, "DataCacheHitCount", TUnit::UNIT));
   reader_context_->set_data_cache_partial_hit_counter(
@@ -149,6 +154,13 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
     return Status("Native scan setting is missing for Paimon table " + table_name_);
   }
   const TPaimonNativeScanSetting& setting = scan_node.native_scan_setting;
+
+  RuntimeProfile* profile = scan_node_.runtime_profile();
+  create_reader_timer_ = ADD_TIMER(profile, "PaimonNativeCreateReaderTime");
+  read_timer_ = ADD_TIMER(profile, "PaimonNativeReadTime");
+  num_splits_counter_ = ADD_COUNTER(profile, "PaimonNativeSplits", TUnit::UNIT);
+  num_batches_counter_ = ADD_COUNTER(profile, "PaimonNativeBatchesRead", TUnit::UNIT);
+  SCOPED_TIMER(create_reader_timer_);
 
   mem_tracker_ = state->obj_pool()->Add(
       new MemTracker(-1, "Paimon Native Reader", scan_node_.mem_tracker()));
@@ -236,6 +248,7 @@ Status PaimonNativeScanner::DeserializeSplits(
       data_splits->push_back(std::move(split));
     }
   }
+  COUNTER_SET(num_splits_counter_, static_cast<int64_t>(data_splits->size()));
   return Status::OK();
 }
 
@@ -243,11 +256,15 @@ Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
     struct ArrowArray** array, struct ArrowSchema** schema, long* rows, void* arg) {
   DCHECK(batch_reader_ != nullptr);
   paimon::BatchReader::ReadBatch batch;
-  IMPALA_PAIMON_ASSIGN_OR_RETURN(batch, batch_reader_->NextBatch());
+  {
+    SCOPED_TIMER(read_timer_);
+    IMPALA_PAIMON_ASSIGN_OR_RETURN(batch, batch_reader_->NextBatch());
+  }
   if (paimon::BatchReader::IsEofBatch(batch)) {
     *rows = 0;
     return Status::OK();
   }
+  COUNTER_ADD(num_batches_counter_, 1);
   // Close() releases these if the batch is not imported.
   arrow_array_.reset(batch.first.release());
   arrow_schema_.reset(batch.second.release());
@@ -279,15 +296,59 @@ Status PaimonNativeScanner::NormalizeBatch(
   return Status::OK();
 }
 
+void PaimonNativeScanner::UpdateIoCounters() {
+  DCHECK(reader_context_ != nullptr);
+  RuntimeProfile* profile = scan_node_.runtime_profile();
+  RuntimeProfile::Counter* bytes_read_local =
+      ADD_COUNTER(profile, "BytesReadLocal", TUnit::BYTES);
+  RuntimeProfile::Counter* bytes_read_short_circuit =
+      ADD_COUNTER(profile, "BytesReadShortCircuit", TUnit::BYTES);
+  RuntimeProfile::Counter* bytes_read_dn_cache =
+      ADD_COUNTER(profile, "BytesReadDataNodeCache", TUnit::BYTES);
+  bytes_read_local->Set(reader_context_->bytes_read_local());
+  bytes_read_short_circuit->Set(reader_context_->bytes_read_short_circuit());
+  bytes_read_dn_cache->Set(reader_context_->bytes_read_dn_cache());
+  ADD_COUNTER(profile, "CachedFileHandlesHitCount", TUnit::UNIT)
+      ->Set(reader_context_->cached_file_handles_hit_count());
+  ADD_COUNTER(profile, "CachedFileHandlesMissCount", TUnit::UNIT)
+      ->Set(reader_context_->cached_file_handles_miss_count());
+
+  ImpaladMetrics::IO_MGR_BYTES_READ->Increment(scan_node_.bytes_read_counter()->value());
+  ImpaladMetrics::IO_MGR_LOCAL_BYTES_READ->Increment(bytes_read_local->value());
+  ImpaladMetrics::IO_MGR_SHORT_CIRCUIT_BYTES_READ->Increment(
+      bytes_read_short_circuit->value());
+  ImpaladMetrics::IO_MGR_CACHED_BYTES_READ->Increment(bytes_read_dn_cache->value());
+}
+
+void PaimonNativeScanner::UpdateReaderMetrics() {
+  DCHECK(batch_reader_ != nullptr);
+  std::shared_ptr<paimon::Metrics> metrics = batch_reader_->GetReaderMetrics();
+  if (metrics == nullptr) return;
+  std::map<std::string, uint64_t> counters = metrics->GetAllCounters();
+  if (counters.empty()) return;
+  RuntimeProfile* profile = scan_node_.runtime_profile()->CreateChild(
+      "Paimon Reader Metrics");
+  for (const auto& entry : counters) {
+    const std::string& name = entry.first;
+    bool is_bytes = name.size() >= 5 && name.compare(name.size() - 5, 5, "bytes") == 0;
+    ADD_COUNTER(profile, name, is_bytes ? TUnit::BYTES : TUnit::UNIT)
+        ->Set(static_cast<int64_t>(entry.second));
+  }
+}
+
 void PaimonNativeScanner::Close(RuntimeState* state) { ReleaseResources(); }
 
 void PaimonNativeScanner::ReleaseResources() {
-  // Unblock any read in flight before tearing down the paimon-cpp reader.
-  if (reader_context_ != nullptr) reader_context_->Cancel();
+  if (reader_context_ != nullptr) {
+    // Unblock any read in flight before tearing down the paimon-cpp reader.
+    reader_context_->Cancel();
+    UpdateIoCounters();
+  }
   // Releases any batch that was not imported by the scan node.
   arrow_array_.reset();
   arrow_schema_.reset();
   if (batch_reader_ != nullptr) {
+    UpdateReaderMetrics();
     batch_reader_->Close();
     batch_reader_.reset();
   }

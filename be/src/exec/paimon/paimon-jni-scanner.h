@@ -21,6 +21,7 @@
 #include "exec/paimon/paimon-scanner-base.h"
 #include "runtime/descriptors.h"
 #include "runtime/mem-tracker.h"
+#include "util/runtime-profile.h"
 
 #include <jni.h>
 #include <string>
@@ -67,7 +68,21 @@ class PaimonJniScanner: public PaimonScannerBase {
   inline static jmethodID paimon_jni_scanner_ctor_ = nullptr;
   inline static jmethodID paimon_jni_scanner_scan_table_ = nullptr;
   inline static jmethodID paimon_jni_scanner_get_next_ = nullptr;
+  inline static jmethodID paimon_jni_scanner_get_profile_stats_ = nullptr;
   inline static jmethodID paimon_jni_scanner_close_ = nullptr;
+
+  /// Copies total rows and peak Arrow off-heap from the Java scanner into the profile.
+  /// Called before close() so the allocator peak is still available.
+  void UpdateProfileStats(JNIEnv* env);
+
+  /// Time spent constructing the Java scanner and creating the Paimon reader.
+  RuntimeProfile::Counter* create_reader_timer_ = nullptr;
+  /// Time spent in PaimonJniScanner.GetNextBatch().
+  RuntimeProfile::Counter* read_timer_ = nullptr;
+  RuntimeProfile::Counter* num_splits_counter_ = nullptr;
+  RuntimeProfile::Counter* num_batches_counter_ = nullptr;
+  RuntimeProfile::Counter* num_rows_counter_ = nullptr;
+  RuntimeProfile::Counter* peak_offheap_bytes_counter_ = nullptr;
 
  protected:
   /// The Paimon table scan parameters.
