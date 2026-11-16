@@ -70,6 +70,7 @@ set(SRC_FILES
   NetworkTestService.cpp
   PlanNodes_types.cpp
   Results_types.cpp
+  PaimonObjects_types.cpp
   Partitions_types.cpp
   Planner_types.cpp
   parquet_types.cpp

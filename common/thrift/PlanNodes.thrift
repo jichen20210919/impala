@@ -33,6 +33,7 @@ include "HBO.thrift"
 include "Types.thrift"
 include "ExternalDataSource.thrift"
 include "ResourceProfile.thrift"
+include "PaimonObjects.thrift"
 
 enum TPlanNodeType {
   HDFS_SCAN_NODE = 0
@@ -445,31 +446,6 @@ struct TSystemTableScanNode {
   2: required CatalogObjects.TSystemTableName table_name
 }
 
-struct TPaimonJniScanParam {
-  // Serialized paimon api table object.
-  1: required binary paimon_table_obj
-  // Thrift serialized splits for the Jni Scanner.
-  2: required list<binary> splits
-  // Field id list for projection.
-  3: required list<i32> projection
-  // mem limit from backend.
-  // not set means no limit.
-  4: optional i64 mem_limit_bytes
-  // arrow batch size
-  5: optional i32 batch_size
-  // fragment id
-  6: Types.TUniqueId fragment_id;
-  // Serialized PaimonJniReadFilter (partition + data), once per scan fragment.
-  7: optional binary paimon_read_filters;
-}
-
-struct TPaimonScanNode {
-  1: required Types.TTupleId tuple_id
-  2: required binary paimon_table_obj
-  3: required string table_name;
-  // Serialized paimon read filters for JNI scan (see PaimonJniReadFilter).
-  4: optional binary paimon_read_filters;
-}
 
 struct TUnpivotNode {
   // Maps slot index to the Expr on the source table.
@@ -936,7 +912,8 @@ struct TPlanNode {
 
   29: optional TSystemTableScanNode system_table_scan_node
 
-  31: optional TPaimonScanNode paimon_table_scan_node
+  // scan node for paimon format.
+  31: optional PaimonObjects.TPaimonScanNode paimon_table_scan_node
 
   32: optional TUnpivotNode unpivot_node
 

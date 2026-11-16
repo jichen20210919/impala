@@ -761,8 +761,11 @@ enum TPaimonTableKind {
 struct TPaimonTable {
   // Paimon table kind.
   1: required TPaimonTableKind kind
-  // Jni table object.
+  // Jni table object, will
+  // be set when JNI table kind is used.
   2: optional binary jni_tbl_obj
+  // table location, will be set when NATIVE table kind is used.
+  3: optional string table_location
 }
 
 // Represents a table or view.

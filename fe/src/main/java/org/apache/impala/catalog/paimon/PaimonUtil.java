@@ -73,6 +73,7 @@ import org.apache.paimon.fs.Path;
 import org.apache.paimon.hive.HiveCatalog;
 import org.apache.paimon.hive.LocationKeyExtractor;
 import org.apache.paimon.hive.utils.HiveUtils;
+import org.apache.paimon.io.DataOutputViewStreamWrapper;
 import org.apache.paimon.options.CatalogOptions;
 import org.apache.paimon.options.Options;
 import org.apache.paimon.partition.Partition;
@@ -81,6 +82,7 @@ import org.apache.paimon.predicate.PredicateBuilder;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.stats.ColStats;
+import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.FileStoreTableFactory;
 import org.apache.paimon.table.Table;
@@ -107,6 +109,7 @@ import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.time.Instant;
@@ -182,6 +185,7 @@ public class PaimonUtil {
     TPaimonTable t_ = new TPaimonTable();
     t_.setKind(TPaimonTableKind.JNI);
     t_.setJni_tbl_obj(serialize(paimonTable));
+    t_.setTable_location(((DataTable)paimonTable.getPaimonApiTable()).location().toString());
     return t_;
   }
 
@@ -916,4 +920,5 @@ public class PaimonUtil {
     }
     return columns;
   }
+
 }

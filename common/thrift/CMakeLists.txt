@@ -224,6 +224,7 @@ set (SRC_FILES
   NetworkTest.thrift
   MetricDefs.thrift
   Metrics.thrift
+  PaimonObjects.thrift
   PlanNodes.thrift
   Planner.thrift
   Partitions.thrift
