@@ -24,6 +24,7 @@
 #include <paimon/api.h>
 
 #include "exec/paimon/paimon-scanner-base.h"
+#include "util/runtime-profile.h"
 
 namespace impala {
 
@@ -98,6 +99,19 @@ class PaimonNativeScanner : public PaimonScannerBase {
   Status CreateReader(RuntimeState* state, const TPaimonNativeScanSetting& setting,
       const std::shared_ptr<paimon::Predicate>& predicate,
       const std::vector<std::shared_ptr<paimon::Split>>& data_splits);
+
+  /// Copies the IoMgr read statistics of 'reader_context_' into the profile.
+  void UpdateIoCounters();
+
+  /// Copies the paimon-cpp reader metrics of 'batch_reader_' into a child profile.
+  void UpdateReaderMetrics();
+
+  /// Time spent deserializing splits and creating the paimon-cpp reader.
+  RuntimeProfile::Counter* create_reader_timer_ = nullptr;
+  /// Time spent in paimon-cpp BatchReader::NextBatch().
+  RuntimeProfile::Counter* read_timer_ = nullptr;
+  RuntimeProfile::Counter* num_splits_counter_ = nullptr;
+  RuntimeProfile::Counter* num_batches_counter_ = nullptr;
 
   /// Tracks all memory allocated by paimon-cpp through 'pool_'. Owned by the
   /// RuntimeState's object pool and closed in ReleaseResources().

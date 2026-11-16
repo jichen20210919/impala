@@ -23,6 +23,7 @@
 #include <jni.h>
 #include "exec/paimon/paimon-scanner-base.h"
 #include "util/jni-util.h"
+#include "util/runtime-profile-counters.h"
 #include "rpc/thrift-util.h"
 #include "runtime/exec-env.h"
 #include "runtime/runtime-state.h"
@@ -50,6 +51,8 @@ Status PaimonJniScanner::InitJNI() {
       env, paimon_jni_scanner_cl_, "ScanTable", "()V", &paimon_jni_scanner_scan_table_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_scanner_cl_, "GetNextBatch",
       "([J)J", &paimon_jni_scanner_get_next_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_scanner_cl_, "GetProfileStats",
+      "()[J", &paimon_jni_scanner_get_profile_stats_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(
       env, paimon_jni_scanner_cl_, "close", "()V", &paimon_jni_scanner_close_));
 
@@ -57,6 +60,7 @@ Status PaimonJniScanner::InitJNI() {
 }
 
 Status PaimonJniScanner::Init(RuntimeState * state) {
+  SCOPED_TIMER(create_reader_timer_);
   JNIEnv* env = JniUtil::GetJNIEnv();
 
   jbyteArray jbytes_scan_param =
@@ -73,6 +77,7 @@ Status PaimonJniScanner::Init(RuntimeState * state) {
 }
 
 Status PaimonJniScanner::ScanTable(RuntimeState * state) {
+  SCOPED_TIMER(create_reader_timer_);
   JNIEnv* env = JniUtil::GetJNIEnv();
 
   env->CallObjectMethod(j_jni_scanner_, paimon_jni_scanner_scan_table_);
@@ -95,14 +100,19 @@ Status PaimonJniScanner::GetNextBatchDirect(RuntimeState * state,
   /// and the offheap usage in bytes.
   jlongArray address_array = env->NewLongArray(3);
   RETURN_ERROR_IF_EXC(env);
-  jlong result =
-      env->CallLongMethod(j_jni_scanner_, paimon_jni_scanner_get_next_, address_array);
+  jlong result;
+  {
+    SCOPED_TIMER(read_timer_);
+    result = env->CallLongMethod(
+        j_jni_scanner_, paimon_jni_scanner_get_next_, address_array);
+  }
   RETURN_ERROR_IF_EXC(env);
   jlong values[3];
   env->GetLongArrayRegion(address_array, 0, 3, &values[0]);
   *schema = (struct ArrowSchema*)values[0];
   *array = (struct ArrowArray*)values[1];
   *rows = result;
+  if (result > 0) COUNTER_ADD(num_batches_counter_, 1);
   env->DeleteLocalRef(address_array);
   // The Java side reports the total off-heap memory of its Arrow allocator, which
   // replaces what was charged for the previous batch.
@@ -115,10 +125,41 @@ Status PaimonJniScanner::OnArrowBatchFetched(long offheap_consumed_bytes) {
   return Status::OK();
 }
 
+void PaimonJniScanner::UpdateProfileStats(JNIEnv* env) {
+  DCHECK(j_jni_scanner_ != nullptr);
+  jobject stats_obj = env->CallObjectMethod(
+      j_jni_scanner_, paimon_jni_scanner_get_profile_stats_);
+  Status status = JniUtil::GetJniExceptionMsg(env, false);
+  if (!status.ok()) {
+    LOG(WARNING) << "Failed to read Paimon JNI scan profile stats for table "
+                 << table_name_ << ": " << status.GetDetail();
+    return;
+  }
+  if (stats_obj == nullptr) return;
+  jlongArray stats = static_cast<jlongArray>(stats_obj);
+  if (env->GetArrayLength(stats) < 2) {
+    env->DeleteLocalRef(stats);
+    return;
+  }
+  jlong values[2];
+  env->GetLongArrayRegion(stats, 0, 2, values);
+  env->DeleteLocalRef(stats);
+  status = JniUtil::GetJniExceptionMsg(env, false);
+  if (!status.ok()) {
+    LOG(WARNING) << "Failed to read Paimon JNI scan profile stats for table "
+                 << table_name_ << ": " << status.GetDetail();
+    return;
+  }
+  COUNTER_SET(num_rows_counter_, values[0]);
+  COUNTER_SET(peak_offheap_bytes_counter_, values[1]);
+}
+
 void PaimonJniScanner::Close(RuntimeState* state) {
   JNIEnv* env = JniUtil::GetJNIEnv();
   if (env != nullptr) {
     if (j_jni_scanner_ != nullptr) {
+      // Read rows and peak off-heap before close() releases the Arrow allocator.
+      UpdateProfileStats(env);
       /// Call close method to free resources of java PaimonJniScanner.
       env->CallObjectMethod(j_jni_scanner_, paimon_jni_scanner_close_);
       env->DeleteGlobalRef(j_jni_scanner_);
@@ -141,6 +182,14 @@ string PaimonJniScanner::DebugString() {
 Status PaimonJniScanner::Prepare(RuntimeState * state) {
   if (JniUtil::GetJNIEnv() == nullptr) return Status("Failed to get/create JVM");
   RETURN_IF_ERROR(PaimonScannerBase::Prepare(state));
+  RuntimeProfile* profile = scan_node_.runtime_profile();
+  create_reader_timer_ = ADD_TIMER(profile, "PaimonJniCreateReaderTime");
+  read_timer_ = ADD_TIMER(profile, "PaimonJniReadTime");
+  num_splits_counter_ = ADD_COUNTER(profile, "PaimonJniSplits", TUnit::UNIT);
+  num_batches_counter_ = ADD_COUNTER(profile, "PaimonJniBatchesRead", TUnit::UNIT);
+  num_rows_counter_ = ADD_COUNTER(profile, "PaimonJniRows", TUnit::UNIT);
+  peak_offheap_bytes_counter_ =
+      ADD_COUNTER(profile, "PaimonJniPeakOffHeapBytes", TUnit::BYTES);
   arrow_batch_mem_tracker_.reset(
       new MemTracker(-1, "Arrow Batch", scan_node_.mem_tracker(), false));
  /// Construct the jni scan param, the param will be used in PaimonJniScanner.
@@ -171,6 +220,7 @@ Status PaimonJniScanner::Prepare(RuntimeState * state) {
     scan_range_vector.push_back(split);
   }
   paimon_jni_scan_param_.__set_splits(scan_range_vector);
+  COUNTER_SET(num_splits_counter_, static_cast<int64_t>(scan_range_vector.size()));
   /// serialize the jni scan param to binary.
   impala::ThriftSerializer serializer(false);
   RETURN_IF_ERROR(serializer.SerializeToString<TPaimonJniScanParam>(
