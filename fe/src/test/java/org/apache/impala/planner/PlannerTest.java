@@ -1852,4 +1852,13 @@ public class PlannerTest extends PlannerTestBase {
     runPlannerTestFile("paimon-native-scan", "functional_parquet",
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
+
+  /**
+   * Checks paimon scans of complex type columns and the unnesting of their collections.
+   */
+  @Test
+  public void testPaimonComplexTypes() {
+    runPlannerTestFile("paimon-complex-types", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
 }

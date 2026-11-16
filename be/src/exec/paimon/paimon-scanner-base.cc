@@ -16,6 +16,9 @@
 // under the License.
 
 #include "exec/paimon/paimon-scanner-base.h"
+
+#include <unordered_set>
+
 #include "exec/paimon/paimon-scan-node.h"
 
 namespace impala {
@@ -26,9 +29,7 @@ PaimonScannerBase::PaimonScannerBase(PaimonScanNode& scan_node)
     table_name_(scan_node.table_name_) {}
 
 Status PaimonScannerBase::Prepare(RuntimeState* state) {
-  project_field_ids_.clear();
-  RETURN_IF_ERROR(CollectProjectionFieldIds(tuple_desc_, project_field_ids_));
-  return Status::OK();
+  return CollectProjection();
 }
 
 Status PaimonScannerBase::Init(RuntimeState* state) { return Status::OK(); }
@@ -49,16 +50,21 @@ Status PaimonScannerBase::OnArrowBatchFetched(long offheap_consumed_bytes) {
 
 void PaimonScannerBase::Close(RuntimeState* state) {}
 
-Status PaimonScannerBase::CollectProjectionFieldIds(
-    const TupleDescriptor* tuple_desc, vector<int32_t>& projection) {
-  for (const SlotDescriptor* slot_desc : tuple_desc->slots()) {
-    if (slot_desc->col_path().size() != 1) {
-      return Status("Paimon Scanner currently doesn't support nested types");
-    }
-    // Top level slots have ColumnDescriptors that store the field ids.
-    int field_id = tuple_desc->table_desc()->GetColumnDesc(slot_desc).field_id();
+Status PaimonScannerBase::CollectProjection() {
+  project_field_ids_.clear();
+  project_field_names_.clear();
+  const vector<ColumnDescriptor>& col_descs = tuple_desc_->table_desc()->col_descs();
+  std::unordered_set<int> seen_cols;
+  for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
+    DCHECK(!slot_desc->col_path().empty());
+    int col_idx = slot_desc->col_path()[0];
+    DCHECK_LT(col_idx, col_descs.size());
+    if (!seen_cols.insert(col_idx).second) continue;
+    // Top level ColumnDescriptors store the field ids.
+    int field_id = col_descs[col_idx].field_id();
     DCHECK_NE(field_id, -1);
-    projection.push_back(field_id);
+    project_field_ids_.push_back(field_id);
+    project_field_names_.push_back(col_descs[col_idx].name());
   }
   return Status::OK();
 }

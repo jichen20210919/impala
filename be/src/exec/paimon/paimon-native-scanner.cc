@@ -129,14 +129,8 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
 
   std::shared_ptr<paimon::Predicate> predicate;
   if (setting.__isset.predicate) {
-    std::vector<std::string> read_field_names;
-    read_field_names.reserve(tuple_desc_->slots().size());
-    for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
-      read_field_names.push_back(
-          tuple_desc_->table_desc()->GetColumnDesc(slot_desc).name());
-    }
     RETURN_IF_ERROR(PaimonPredicateConverter::Convert(
-        setting.predicate, read_field_names, &predicate));
+        setting.predicate, project_field_names_, &predicate));
   }
 
   Status status = CreateTableRead(state, setting, predicate);

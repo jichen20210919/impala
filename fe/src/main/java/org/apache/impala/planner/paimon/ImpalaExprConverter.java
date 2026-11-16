@@ -631,6 +631,13 @@ public class ImpalaExprConverter {
       throw new ImpalaRuntimeException(
           String.format("Unable to create term from expression: %s", expr.toSql()));
     }
+    // Only top-level scalar columns can be pushed down, not fields of structs.
+    if (slotRef.getResolvedPath() == null
+        || slotRef.getResolvedPath().destColumn() == null
+        || slotRef.getType().isComplexType()) {
+      throw new ImpalaRuntimeException(
+          "can't push down predicate on nested field " + expr.toSql());
+    }
     return slotRef;
   }
 

@@ -64,7 +64,11 @@ import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
+import org.apache.paimon.types.ArrayType;
 import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.DataType;
+import org.apache.paimon.types.MapType;
+import org.apache.paimon.types.RowType;
 import org.apache.paimon.utils.JsonSerdeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -170,20 +174,19 @@ public class PaimonScanNode extends ScanNode {
    * Collect and analyze top-level columns.
    */
   public void collectProjectionId() throws AnalysisException {
-    projection_ = new int[desc_.getSlots().size()];
-    for (int i = 0; i < desc_.getSlots().size(); i++) {
-      SlotDescriptor sd = desc_.getSlots().get(i);
+    List<Integer> projection = new ArrayList<>();
+    for (SlotDescriptor sd : desc_.getSlots()) {
       if (sd.isVirtualColumn()) {
         throw new AnalysisException("Paimon Scanner doesn't support virtual columns.");
       }
-      if (sd.getPath().getRawPath() != null && sd.getPath().getRawPath().size() > 1) {
-        throw new AnalysisException("Paimon Scanner doesn't support nested columns.");
+      // A nested slot, e.g. 's.f', reads its whole top-level column.
+      PaimonColumn paimonColumn = (PaimonColumn) table_.getColumns().get(
+          sd.getPath().getAbsolutePath().get(0));
+      if (fieldIdMap_.add(paimonColumn.getFieldId())) {
+        projection.add(paimonColumn.getFieldId());
       }
-      PaimonColumn paimonColumn = (PaimonColumn) desc_.getSlots().get(i).getColumn();
-      projection_[i] = paimonColumn.getFieldId();
-      fieldIdMap_.add(paimonColumn.getFieldId());
     }
-    Preconditions.checkArgument(projection_.length == desc_.getSlots().size());
+    projection_ = projection.stream().mapToInt(Integer::intValue).toArray();
     LOG.info(String.format("table %s projection fields: %s", table_.getFullName(),
         Arrays.toString(projection_)));
   }
@@ -312,7 +315,30 @@ public class PaimonScanNode extends ScanNode {
       nativeScanFallbackReason_ = probeReason;
       return;
     }
+    // paimon-cpp rejects the whole table schema if it has a map with nullable keys,
+    // since Arrow map keys can't be null.
+    if (hasMapWithNullableKey(paimonApiTable_.rowType())) {
+      nativeScanFallbackReason_ = "map with nullable key";
+      return;
+    }
     useNativeScan_ = true;
+  }
+
+  private static boolean hasMapWithNullableKey(DataType type) {
+    if (type instanceof MapType) {
+      MapType mapType = (MapType) type;
+      return mapType.getKeyType().isNullable()
+          || hasMapWithNullableKey(mapType.getKeyType())
+          || hasMapWithNullableKey(mapType.getValueType());
+    }
+    if (type instanceof ArrayType) {
+      return hasMapWithNullableKey(((ArrayType) type).getElementType());
+    }
+    if (type instanceof RowType) {
+      return ((RowType) type).getFields().stream()
+          .anyMatch(f -> hasMapWithNullableKey(f.type()));
+    }
+    return false;
   }
 
   /**

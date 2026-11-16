@@ -62,14 +62,18 @@ class PaimonScannerBase {
   virtual void Close(RuntimeState* state);
 
  protected:
-  Status CollectProjectionFieldIds(
-      const TupleDescriptor* tuple_desc, vector<int32_t>& projection);
+  /// Fills 'project_field_ids_' and 'project_field_names_' with the top-level columns
+  /// read by the slots of 'tuple_desc_', each once, in the order of their first slot.
+  /// Nested slots, e.g. 's.f', read their whole top-level column. This is the column
+  /// order of the batches read by the scanners, see ArrowToTupleConverter.
+  Status CollectProjection();
 
   PaimonScanNode& scan_node_;
   /// Top level TupleDescriptor.
   const TupleDescriptor* tuple_desc_;
   const std::string table_name_;
   std::vector<int32_t> project_field_ids_;
+  std::vector<std::string> project_field_names_;
 };
 
 } // namespace impala

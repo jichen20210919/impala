@@ -30,6 +30,7 @@ import org.apache.impala.catalog.TableLoadingException;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.TypeCompatibility;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ThriftSerializationCtx;
 import org.apache.impala.common.UnsupportedFeatureException;
@@ -262,7 +263,8 @@ public class SlotRef extends Expr {
 
   private void checkTableTypeSupportsStruct(FeTable feTable) throws AnalysisException {
     if (!(feTable instanceof FeFsTable) &&
-        !(feTable instanceof IcebergMetadataTable)) {
+        !(feTable instanceof IcebergMetadataTable) &&
+        !(feTable instanceof FePaimonTable)) {
       throw new AnalysisException(
           String.format("%s is not supported when querying STRUCT type %s",
               feTable, type_.toSql()));
