@@ -77,7 +77,8 @@ where varchar_value like 'varchar' order by int_value
 INT, VARCHAR
 ====
 ---- QUERY
-# NOT LIKE with prefix is pushed down as NotStartsWith (Paimon 2.1+).
+# NOT LIKE with prefix is pushed down as NotStartsWith by the JNI scan (Paimon 2.1+).
+# paimon-cpp has no negated string functions, so the native scan reads without it.
 # 'varchar1%' drops a real row; 'a%' would match nothing in this table.
 select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
 where varchar_value not like 'varchar1%' order by int_value
@@ -91,7 +92,8 @@ where varchar_value not like 'varchar1%' order by int_value
 INT, VARCHAR
 ====
 ---- QUERY
-# NOT LIKE with suffix is pushed down as NotEndsWith (Paimon 2.1+).
+# NOT LIKE with suffix is pushed down as NotEndsWith by the JNI scan (Paimon 2.1+).
+# The native scan does not push it down; Impala evaluates it.
 select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
 where varchar_value not like '%3' order by int_value
 ---- RESULTS
@@ -247,6 +249,392 @@ INT
 select int_value from functional_parquet.paimon_primitive_alltypes
 where ts_value = cast('2009-01-02 00:13:00.480000123' as timestamp)
 ---- RESULTS
+---- TYPES
+INT
+====
+---- QUERY
+# IN list on TINYINT.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where tiny_value in (1, 2) order by int_value
+---- RESULTS
+11
+12
+---- TYPES
+INT
+====
+---- QUERY
+# NOT IN on INT; NULL rows never match.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where int_value not in (11, 12, 13) order by int_value
+---- RESULTS
+14
+20
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# BETWEEN is rewritten to >= and <=.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where int_value between 12 and 14 order by int_value
+---- RESULTS
+12
+13
+14
+---- TYPES
+INT
+====
+---- QUERY
+# NOT BETWEEN is rewritten to < or >.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where int_value not between 12 and 14 order by int_value
+---- RESULTS
+11
+20
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# Null safe equality with a value.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value <=> 'varchar1' order by int_value
+---- RESULTS
+11
+---- TYPES
+INT
+====
+---- QUERY
+# Null safe equality with NULL is IS NULL.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value <=> null order by int_value
+---- RESULTS
+NULL
+---- TYPES
+INT
+====
+---- QUERY
+# IS DISTINCT FROM a value keeps NULL rows.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value is distinct from 'varchar1' order by int_value
+---- RESULTS
+12
+13
+14
+20
+2147483647
+NULL
+---- TYPES
+INT
+====
+---- QUERY
+# DECIMAL comparison.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where decimal_value > 300.00 order by int_value
+---- RESULTS
+13
+14
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# DECIMAL equality.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where decimal_value = 123.45 order by int_value
+---- RESULTS
+11
+---- TYPES
+INT
+====
+---- QUERY
+# Negative DECIMAL literal matches nothing.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where decimal_value = -123.45 order by int_value
+---- RESULTS
+---- TYPES
+INT
+====
+---- QUERY
+# DATE equality.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where date_value = date '2009-01-02' order by int_value
+---- RESULTS
+11
+12
+13
+14
+---- TYPES
+INT
+====
+---- QUERY
+# DATE range.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where date_value > date '2009-01-02' order by int_value
+---- RESULTS
+20
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# BOOLEAN equality.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where bool_value = false order by int_value
+---- RESULTS
+12
+14
+---- TYPES
+INT
+====
+---- QUERY
+# BIGINT upper bound.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where big_value = 9223372036854775807 order by int_value
+---- RESULTS
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# BIGINT range.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where big_value >= 30 and big_value < 9223372036854775807 order by int_value
+---- RESULTS
+13
+14
+---- TYPES
+INT
+====
+---- QUERY
+# SMALLINT upper bound.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where small_value = 32767 order by int_value
+---- RESULTS
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# TIMESTAMP_LTZ equality.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where ts_ltz_value = cast('2009-01-02 00:11:00.45' as timestamp)
+order by int_value
+---- RESULTS
+11
+---- TYPES
+INT
+====
+---- QUERY
+# TIMESTAMP range.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where ts_value >= cast('2009-01-02 00:13:00' as timestamp)
+  and ts_value < cast('2009-01-03' as timestamp) order by int_value
+---- RESULTS
+13
+14
+---- TYPES
+INT
+====
+---- QUERY
+# NOT LIKE cannot be pushed to paimon-cpp. In an OR the whole OR must stay in Impala,
+# otherwise 'int_value = 11' alone would drop rows matching the NOT LIKE.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value not like 'varchar1%' or int_value = 11 order by int_value
+---- RESULTS
+11
+12
+13
+14
+20
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# Same as above with the NOT LIKE on the other side and a suffix.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where int_value = 11 or varchar_value not like '%3' order by int_value
+---- RESULTS
+11
+12
+14
+20
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# AND keeps the convertible conjunct and Impala evaluates the NOT LIKE.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value not like 'varchar1%' and int_value < 14 order by int_value
+---- RESULTS
+12
+13
+---- TYPES
+INT
+====
+---- QUERY
+# LIKE '%x%' (CONTAINS).
+select int_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value like '%char%' and int_value > 12 order by int_value
+---- RESULTS
+13
+14
+20
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# Double zero compares equal to 0.0 in Impala.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where double_value = cast(0.0 as double) order by int_value
+---- RESULTS
+20
+---- TYPES
+INT
+====
+---- QUERY
+# Float zero.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where float_value = cast(0 as float) order by int_value
+---- RESULTS
+20
+---- TYPES
+INT
+====
+---- QUERY
+# BINARY IS NOT NULL.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where binary_value is not null order by int_value
+---- RESULTS
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# Primary key table with several versions per key. The filter is on a non-key column:
+# older versions of ids 3, 4, 7, 15 match 'val > 400000' but their latest version does
+# not, so those ids must not be returned.
+select id, val from functional_parquet.qm_02_pk_fixed_bucket
+where val > 400000 and id <= 20 order by id
+---- RESULTS
+1,856175
+2,889487
+5,992502
+6,610500
+8,506112
+10,849027
+11,413376
+12,985244
+13,796848
+14,924022
+16,750161
+17,953371
+18,826244
+19,742221
+20,414680
+---- TYPES
+INT, BIGINT
+====
+---- QUERY
+# Primary key table: the older version of id 14 (val 19013) matches, the latest does
+# not. OR on a non-key column.
+select id, val from functional_parquet.qm_02_pk_fixed_bucket
+where val < 70000 or val > 990000 order by id
+---- RESULTS
+5,992502
+7,62438
+29,62312
+37,43779
+41,43760
+43,62014
+57,52493
+59,34247
+73,990617
+74,48119
+84,6946
+---- TYPES
+INT, BIGINT
+====
+---- QUERY
+# Primary key table with deletion vectors and a string filter on a non-key column.
+select id, payload from functional_parquet.qm_06_pk_deletion_vectors
+where payload > 'w9' order by id
+---- RESULTS
+1,'w91322'
+4,'w974165'
+6,'w981003'
+7,'w981653'
+10,'w9673'
+14,'w95266'
+18,'w98681'
+20,'w975817'
+41,'w964279'
+52,'w965273'
+63,'w964174'
+66,'w934808'
+77,'w990821'
+83,'w971213'
+92,'w932240'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# Data evolution table with an IN list on the id column.
+select id from functional_parquet.qm_07_data_evolution
+where id in (1, 2, 3, 50) order by id
+---- RESULTS
+1
+2
+3
+50
+---- TYPES
+INT
+====
+---- QUERY
+# OR over two different columns is pushed down as a single OR.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where int_value = 11 or varchar_value = 'varchar3' order by int_value
+---- RESULTS
+11
+13
+---- TYPES
+INT
+====
+---- QUERY
+# IN list on a string column.
+select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value in ('varchar1', 'varchar2', 'nomatch') order by int_value
+---- RESULTS
+11,'varchar1'
+12,'varchar2'
+---- TYPES
+INT, VARCHAR
+====
+---- QUERY
+# NOT IN on a string column; NULL rows never match.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where varchar_value not in ('varchar1', 'varchar2') order by int_value
+---- RESULTS
+13
+14
+20
+2147483647
+---- TYPES
+INT
+====
+---- QUERY
+# OR of an AND and a DECIMAL comparison on different columns.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where (int_value < 13 and bool_value = true) or decimal_value > 300.00
+order by int_value
+---- RESULTS
+11
+13
+14
+2147483647
 ---- TYPES
 INT
 ====

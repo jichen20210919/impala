@@ -36,6 +36,7 @@ import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.ThriftSerializationCtx;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
+import org.apache.impala.planner.paimon.PaimonPredicateToThrift;
 import org.apache.impala.planner.paimon.PaimonScanRouter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.planner.paimon.PredicateExtractor;
@@ -43,6 +44,7 @@ import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TNetworkAddress;
 import org.apache.impala.thrift.TPaimonJNIScanSetting;
 import org.apache.impala.thrift.TPaimonNativeScanSetting;
+import org.apache.impala.thrift.TPaimonPredicate;
 import org.apache.impala.thrift.TPaimonScanNode;
 import org.apache.impala.thrift.TPaimonScanType;
 import org.apache.impala.thrift.TPaimonScanTypeMode;
@@ -421,6 +423,11 @@ public class PaimonScanNode extends ScanNode {
       TPaimonNativeScanSetting tPaimonNativeScanSetting =
           new TPaimonNativeScanSetting(dataTable.location().toString());
       populateNativeScanSetting(dataTable, tPaimonNativeScanSetting);
+      TPaimonPredicate predicate =
+          PaimonPredicateToThrift.convert(extractedPredicates_.getPushedPredicates());
+      if (predicate != null) {
+        tPaimonNativeScanSetting.setPredicate(predicate);
+      }
       tPaimonScanNode.setNative_scan_setting(tPaimonNativeScanSetting);
     }
     node.paimon_table_scan_node = tPaimonScanNode;

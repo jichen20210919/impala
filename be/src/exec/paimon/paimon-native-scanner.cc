@@ -27,9 +27,11 @@
 #include "gutil/strings/substitute.h"
 #include "exec/paimon/impala-paimon-file-system.h"
 #include "exec/paimon/paimon-native-util.h"
+#include "exec/paimon/paimon-predicate-converter.h"
 #include "exec/paimon/paimon-scan-node.h"
 #include "gen-cpp/PaimonObjects_types.h"
 #include "rpc/thrift-util.h"
+#include "runtime/descriptors.h"
 #include "runtime/exec-env.h"
 #include "runtime/io/disk-io-mgr.h"
 #include "runtime/io/request-context.h"
@@ -82,7 +84,8 @@ void PaimonNativeScanner::SetupFileSystem(
       reader_context_.get(), ChooseCacheOptions(state, table_location));
 }
 
-Status PaimonNativeScanner::CreateTableRead(const TPaimonNativeScanSetting& setting) {
+Status PaimonNativeScanner::CreateTableRead(const TPaimonNativeScanSetting& setting,
+    const std::shared_ptr<paimon::Predicate>& predicate) {
   paimon::ReadContextBuilder read_context_builder(setting.table_location);
   read_context_builder.WithFileSystem(file_system_);
   read_context_builder.SetReadFieldIds(project_field_ids_);
@@ -92,6 +95,7 @@ Status PaimonNativeScanner::CreateTableRead(const TPaimonNativeScanSetting& sett
   if (setting.__isset.table_options && !setting.table_options.empty()) {
     read_context_builder.SetOptions(setting.table_options);
   }
+  if (predicate != nullptr) read_context_builder.SetPredicate(predicate);
   read_context_builder.EnableMultiThreadRowToBatch(true);
   read_context_builder.SetRowToBatchThreadNumber(ROW_TO_BATCH_THREADS);
   std::unique_ptr<paimon::ReadContext> read_context;
@@ -112,10 +116,49 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
   const TPaimonNativeScanSetting& setting = scan_node.native_scan_setting;
 
   SetupFileSystem(state, setting.table_location);
-  RETURN_IF_ERROR(CreateTableRead(setting));
+
+  std::shared_ptr<paimon::Predicate> predicate;
+  if (setting.__isset.predicate) {
+    std::vector<std::string> read_field_names;
+    read_field_names.reserve(tuple_desc_->slots().size());
+    for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
+      read_field_names.push_back(
+          tuple_desc_->table_desc()->GetColumnDesc(slot_desc).name());
+    }
+    // The predicate only reduces the amount of data read, so a malformed tree is
+    // not worth failing the scan for.
+    Status convert_status = PaimonPredicateConverter::Convert(
+        setting.predicate, read_field_names, &predicate);
+    if (!convert_status.ok()) {
+      LOG(WARNING) << "Ignoring pushed predicate for Paimon table " << table_name_
+                   << ": " << convert_status.GetDetail();
+      predicate.reset();
+    }
+  }
 
   std::vector<std::shared_ptr<paimon::Split>> data_splits;
   RETURN_IF_ERROR(DeserializeSplits(&data_splits));
+
+  Status status = CreateReader(setting, predicate, data_splits);
+  if (!status.ok() && predicate != nullptr) {
+    // Reading without the predicate is still correct. Conjuncts that were pushed
+    // down but not evaluated by paimon-cpp are rechecked by the scan node. Exact
+    // partition predicates are not rechecked, but the splits of this scan were
+    // already pruned by them during planning.
+    LOG(WARNING) << "Paimon rejected pushed predicate " << predicate->ToString()
+                 << " for table " << table_name_ << ", retrying without it: "
+                 << status.GetDetail();
+    batch_reader_.reset();
+    table_read_.reset();
+    status = CreateReader(setting, nullptr, data_splits);
+  }
+  return status;
+}
+
+Status PaimonNativeScanner::CreateReader(const TPaimonNativeScanSetting& setting,
+    const std::shared_ptr<paimon::Predicate>& predicate,
+    const std::vector<std::shared_ptr<paimon::Split>>& data_splits) {
+  RETURN_IF_ERROR(CreateTableRead(setting, predicate));
   IMPALA_PAIMON_ASSIGN_OR_RETURN(batch_reader_, table_read_->CreateReader(data_splits));
   return Status::OK();
 }

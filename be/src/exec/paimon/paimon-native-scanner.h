@@ -81,8 +81,17 @@ class PaimonNativeScanner : public PaimonScannerBase {
   /// Releases all resources. Safe to call more than once and after a failed Prepare().
   void ReleaseResources();
 
-  /// Builds the read context and creates 'table_read_'.
-  Status CreateTableRead(const TPaimonNativeScanSetting& setting);
+  /// Builds the read context and creates 'table_read_'. 'predicate' may be null.
+  Status CreateTableRead(const TPaimonNativeScanSetting& setting,
+      const std::shared_ptr<paimon::Predicate>& predicate);
+
+  /// Creates 'table_read_' and 'batch_reader_' for 'data_splits'. paimon-cpp may
+  /// reject a predicate either when the read context is built or when the reader is
+  /// created, so both steps live here and can be retried together. 'predicate' may be
+  /// null.
+  Status CreateReader(const TPaimonNativeScanSetting& setting,
+      const std::shared_ptr<paimon::Predicate>& predicate,
+      const std::vector<std::shared_ptr<paimon::Split>>& data_splits);
 
   /// IoMgr context for all reads issued by 'file_system_'. Unregistered in Close().
   std::unique_ptr<io::RequestContext> reader_context_;

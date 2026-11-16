@@ -29,6 +29,7 @@ add_library(ExecPaimon
  paimon-jni-scanner.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc
+ paimon-predicate-converter.cc
  paimon-scan-plan-node.cc
 )
 
@@ -110,3 +111,14 @@ else()
   message(STATUS "skip apply patch since hash is changed.")
   add_dependencies(ExecPaimon gen-deps)
 endif()
+
+if (BUILD_WITH_NO_TESTS)
+  return()
+endif()
+
+add_library(ExecPaimonTests STATIC
+  paimon-predicate-converter-test.cc
+)
+add_dependencies(ExecPaimonTests gen-deps)
+
+ADD_UNIFIED_BE_LSAN_TEST(paimon-predicate-converter-test PaimonPredicateConverterTest.*)
