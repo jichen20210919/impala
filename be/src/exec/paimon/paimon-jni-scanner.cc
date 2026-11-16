@@ -81,14 +81,14 @@ Status PaimonJniScanner::ScanTable(RuntimeState * state) {
 }
 
 void* PaimonJniScanner::GetNextBatchArg(RuntimeState* state) {
-  return &paimon_last_arrow_record_batch_consumed_bytes_;
+  // Off-heap tracking is done inside GetNextBatchDirect(); no per-call arg needed.
+  return nullptr;
 }
 
 Status PaimonJniScanner::GetNextBatchDirect(RuntimeState * state,
     struct ArrowArray** array, struct ArrowSchema** schema, long* rows,
     void* v_offheap_used) {
   JNIEnv* env = JniUtil::GetJNIEnv();
-  long * offheap_used = static_cast<long *>(v_offheap_used);
   /// Will pass a long array to java method, and the returned are two memory address.
   /// 1st is the schema memory address, the second is the memory address of arrow
   /// array vector. the two memory address are in the offheap region of JVM,
@@ -102,15 +102,17 @@ Status PaimonJniScanner::GetNextBatchDirect(RuntimeState * state,
   env->GetLongArrayRegion(address_array, 0, 3, &values[0]);
   *schema = (struct ArrowSchema*)values[0];
   *array = (struct ArrowArray*)values[1];
-  *offheap_used = values[2];
   *rows = result;
   env->DeleteLocalRef(address_array);
-  return Status::OK();
+  // The Java side reports the total off-heap memory of its Arrow allocator, which
+  // replaces what was charged for the previous batch.
+  OffheapTrackFree();
+  return OffheapTrackAllocation(values[2]);
 }
 
 Status PaimonJniScanner::OnArrowBatchFetched(long offheap_consumed_bytes) {
-  OffheapTrackFree();
-  return OffheapTrackAllocation(offheap_consumed_bytes);
+  // Tracking is handled in GetNextBatchDirect().
+  return Status::OK();
 }
 
 void PaimonJniScanner::Close(RuntimeState* state) {

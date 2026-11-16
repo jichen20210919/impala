@@ -83,16 +83,12 @@ Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
   struct ArrowArray* array;
   struct ArrowSchema* schema;
   long row_count;
-  // Pass a separate offheap size so OnArrowBatchFetched can free the previous
-  // allocation using paimon_last_arrow_record_batch_consumed_bytes_ before
-  // tracking the new batch size.
-  long offheap_consumed_bytes = 0;
 
   DCHECK(is_empty_batch != nullptr);
 
+  // JNI scanner tracks off-heap usage inside GetNextBatchDirect().
   RETURN_IF_ERROR(scanner_->GetNextBatchDirect(
-      state, &array, &schema, &row_count, &offheap_consumed_bytes));
-  RETURN_IF_ERROR(scanner_->OnArrowBatchFetched(offheap_consumed_bytes));
+      state, &array, &schema, &row_count, scanner_->GetNextBatchArg(state)));
 
   *is_empty_batch = false;
   if (row_count > 0) {

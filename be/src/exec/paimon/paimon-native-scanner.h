@@ -22,13 +22,14 @@
 
 #include <arrow/record_batch.h>
 #include <paimon/api.h>
-#include <paimon/memory/memory_pool.h>
 
 #include "exec/paimon/paimon-scanner-base.h"
 
 namespace impala {
 
 class ImpalaPaimonFileSystem;
+class ImpalaPaimonMemoryPool;
+class MemTracker;
 class TPaimonNativeScanSetting;
 
 namespace io {
@@ -81,22 +82,30 @@ class PaimonNativeScanner : public PaimonScannerBase {
   /// Releases all resources. Safe to call more than once and after a failed Prepare().
   void ReleaseResources();
 
+  /// Returns a MemLimitExceeded error if 'mem_tracker_' or any of its ancestors is
+  /// over its limit. paimon-cpp allocations never fail on the limit, so this must be
+  /// called after each call into paimon-cpp that may allocate.
+  Status CheckMemLimit(RuntimeState* state);
+
   /// Builds the read context and creates 'table_read_'. 'predicate' may be null.
-  Status CreateTableRead(const TPaimonNativeScanSetting& setting,
+  Status CreateTableRead(RuntimeState* state, const TPaimonNativeScanSetting& setting,
       const std::shared_ptr<paimon::Predicate>& predicate);
 
   /// Creates 'table_read_' and 'batch_reader_' for 'data_splits'. paimon-cpp may
   /// reject a predicate either when the read context is built or when the reader is
   /// created, so both steps live here and can be retried together. 'predicate' may be
   /// null.
-  Status CreateReader(const TPaimonNativeScanSetting& setting,
+  Status CreateReader(RuntimeState* state, const TPaimonNativeScanSetting& setting,
       const std::shared_ptr<paimon::Predicate>& predicate,
       const std::vector<std::shared_ptr<paimon::Split>>& data_splits);
 
+  /// Tracks all memory allocated by paimon-cpp through 'pool_'. Owned by the
+  /// RuntimeState's object pool and closed in ReleaseResources().
+  MemTracker* mem_tracker_ = nullptr;
   /// IoMgr context for all reads issued by 'file_system_'. Unregistered in Close().
   std::unique_ptr<io::RequestContext> reader_context_;
   std::shared_ptr<ImpalaPaimonFileSystem> file_system_;
-  std::shared_ptr<paimon::MemoryPool> pool_;
+  std::shared_ptr<ImpalaPaimonMemoryPool> pool_;
   std::unique_ptr<paimon::TableRead> table_read_;
   std::unique_ptr<paimon::BatchReader> batch_reader_;
   std::unique_ptr<ArrowArray, ArrowStructDeleter<ArrowArray>> arrow_array_;
