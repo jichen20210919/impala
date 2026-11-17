@@ -144,6 +144,37 @@ void DmlExecState::Update(const DmlExecStatusPB& dml_exec_status) {
       data_files_referenced_by_position_deletes_.end(),
       dml_exec_status.data_files_referenced_by_position_deletes().begin(),
       dml_exec_status.data_files_referenced_by_position_deletes().end());
+  paimon_commit_messages_.insert(paimon_commit_messages_.end(),
+      dml_exec_status.paimon_commit_messages().begin(),
+      dml_exec_status.paimon_commit_messages().end());
+  if (dml_exec_status.has_paimon_commit_message_version()) {
+    DCHECK(paimon_commit_message_version_ == -1
+        || paimon_commit_message_version_
+            == dml_exec_status.paimon_commit_message_version());
+    paimon_commit_message_version_ = dml_exec_status.paimon_commit_message_version();
+  }
+}
+
+void DmlExecState::AddPaimonCommitMessages(int64_t num_modified_rows,
+    vector<string>&& commit_messages, int32_t commit_message_version) {
+  lock_guard<mutex> l(lock_);
+  DmlPartitionStatusPB* status = &per_partition_status_[DataSink::ROOT_PARTITION_KEY];
+  status->set_id(-1L);
+  status->set_num_modified_rows(status->num_modified_rows() + num_modified_rows);
+  for (string& msg : commit_messages) {
+    paimon_commit_messages_.emplace_back(std::move(msg));
+  }
+  paimon_commit_message_version_ = commit_message_version;
+}
+
+vector<string> DmlExecState::GetPaimonCommitMessages() {
+  lock_guard<mutex> l(lock_);
+  return paimon_commit_messages_;
+}
+
+int32_t DmlExecState::GetPaimonCommitMessageVersion() {
+  lock_guard<mutex> l(lock_);
+  return paimon_commit_message_version_;
 }
 
 uint64_t DmlExecState::GetKuduLatestObservedTimestamp() {
@@ -191,6 +222,11 @@ bool DmlExecState::PrepareCatalogUpdate(TUpdateCatalogRequest* catalog_update,
   if (finalize_params.__isset.iceberg_params
       && finalize_params.iceberg_params.operation == TIcebergOperation::OPTIMIZE) {
     return true;
+  }
+  if (finalize_params.__isset.paimon_params) {
+    // INSERT OVERWRITE must be committed even if no rows were written, because it
+    // still replaces the existing data of the table or of the static partition.
+    return finalize_params.is_overwrite || !paimon_commit_messages_.empty();
   }
   return catalog_update->updated_partitions.size() != 0;
 }
@@ -490,6 +526,11 @@ void DmlExecState::ToProto(DmlExecStatusPB* dml_status) {
   *dml_status->mutable_data_files_referenced_by_position_deletes() =
       {data_files_referenced_by_position_deletes_.begin(),
       data_files_referenced_by_position_deletes_.end()};
+  if (paimon_commit_message_version_ >= 0) {
+    *dml_status->mutable_paimon_commit_messages() =
+        {paimon_commit_messages_.begin(), paimon_commit_messages_.end()};
+    dml_status->set_paimon_commit_message_version(paimon_commit_message_version_);
+  }
 }
 
 void DmlExecState::ToTDmlResult(TDmlResult* dml_result) {

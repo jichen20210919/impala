@@ -1,0 +1,64 @@
+# Unpartitioned append table: no exchange before the writer.
+insert into functional_parquet.paimon_non_partitioned
+select * from functional_parquet.paimon_non_partitioned
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=20B cardinality=452
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=20B cardinality=452
+====
+# Static partition overwrite.
+insert overwrite functional_parquet.paimon_partitioned partition (userid=1)
+select movieid, rating, `timestamp` from functional_parquet.paimon_non_partitioned
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(1)]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=16B cardinality=452
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(1)]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=16B cardinality=452
+====
+# Dynamic partition insert into an unaware-bucket table: any writer may write any
+# partition, the input is sorted by the partition column.
+insert into functional_parquet.paimon_partitioned partition (userid)
+select movieid, rating, `timestamp`, userid
+from functional_parquet.paimon_non_partitioned
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITION-KEYS=(userid)]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+01:SORT
+|  order by: userid ASC NULLS LAST
+|  row-size=20B cardinality=452
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=20B cardinality=452
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITION-KEYS=(userid)]
+|  bucket-mode=BUCKET_UNAWARE write-only=true
+|
+01:SORT
+|  order by: userid ASC NULLS LAST
+|  row-size=20B cardinality=452
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=20B cardinality=452
+====

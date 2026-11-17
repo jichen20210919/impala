@@ -56,6 +56,9 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
     self.run_test_case('QueryTest/paimon-negative',
                        vector, unique_database)
 
+  def test_paimon_insert(self, vector, unique_database):
+    self.run_test_case('QueryTest/paimon-insert', vector, unique_database)
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):

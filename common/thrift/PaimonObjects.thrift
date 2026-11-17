@@ -177,3 +177,61 @@ struct TPaimonSplit {
   // serialized form of split lists.
   2: required list<binary> data_split
 }
+
+// Parameters of the native (paimon-cpp) Paimon table sink used by INSERT.
+struct TPaimonTableSink {
+  // Root location of the Paimon table.
+  1: required string table_location
+  // Options passed to paimon-cpp WriteContextBuilder.SetOptions().
+  2: required map<string, string> write_options
+  // Names of the Paimon fields, in Paimon schema order.
+  3: required list<string> field_names
+  // For each Paimon field (in schema order), the index of the sink output expr
+  // producing its value.
+  4: required list<i32> field_to_output_expr
+  // Names of the partition keys, in Paimon partition key order. The output exprs of
+  // the partition keys are always placed after the non-partition fields.
+  5: required list<string> partition_keys
+  // Paimon 'bucket' option. -1 means unaware bucket.
+  6: required i32 num_buckets
+  // Positions (in Paimon schema order) of the bucket key fields. Set only when
+  // num_buckets > 0.
+  7: optional list<i32> bucket_key_field_pos
+  // Whether the table has a primary key.
+  8: required bool is_pk_table
+  // Value of the 'partition.default-name' option, used for NULL partition values.
+  9: required string partition_default_name
+  // For each Paimon field (in schema order), the precision of a TIMESTAMP or
+  // TIMESTAMP_LTZ field, or -1 for other types.
+  10: required list<i32> field_timestamp_precision
+  // For each Paimon field (in schema order), whether it is a TIMESTAMP_LTZ field.
+  11: required list<bool> field_is_timestamp_ltz
+}
+
+enum TPaimonOperation {
+  INSERT = 0
+}
+
+// Paimon-specific part of TFinalizeParams.
+struct TPaimonDmlFinalizeParams {
+  1: required TPaimonOperation operation
+  // Commit user shared by all writers of the statement.
+  2: required string commit_user
+  // Set for INSERT OVERWRITE that targets a fully static partition or an
+  // unpartitioned table. Empty map means the whole table. Not set means dynamic
+  // partition overwrite (only partitions receiving data are replaced).
+  3: optional map<string, string> static_overwrite_partition
+}
+
+// Paimon operation sent to catalogd for committing the DML.
+struct TPaimonOperationParam {
+  1: required TPaimonOperation operation
+  2: required string commit_user
+  3: required bool is_overwrite
+  // See TPaimonDmlFinalizeParams.static_overwrite_partition.
+  4: optional map<string, string> static_overwrite_partition
+  // Serialization version of 'commit_messages'.
+  5: required i32 commit_message_version
+  // Commit messages produced by paimon-cpp CommitMessage::Serialize().
+  6: required list<binary> commit_messages
+}

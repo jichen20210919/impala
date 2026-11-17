@@ -17,8 +17,10 @@
 
 #include "exec/paimon/impala-paimon-file-system.h"
 
+#include <fcntl.h>
 #include <algorithm>
 #include <cerrno>
+#include <limits>
 
 #include "common/object-pool.h"
 #include "common/status.h"
@@ -157,6 +159,64 @@ class ImpalaPaimonInputStream : public paimon::InputStream {
   ObjectPool range_pool_;
 };
 
+/// Output stream that writes a new file through libhdfs.
+class ImpalaPaimonOutputStream : public paimon::OutputStream {
+ public:
+  ImpalaPaimonOutputStream(string path, hdfsFS fs, hdfsFile file)
+    : path_(std::move(path)), fs_(fs), file_(file) {}
+
+  ~ImpalaPaimonOutputStream() override {
+    if (file_ != nullptr) {
+      paimon::Status status = Close();
+      if (!status.ok()) LOG(WARNING) << status.ToString();
+    }
+  }
+
+  paimon::Result<int64_t> Write(const char* buffer, int64_t size) override {
+    if (file_ == nullptr) return paimon::Status::Invalid("Stream closed: ", path_);
+    int64_t written = 0;
+    while (written < size) {
+      int32_t chunk = static_cast<int32_t>(
+          std::min<int64_t>(size - written, std::numeric_limits<int32_t>::max()));
+      tSize ret = hdfsWrite(fs_, file_, buffer + written, chunk);
+      if (ret < 0) {
+        return paimon::Status::IOError(GetHdfsErrorMsg("Failed to write to ", path_));
+      }
+      written += ret;
+    }
+    pos_ += written;
+    return written;
+  }
+
+  paimon::Status Flush() override {
+    if (file_ == nullptr) return paimon::Status::Invalid("Stream closed: ", path_);
+    if (hdfsHFlush(fs_, file_) != 0) {
+      return paimon::Status::IOError(GetHdfsErrorMsg("Failed to flush ", path_));
+    }
+    return paimon::Status::OK();
+  }
+
+  paimon::Result<int64_t> GetPos() const override { return pos_; }
+
+  paimon::Result<string> GetUri() const override { return path_; }
+
+  paimon::Status Close() override {
+    if (file_ == nullptr) return paimon::Status::OK();
+    int ret = hdfsCloseFile(fs_, file_);
+    file_ = nullptr;
+    if (ret != 0) {
+      return paimon::Status::IOError(GetHdfsErrorMsg("Failed to close ", path_));
+    }
+    return paimon::Status::OK();
+  }
+
+ private:
+  const string path_;
+  const hdfsFS fs_;
+  hdfsFile file_;
+  int64_t pos_ = 0;
+};
+
 } // namespace
 
 ImpalaPaimonFileSystem::ImpalaPaimonFileSystem(
@@ -211,22 +271,58 @@ paimon::Result<unique_ptr<paimon::InputStream>> ImpalaPaimonFileSystem::Open(
       reader_context_, path, info.fs, info.length, info.mtime_ms, cache_options_));
 }
 
+void ImpalaPaimonFileSystem::InvalidatePath(const string& path) const {
+  std::lock_guard<std::mutex> l(lock_);
+  path_cache_.erase(path);
+}
+
 paimon::Result<unique_ptr<paimon::OutputStream>> ImpalaPaimonFileSystem::Create(
     const string& path, bool overwrite) const {
-  return paimon::Status::NotImplemented("Impala Paimon file system is read-only");
+  hdfsFS fs;
+  PAIMON_RETURN_NOT_OK(GetConnection(path, &fs));
+  if (!overwrite && hdfsExists(fs, path.c_str()) == 0) {
+    return paimon::Status::Exist("File already exists: ", path);
+  }
+  InvalidatePath(path);
+  hdfsFile file = hdfsOpenFile(fs, path.c_str(), O_WRONLY, 0, 0, 0);
+  if (file == nullptr) {
+    return paimon::Status::IOError(GetHdfsErrorMsg("Failed to create ", path));
+  }
+  return unique_ptr<paimon::OutputStream>(new ImpalaPaimonOutputStream(path, fs, file));
 }
 
 paimon::Status ImpalaPaimonFileSystem::Mkdirs(const string& path) const {
-  return paimon::Status::NotImplemented("Impala Paimon file system is read-only");
+  hdfsFS fs;
+  PAIMON_RETURN_NOT_OK(GetConnection(path, &fs));
+  if (hdfsCreateDirectory(fs, path.c_str()) != 0) {
+    return paimon::Status::IOError(
+        GetHdfsErrorMsg("Failed to create directory ", path));
+  }
+  return paimon::Status::OK();
 }
 
 paimon::Status ImpalaPaimonFileSystem::Rename(
     const string& src, const string& dst) const {
-  return paimon::Status::NotImplemented("Impala Paimon file system is read-only");
+  hdfsFS fs;
+  PAIMON_RETURN_NOT_OK(GetConnection(src, &fs));
+  InvalidatePath(src);
+  InvalidatePath(dst);
+  if (hdfsRename(fs, src.c_str(), dst.c_str()) != 0) {
+    return paimon::Status::IOError(
+        GetHdfsErrorMsg("Failed to rename " + src + " to ", dst));
+  }
+  return paimon::Status::OK();
 }
 
 paimon::Status ImpalaPaimonFileSystem::Delete(const string& path, bool recursive) const {
-  return paimon::Status::NotImplemented("Impala Paimon file system is read-only");
+  hdfsFS fs;
+  PAIMON_RETURN_NOT_OK(GetConnection(path, &fs));
+  InvalidatePath(path);
+  if (hdfsExists(fs, path.c_str()) != 0) return paimon::Status::OK();
+  if (hdfsDelete(fs, path.c_str(), recursive ? 1 : 0) != 0) {
+    return paimon::Status::IOError(GetHdfsErrorMsg("Failed to delete ", path));
+  }
+  return paimon::Status::OK();
 }
 
 paimon::Result<paimon::FileStatus> ImpalaPaimonFileSystem::GetFileStatus(
@@ -254,9 +350,10 @@ paimon::Status ImpalaPaimonFileSystem::ListFileStatus(const string& path,
   errno = 0;
   hdfsFileInfo* entries = hdfsListDirectory(fs, path.c_str(), &num_entries);
   if (entries == nullptr) {
-    // libhdfs returns nullptr with errno 0 for an empty directory.
-    if (errno == 0) return paimon::Status::OK();
-    if (errno == ENOENT) return paimon::Status::NotExist("Path not found: ", path);
+    // libhdfs returns nullptr with errno 0 for an empty directory. Treat a missing
+    // path as empty too: paimon-cpp's LocalFileSystem does the same, and PK writers
+    // list the snapshot dir before the first commit has created it.
+    if (errno == 0 || errno == ENOENT) return paimon::Status::OK();
     return paimon::Status::IOError(GetHdfsErrorMsg("Failed to list directory ", path));
   }
   for (int i = 0; i < num_entries; ++i) {

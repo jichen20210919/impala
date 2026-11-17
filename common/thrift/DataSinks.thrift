@@ -27,6 +27,7 @@ include "Partitions.thrift"
 include "PlanNodes.thrift"
 include "ResourceProfile.thrift"
 include "CatalogObjects.thrift"
+include "PaimonObjects.thrift"
 
 enum TDataSinkType {
   DATA_STREAM_SINK = 0
@@ -58,6 +59,7 @@ enum TTableSinkType {
   HDFS = 0
   HBASE = 1
   KUDU = 2
+  PAIMON = 3
 }
 
 // Sink which forwards data to a remote plan fragment,
@@ -174,6 +176,7 @@ struct TTableSink {
   4: optional THdfsTableSink hdfs_table_sink
   5: optional TKuduTableSink kudu_table_sink
   6: optional TIcebergDeleteSink iceberg_delete_sink
+  7: optional PaimonObjects.TPaimonTableSink paimon_table_sink
 }
 
 struct TDataSink {

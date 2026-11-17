@@ -27,6 +27,8 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.thrift.TColumn;
 import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.thrift.TDropTableOrViewParams;
+import org.apache.impala.thrift.TPaimonOperationParam;
+import org.apache.impala.util.DebugUtils;
 import org.apache.impala.util.EventSequence;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.catalog.CatalogContext;
@@ -37,19 +39,29 @@ import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.FileSystemSchemaManager;
 import org.apache.paimon.schema.SchemaManager;
 import org.apache.paimon.schema.TableSchema;
+import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.table.sink.BatchWriteBuilder;
+import org.apache.paimon.table.sink.CommitMessage;
+import org.apache.paimon.table.sink.CommitMessageSerializer;
+import org.apache.paimon.table.sink.TableCommitImpl;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.utils.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 
 /**
  * This is a helper for the CatalogOpExecutor to provide Paimon related DDL functionality
@@ -209,5 +221,91 @@ public class PaimonCatalogOpExecutor {
       catalogTimeline.markEvent("Dropped table using Paimon");
     }
     return true;
+  }
+
+  /**
+   * Commits the data files written by the backend PaimonTableSinks of an INSERT
+   * statement. 'param.commit_messages' holds the serialized Paimon CommitMessages
+   * produced by paimon-cpp. Overwrite semantics follow Hive/Impala:
+   * <ul>
+   *   <li>unpartitioned table: the whole table is replaced, even with no new rows</li>
+   *   <li>fully static partition spec: the partition is replaced, even with no new
+   *   rows</li>
+   *   <li>dynamic partitions: only partitions that received rows are replaced</li>
+   * </ul>
+   * Returns the number of committed committables (0 if nothing was committed).
+   */
+  public static int commitInsert(FileStoreTable table, TPaimonOperationParam param,
+      @Nullable String debugAction, EventSequence catalogTimeline)
+      throws ImpalaRuntimeException {
+    List<CommitMessage> messages = deserializeCommitMessages(param);
+    catalogTimeline.markEvent(
+        "Deserialized " + messages.size() + " Paimon commit messages");
+    FileStoreTable commitTable = table;
+    Map<String, String> overwritePartition = null;
+    if (param.isIs_overwrite()) {
+      if (param.isSetStatic_overwrite_partition()) {
+        overwritePartition = new HashMap<>(param.getStatic_overwrite_partition());
+        commitTable = table.copy(Collections.singletonMap(
+            CoreOptions.DYNAMIC_PARTITION_OVERWRITE.key(), "false"));
+      } else {
+        overwritePartition = Collections.emptyMap();
+        commitTable = table.copy(Collections.singletonMap(
+            CoreOptions.DYNAMIC_PARTITION_OVERWRITE.key(), "true"));
+      }
+    }
+    if (overwritePartition == null && messages.isEmpty()) return 0;
+
+    TableCommitImpl commit = commitTable.newCommit(param.getCommit_user());
+    try {
+      commit.withOverwrite(overwritePartition);
+      if (debugAction != null) {
+        DebugUtils.executeDebugAction(debugAction, DebugUtils.PAIMON_COMMIT);
+      }
+      Map<Long, List<CommitMessage>> committables = new HashMap<>();
+      committables.put(BatchWriteBuilder.COMMIT_IDENTIFIER, messages);
+      int numCommitted = commit.filterAndCommit(committables);
+      catalogTimeline.markEvent("Committed Paimon " +
+          (param.isIs_overwrite() ? "INSERT OVERWRITE" : "INSERT"));
+      return numCommitted;
+    } catch (Exception e) {
+      try {
+        commit.abort(messages);
+      } catch (Exception abortEx) {
+        LOG.warn("Failed to abort Paimon commit for table {}", table.name(), abortEx);
+      }
+      throw new ImpalaRuntimeException(String.format(
+          "Failed to commit INSERT into Paimon table %s: %s", table.name(),
+          e.getMessage()), e);
+    } finally {
+      try {
+        commit.close();
+      } catch (Exception e) {
+        LOG.warn("Failed to close Paimon commit for table {}", table.name(), e);
+      }
+    }
+  }
+
+  private static List<CommitMessage> deserializeCommitMessages(
+      TPaimonOperationParam param) throws ImpalaRuntimeException {
+    CommitMessageSerializer serializer = new CommitMessageSerializer();
+    int version = param.getCommit_message_version();
+    if (version > CommitMessageSerializer.CURRENT_VERSION + 1) {
+      throw new ImpalaRuntimeException(String.format(
+          "Unsupported Paimon commit message version %d (max supported: %d)",
+          version, CommitMessageSerializer.CURRENT_VERSION + 1));
+    }
+    List<CommitMessage> messages = new ArrayList<>(param.getCommit_messagesSize());
+    for (ByteBuffer buf : param.getCommit_messages()) {
+      byte[] bytes = new byte[buf.remaining()];
+      buf.duplicate().get(bytes);
+      try {
+        messages.add(serializer.deserialize(version, bytes));
+      } catch (IOException e) {
+        throw new ImpalaRuntimeException(
+            "Failed to deserialize Paimon commit message: " + e.getMessage(), e);
+      }
+    }
+    return messages;
   }
 }

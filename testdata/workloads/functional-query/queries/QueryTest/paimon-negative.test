@@ -4,9 +4,8 @@ CREATE TABLE paimon_test(
   level STRING
 )
 STORED AS PAIMON;
-INSERT INTO paimon_test values('1');
----- CATCH
-AnalysisException: Impala does not support INSERT into PAIMON table: $DATABASE.paimon_test
+---- RESULTS
+'Table has been created.'
 ====
 ---- QUERY
 TRUNCATE paimon_test
@@ -122,16 +121,6 @@ AnalysisException: COMPUTE STATS not supported for PAIMON table: paimon_test
 COMPUTE INCREMENTAL STATS paimon_test(userid) ;
 ---- CATCH
 AnalysisException: COMPUTE STATS not supported for PAIMON table: paimon_test
-====
----- QUERY
-INSERT INTO functional_parquet.paimon_non_partitioned VALUES (101, 201, 4.5, 1640995200000);
----- CATCH
-AnalysisException: Impala does not support INSERT into PAIMON table: functional_parquet.paimon_non_partitioned
-====
----- QUERY
-INSERT OVERWRITE TABLE functional_parquet.paimon_non_partitioned VALUES (102, 202, 3.8, 1640995201000);
----- CATCH
-AnalysisException: Impala does not support INSERT into PAIMON table: functional_parquet.paimon_non_partitioned
 ====
 ---- QUERY
 DELETE FROM functional_parquet.paimon_non_partitioned WHERE userid = 101;
