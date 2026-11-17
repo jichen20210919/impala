@@ -1855,6 +1855,14 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks the exchanges and the sink of INSERT statements into paimon tables.
+   */
+  @Test
+  public void testPaimonInsert() {
+    runPlannerTestFile("paimon-insert", "functional_parquet");
+  }
+
+  /**
    * Checks paimon scans of complex type columns and the unnesting of their collections.
    */
   @Test

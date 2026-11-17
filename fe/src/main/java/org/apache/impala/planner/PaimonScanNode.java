@@ -65,6 +65,8 @@ import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.types.ArrayType;
+import org.apache.paimon.types.BinaryType;
+import org.apache.paimon.types.CharType;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.MapType;
@@ -89,6 +91,9 @@ import java.util.stream.Collectors;
 public class PaimonScanNode extends ScanNode {
   private final static Logger LOG = LoggerFactory.getLogger(PaimonScanNode.class);
   private final static long PAIMON_ROW_AVG_SIZE_OVERHEAD = 4L;
+  // Upper bound of the estimated size of a BINARY or CHAR column. Their default size is
+  // the declared length, which is Integer.MAX_VALUE for BINARY(MAX).
+  private final static long PAIMON_FIXED_LENGTH_MAX_AVG_SIZE = 1024L;
   // FeTable object.
   private final FePaimonTable table_;
 
@@ -211,9 +216,17 @@ public class PaimonScanNode extends ScanNode {
     List<DataField> dataColumns = paimonApiTable_.rowType().getFields();
     return dataColumns.stream()
                .filter(df -> fieldIdMap_.contains(df.id()))
-               .mapToInt(column -> column.type().defaultSize())
+               .mapToLong(column -> estimateColumnSize(column.type()))
                .sum()
         + PAIMON_ROW_AVG_SIZE_OVERHEAD;
+  }
+
+  private static long estimateColumnSize(DataType type) {
+    long size = type.defaultSize();
+    if (type instanceof BinaryType || type instanceof CharType) {
+      size = Math.min(size, PAIMON_FIXED_LENGTH_MAX_AVG_SIZE);
+    }
+    return size;
   }
   /**
    * Compute the scan range locations for the given table using the scan tokens.

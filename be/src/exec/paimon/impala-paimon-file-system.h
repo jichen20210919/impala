@@ -34,9 +34,10 @@ namespace io {
 class RequestContext;
 }
 
-/// paimon::FileSystem implementation used by the native Paimon scanner. Data reads go
-/// through the Impala IoMgr (and its data cache) on 'reader_context'. File metadata
-/// comes from libhdfs and is cached per path. Write operations are not supported.
+/// paimon::FileSystem implementation used by the native Paimon scanner and table sink.
+/// Data reads go through the Impala IoMgr (and its data cache) on 'reader_context'.
+/// File metadata comes from libhdfs and is cached per path. Writes, directory creation,
+/// renames and deletes go through libhdfs and invalidate the cached metadata.
 ///
 /// Thread-safe. 'reader_context' must outlive this object and every stream it opens.
 class ImpalaPaimonFileSystem : public paimon::FileSystem {
@@ -75,6 +76,9 @@ class ImpalaPaimonFileSystem : public paimon::FileSystem {
 
   /// Returns the libhdfs connection for 'path'.
   static paimon::Status GetConnection(const std::string& path, hdfsFS* fs);
+
+  /// Drops the cached metadata of 'path'.
+  void InvalidatePath(const std::string& path) const;
 
   io::RequestContext* const reader_context_;
   const int cache_options_;

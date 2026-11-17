@@ -974,6 +974,12 @@ Status Coordinator::FinalizeHdfsDml() {
   VLOG_QUERY << "Finalizing query: " << PrintId(query_id());
   SCOPED_TIMER(finalization_timer_);
   Status return_status = UpdateExecState(Status::OK(), nullptr, FLAGS_hostname);
+  if (finalize_params()->__isset.paimon_params) {
+    // Paimon sinks write data files to their final locations. The files are committed
+    // to the table by catalogd in UpdateCatalog(), so there is nothing to move here.
+    DCHECK(!finalize_params()->__isset.staging_dir);
+    return return_status;
+  }
   HdfsTableDescriptor* hdfs_table = nullptr;
   if (return_status.ok()) {
     DCHECK(query_ctx().__isset.desc_tbl_serialized);

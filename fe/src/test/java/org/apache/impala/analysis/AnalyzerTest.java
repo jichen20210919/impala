@@ -966,14 +966,22 @@ public class AnalyzerTest extends FrontendTestBase {
 
   @Test
   public void tesPaimonDML() {
-    AnalysisError("INSERT INTO functional_parquet.paimon_non_partitioned " +
-        "VALUES (101, 201, 4.5, 1640995200000)",
-        "Impala does not support INSERT into PAIMON table: " +
-            "functional_parquet.paimon_non_partitioned");
-    AnalysisError("INSERT OVERWRITE TABLE functional_parquet.paimon_non_partitioned " +
-        "VALUES (102, 202, 3.8, 1640995201000)",
-        "Impala does not support INSERT into PAIMON table: " +
-            "functional_parquet.paimon_non_partitioned");
+    AnalyzesOk("INSERT INTO functional_parquet.paimon_non_partitioned " +
+        "VALUES (101, 201, 4.5, 1640995200000)");
+    AnalyzesOk("INSERT OVERWRITE TABLE functional_parquet.paimon_non_partitioned " +
+        "VALUES (102, 202, 3.8, 1640995201000)");
+    AnalyzesOk("INSERT INTO functional_parquet.paimon_partitioned PARTITION (userid) " +
+        "SELECT movieid, rating, ts, userid FROM functional_parquet.paimon_partitioned");
+    AnalyzesOk("INSERT INTO functional_parquet.paimon_partitioned " +
+        "PARTITION (userid=1) VALUES (201, 4.5, 1640995200000)");
+    AnalyzesOk("INSERT OVERWRITE functional_parquet.paimon_partitioned " +
+        "PARTITION (userid) " +
+        "SELECT movieid, rating, ts, userid FROM functional_parquet.paimon_partitioned");
+    AnalyzesOk("INSERT OVERWRITE functional_parquet.paimon_partitioned " +
+        "PARTITION (userid=1) VALUES (201, 4.5, 1640995200000)");
+    AnalysisError("INSERT INTO functional_parquet.paimon_partitioned " +
+        "SELECT * FROM functional_parquet.paimon_partitioned",
+        "Not enough partition columns mentioned in query. Missing columns are: userid");
     AnalysisError("DELETE FROM functional_parquet.paimon_non_partitioned " +
         "WHERE userid = 101",
         "Impala only supports modifying Kudu and Iceberg tables, " +
