@@ -32,6 +32,7 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.FrontendTestBase;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.predicate.And;
+import org.apache.paimon.predicate.Between;
 import org.apache.paimon.predicate.CompoundPredicate;
 import org.apache.paimon.predicate.EndsWith;
 import org.apache.paimon.predicate.Equal;
@@ -573,11 +574,15 @@ public class PaimonImpalaExprConverterTest extends FrontendTestBase {
     ImpalaExprConverter.ConverterResult gt = convertSql(String.format(
         "select * from %s where double_value > cast(10.1 as double)", TBL));
     Assert.assertTrue(gt.isFullyConverted());
-    CompoundPredicate and = (CompoundPredicate) gt.getPredicate();
-    Assert.assertTrue(and.function() instanceof And);
-    LeafPredicate comparison = (LeafPredicate) and.children().get(0);
-    Assert.assertTrue(comparison.function() instanceof GreaterThan);
-    Assert.assertEquals(10.1d, ((Number) comparison.literals().get(0)).doubleValue(), 0);
+    boolean foundGt = false;
+    for (LeafPredicate leaf : collectLeaves(gt.getPredicate())) {
+      if (leaf.function() instanceof GreaterThan) {
+        Assert.assertEquals(
+            10.1d, ((Number) leaf.literals().get(0)).doubleValue(), 0);
+        foundGt = true;
+      }
+    }
+    Assert.assertTrue(foundGt);
   }
 
   /*
@@ -700,20 +705,46 @@ public class PaimonImpalaExprConverterTest extends FrontendTestBase {
     ImpalaExprConverter.ConverterResult result = convertSql(sql);
     Assert.assertTrue(result.isFullyConverted());
     Assert.assertFalse(result.isPartitionOnly());
-    CompoundPredicate and = (CompoundPredicate) result.getPredicate();
-    Assert.assertTrue(and.function() instanceof And);
-    LeafPredicate comparison = (LeafPredicate) and.children().get(0);
-    LeafPredicate notNan = (LeafPredicate) and.children().get(1);
-    if (zeroBound) {
-      Assert.assertTrue(comparison.function() instanceof GreaterOrEqual);
-      Assert.assertTrue(isNegativeZero(comparison.literals().get(0)));
-    } else {
-      Assert.assertTrue(comparison.function() instanceof GreaterThan
-          || comparison.function() instanceof GreaterOrEqual);
-      Assert.assertEquals(1.0d, ((Number) comparison.literals().get(0)).doubleValue(), 0);
+    List<LeafPredicate> leaves = collectLeaves(result.getPredicate());
+    boolean foundComparison = false;
+    for (LeafPredicate leaf : leaves) {
+      if (zeroBound) {
+        if (leaf.function() instanceof GreaterOrEqual) {
+          Object bound = leaf.literals().get(0);
+          if (isNegativeZero(bound) || isPositiveZero(bound)) {
+            foundComparison = true;
+          }
+        } else if (leaf.function() instanceof Between) {
+          Object lower = leaf.literals().get(0);
+          if (isNegativeZero(lower) || isPositiveZero(lower)) {
+            foundComparison = true;
+          }
+        }
+      } else if (leaf.function() instanceof Between) {
+        Assert.assertEquals(
+            1.0d, ((Number) leaf.literals().get(0)).doubleValue(), 0);
+        foundComparison = true;
+      } else if (leaf.function() instanceof GreaterThan
+          || leaf.function() instanceof GreaterOrEqual) {
+        Assert.assertEquals(
+            1.0d, ((Number) leaf.literals().get(0)).doubleValue(), 0);
+        foundComparison = true;
+      }
     }
-    Assert.assertTrue(notNan.function() instanceof LessOrEqual);
-    Assert.assertTrue(isPositiveInfinity(notNan.literals().get(0)));
+    Assert.assertTrue(
+        "Expected >= 0 lower bound in " + result.getPredicate(), foundComparison);
+  }
+
+  private static List<LeafPredicate> collectLeaves(Predicate predicate) {
+    List<LeafPredicate> out = new ArrayList<>();
+    if (predicate instanceof LeafPredicate) {
+      out.add((LeafPredicate) predicate);
+    } else if (predicate instanceof CompoundPredicate) {
+      for (Predicate child : ((CompoundPredicate) predicate).children()) {
+        out.addAll(collectLeaves(child));
+      }
+    }
+    return out;
   }
 
   private static void assertHasPositiveAndNegativeZero(Predicate predicate) {

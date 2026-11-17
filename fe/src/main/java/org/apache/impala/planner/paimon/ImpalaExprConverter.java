@@ -48,8 +48,11 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.InternalException;
 import org.apache.impala.util.ExprUtil;
 import org.apache.paimon.data.BinaryString;
+import org.apache.paimon.predicate.EndsWith;
+import org.apache.paimon.predicate.LeafPredicate;
 import org.apache.paimon.predicate.Predicate;
 import org.apache.paimon.predicate.PredicateBuilder;
+import org.apache.paimon.predicate.StartsWith;
 import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.DataTypeRoot;
 import org.apache.paimon.types.DecimalType;
@@ -222,6 +225,9 @@ public class ImpalaExprConverter {
         // superset drops rows the original NOT would keep, and Paimon applies the
         // filter before Impala can re-check it.
         if (child.isFailed() || !child.isFullyConverted()) {
+          return ConverterResult.failed();
+        }
+        if (isUnsafeToNegate(child.getPredicate())) {
           return ConverterResult.failed();
         }
         Optional<Predicate> negate = child.getPredicate().negate();
@@ -922,5 +928,24 @@ public class ImpalaExprConverter {
 
   private int fieldIndex(String field) {
     return PaimonUtil.getFieldIndexByNameIgnoreCase(rowType_, field);
+  }
+
+  /**
+   * Paimon can negate equality predicates, but negating startsWith/endsWith still does
+   * not match Impala NOT LIKE semantics for prefix/suffix patterns.
+   */
+  private static boolean isUnsafeToNegate(Predicate predicate) {
+    if (predicate instanceof LeafPredicate) {
+      Object function = ((LeafPredicate) predicate).function();
+      return function instanceof StartsWith || function instanceof EndsWith;
+    }
+    if (predicate instanceof org.apache.paimon.predicate.CompoundPredicate) {
+      org.apache.paimon.predicate.CompoundPredicate compound =
+          (org.apache.paimon.predicate.CompoundPredicate) predicate;
+      for (Predicate child : compound.children()) {
+        if (isUnsafeToNegate(child)) return true;
+      }
+    }
+    return false;
   }
 }
