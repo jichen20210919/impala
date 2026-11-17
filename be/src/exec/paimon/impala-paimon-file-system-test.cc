@@ -130,6 +130,13 @@ TEST_F(ImpalaPaimonFileSystemTest, Metadata) {
   basic_statuses.clear();
   ASSERT_TRUE(fs_->ListDir(dir_ + "/sub", &basic_statuses).ok());
   EXPECT_EQ(0, basic_statuses.size());
+  // Missing directories list as empty, matching paimon-cpp LocalFileSystem.
+  statuses.clear();
+  ASSERT_TRUE(fs_->ListFileStatus(dir_ + "/missing", &statuses).ok());
+  EXPECT_TRUE(statuses.empty());
+  basic_statuses.clear();
+  ASSERT_TRUE(fs_->ListDir(dir_ + "/missing", &basic_statuses).ok());
+  EXPECT_TRUE(basic_statuses.empty());
 }
 
 TEST_F(ImpalaPaimonFileSystemTest, SyncRead) {
@@ -209,11 +216,50 @@ TEST_F(ImpalaPaimonFileSystemTest, Cancellation) {
   EXPECT_TRUE(result.IsCancelled()) << result.ToString();
 }
 
-TEST_F(ImpalaPaimonFileSystemTest, ReadOnly) {
-  EXPECT_TRUE(fs_->Create(dir_ + "/new", false).status().IsNotImplemented());
-  EXPECT_TRUE(fs_->Mkdirs(dir_ + "/newdir").IsNotImplemented());
-  EXPECT_TRUE(fs_->Rename(file_, dir_ + "/renamed").IsNotImplemented());
-  EXPECT_TRUE(fs_->Delete(file_, false).IsNotImplemented());
+TEST_F(ImpalaPaimonFileSystemTest, Write) {
+  const string new_dir = dir_ + "/newdir/nested";
+  ASSERT_TRUE(fs_->Mkdirs(new_dir).ok());
+  EXPECT_TRUE(boost::filesystem::is_directory(local_dir_ + "/newdir/nested"));
+
+  const string new_file = new_dir + "/new.bin";
+  const string content = "paimon native write";
+  {
+    auto stream = fs_->Create(new_file, /*overwrite=*/false);
+    ASSERT_TRUE(stream.ok()) << stream.status().ToString();
+    unique_ptr<paimon::OutputStream> out = std::move(stream).value();
+    auto written = out->Write(content.data(), 6);
+    ASSERT_TRUE(written.ok()) << written.status().ToString();
+    EXPECT_EQ(6, written.value());
+    written = out->Write(content.data() + 6, content.size() - 6);
+    ASSERT_TRUE(written.ok());
+    EXPECT_EQ(content.size(), out->GetPos().value());
+    EXPECT_TRUE(out->Flush().ok());
+    EXPECT_TRUE(out->Close().ok());
+    EXPECT_TRUE(out->Close().ok());
+  }
+  EXPECT_TRUE(fs_->Create(new_file, /*overwrite=*/false).status().IsExist());
+
+  string read_back;
+  ASSERT_TRUE(fs_->ReadFile(new_file, &read_back).ok());
+  EXPECT_EQ(content, read_back);
+
+  // Overwriting must not return the cached length of the old file.
+  const string shorter = "short";
+  ASSERT_TRUE(fs_->WriteFile(new_file, shorter, /*overwrite=*/true).ok());
+  ASSERT_TRUE(fs_->ReadFile(new_file, &read_back).ok());
+  EXPECT_EQ(shorter, read_back);
+
+  const string renamed = new_dir + "/renamed.bin";
+  ASSERT_TRUE(fs_->Rename(new_file, renamed).ok());
+  EXPECT_FALSE(fs_->Exists(new_file).value());
+  EXPECT_TRUE(fs_->Exists(renamed).value());
+
+  ASSERT_TRUE(fs_->Delete(renamed, /*recursive=*/false).ok());
+  EXPECT_FALSE(fs_->Exists(renamed).value());
+  // Deleting a missing path succeeds.
+  EXPECT_TRUE(fs_->Delete(renamed, /*recursive=*/false).ok());
+  ASSERT_TRUE(fs_->Delete(dir_ + "/newdir", /*recursive=*/true).ok());
+  EXPECT_FALSE(boost::filesystem::exists(local_dir_ + "/newdir"));
   EXPECT_TRUE(boost::filesystem::exists(local_dir_ + "/data.bin"));
 }
 

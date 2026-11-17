@@ -18,6 +18,7 @@
 
 package org.apache.impala.analysis.paimon;
 
+import com.google.common.base.Preconditions;
 import com.google.common.collect.Sets;
 
 import org.apache.impala.analysis.AnalysisUtils;
@@ -25,17 +26,20 @@ import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.ColumnDef;
 import org.apache.impala.analysis.CreateTableStmt;
 import org.apache.impala.analysis.ShowStatsStmt;
+import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.Table;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonImpalaTypeUtils;
 import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TBucketType;
 import org.apache.impala.thrift.TPaimonCatalog;
 import org.apache.impala.thrift.TShowStatsParams;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.options.OptionsUtils;
+import org.apache.paimon.table.FileStoreTable;
 
 import java.util.List;
 import java.util.Map;
@@ -100,6 +104,26 @@ public class PaimonAnalyzer {
       default:
         throw new AnalysisException(
             statsOp.toSql() + " is not supported for Paimon Table");
+    }
+  }
+
+  /**
+   * Check that the target of an INSERT statement is a Paimon table Impala can write.
+   */
+  public static void analyzeInsertStmt(FeTable table) throws AnalysisException {
+    Preconditions.checkState(table instanceof FePaimonTable);
+    FileStoreTable fileStoreTable =
+        PaimonWriteUtil.getFileStoreTable((FePaimonTable) table);
+    if (fileStoreTable == null) {
+      throw new AnalysisException(String.format(
+          "Impala does not support INSERT into Paimon table %s: not a file store table",
+          table.getFullName()));
+    }
+    String reason = PaimonWriteUtil.getUnsupportedWriteReason(fileStoreTable);
+    if (reason != null) {
+      throw new AnalysisException(String.format(
+          "Impala does not support INSERT into Paimon table %s: %s",
+          table.getFullName(), reason));
     }
   }
 

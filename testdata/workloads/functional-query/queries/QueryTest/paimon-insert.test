@@ -1,0 +1,213 @@
+====
+---- QUERY
+CREATE TABLE append_tbl (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO append_tbl VALUES (1, 'a'), (2, 'b'), (3, NULL);
+---- RUNTIME_PROFILE
+NumModifiedRows: 3
+====
+---- QUERY
+INSERT INTO append_tbl SELECT CAST(id + 10 AS INT), concat(name, '2') FROM append_tbl;
+SELECT * FROM append_tbl ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'NULL'
+11,'a2'
+12,'b2'
+13,'NULL'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# INSERT OVERWRITE replaces the whole unpartitioned table.
+INSERT OVERWRITE append_tbl VALUES (100, 'x');
+SELECT * FROM append_tbl;
+---- RESULTS
+100,'x'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# INSERT OVERWRITE without rows truncates an unpartitioned table.
+INSERT OVERWRITE append_tbl SELECT * FROM append_tbl WHERE id < 0;
+SELECT count(*) FROM append_tbl;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+CREATE TABLE part_tbl (
+  id INT,
+  name STRING
+)
+PARTITIONED BY (dt STRING, hh INT)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# Static partition.
+INSERT INTO part_tbl PARTITION (dt='2024-01-01', hh=1) VALUES (1, 'a'), (2, 'b');
+---- RUNTIME_PROFILE
+NumModifiedRows: 2
+====
+---- QUERY
+# Dynamic and mixed partitions, including a NULL partition value.
+INSERT INTO part_tbl PARTITION (dt, hh) VALUES
+  (3, 'c', '2024-01-01', 2), (4, 'd', '2024-01-02', 1), (5, 'e', NULL, NULL);
+INSERT INTO part_tbl PARTITION (dt='2024-01-02', hh) VALUES (6, 'f', 2);
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+1,'a','2024-01-01',1
+2,'b','2024-01-01',1
+3,'c','2024-01-01',2
+4,'d','2024-01-02',1
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# Overwriting a static partition only replaces that partition.
+INSERT OVERWRITE part_tbl PARTITION (dt='2024-01-01', hh=1) VALUES (10, 'aa');
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+3,'c','2024-01-01',2
+4,'d','2024-01-02',1
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+10,'aa','2024-01-01',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# Overwriting a static partition without rows clears it.
+INSERT OVERWRITE part_tbl PARTITION (dt='2024-01-01', hh=2)
+SELECT id, name FROM part_tbl WHERE id < 0;
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+4,'d','2024-01-02',1
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+10,'aa','2024-01-01',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# Dynamic overwrite only replaces the partitions that receive rows.
+INSERT OVERWRITE part_tbl PARTITION (dt='2024-01-02', hh) VALUES (20, 'x', 1);
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+10,'aa','2024-01-01',1
+20,'x','2024-01-02',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# Dynamic overwrite without rows keeps all data.
+INSERT OVERWRITE part_tbl PARTITION (dt, hh)
+SELECT id, name, dt, hh FROM part_tbl WHERE id < 0;
+SELECT count(*) FROM part_tbl;
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+CREATE TABLE pk_tbl (
+  id INT,
+  name STRING,
+  amount DECIMAL(10,2),
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO pk_tbl VALUES (1, 'a', 1.10), (2, 'b', 2.20), (3, 'c', 3.30);
+INSERT INTO pk_tbl VALUES (2, 'bb', 22.20), (4, 'd', 4.40);
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+1,'a',1.10
+2,'bb',22.20
+3,'c',3.30
+4,'d',4.40
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+INSERT OVERWRITE pk_tbl VALUES (5, 'e', 5.50);
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+5,'e',5.50
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+CREATE TABLE alltypes_tbl (
+  bool_col BOOLEAN,
+  tinyint_col TINYINT,
+  smallint_col SMALLINT,
+  int_col INT,
+  bigint_col BIGINT,
+  float_col FLOAT,
+  double_col DOUBLE,
+  decimal_col DECIMAL(20,5),
+  char_col CHAR(5),
+  varchar_col VARCHAR(10),
+  string_col STRING,
+  binary_col BINARY,
+  date_col DATE,
+  timestamp_col TIMESTAMP
+)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO alltypes_tbl VALUES
+  (true, 1, 2, 3, 4, 5.5, 6.25, 12345.6789, CAST('ab' AS CHAR(5)),
+   CAST('vc' AS VARCHAR(10)), 'str', CAST('bin' AS BINARY),
+   DATE '2024-02-29', CAST('2024-01-02 03:04:05.123456' AS TIMESTAMP)),
+  (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+SELECT * FROM alltypes_tbl ORDER BY int_col;
+---- RESULTS
+true,1,2,3,4,5.5,6.25,12345.67890,'ab   ','vc','str','bin',2024-02-29,2024-01-02 03:04:05.123456000
+NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'NULL','NULL','NULL','NULL',NULL,NULL
+---- TYPES
+BOOLEAN, TINYINT, SMALLINT, INT, BIGINT, FLOAT, DOUBLE, DECIMAL, CHAR, VARCHAR, STRING, BINARY, DATE, TIMESTAMP
+====
+---- QUERY
+# Primary-key tables without a fixed number of buckets use dynamic bucket mode.
+CREATE TABLE dynamic_bucket_tbl (
+  id INT,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON;
+INSERT INTO dynamic_bucket_tbl VALUES (1);
+---- CATCH
+bucket mode HASH_DYNAMIC is not supported
+====
+---- QUERY
+CREATE TABLE mod_bucket_tbl (
+  id INT
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='id', 'bucket-function.type'='mod');
+INSERT INTO mod_bucket_tbl VALUES (1);
+---- CATCH
+'bucket-function.type' = 'MOD' is not supported
+====

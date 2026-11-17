@@ -34,6 +34,7 @@
 #include "exec/local-multi-sink.h"
 #include "exec/multi-table-sink.h"
 #include "exec/nested-loop-join-builder.h"
+#include "exec/paimon/paimon-table-sink.h"
 #include "exec/partitioned-hash-join-builder.h"
 #include "exec/plan-root-sink.h"
 #include "exprs/scalar-expr-evaluator.h"
@@ -101,6 +102,9 @@ Status DataSinkConfig::CreateConfig(const TDataSink& thrift_sink,
           break;
         case TTableSinkType::HBASE:
           *data_sink = pool->Add(new HBaseTableSinkConfig());
+          break;
+        case TTableSinkType::PAIMON:
+          *data_sink = pool->Add(new PaimonTableSinkConfig());
           break;
         default:
           stringstream error_msg;

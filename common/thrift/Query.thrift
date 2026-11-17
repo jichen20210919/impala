@@ -26,6 +26,7 @@ include "Descriptors.thrift"
 include "Results.thrift"
 include "CatalogObjects.thrift"
 include "LineageGraph.thrift"
+include "PaimonObjects.thrift"
 
 // Enum for schema resolution strategies. A schema resolution strategy
 // determines how columns/fields are looked up in the data files.
@@ -1120,6 +1121,9 @@ struct TFinalizeParams {
 
   // Stores params for Iceberg operation
   9: optional TIcebergDmlFinalizeParams iceberg_params;
+
+  // Stores params for Paimon operation
+  10: optional PaimonObjects.TPaimonDmlFinalizeParams paimon_params;
 }
 
 struct TQueryExecRequestCompressed {

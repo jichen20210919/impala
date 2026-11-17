@@ -158,6 +158,7 @@ import org.apache.impala.catalog.monitor.CatalogMonitor;
 import org.apache.impala.catalog.monitor.CatalogOperationTracker;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonCatalogOpExecutor;
+import org.apache.impala.catalog.paimon.PaimonTable;
 import org.apache.impala.catalog.paimon.PaimonTableLoadingException;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
@@ -280,6 +281,7 @@ import org.apache.impala.util.ThreadNameAnnotator;
 import org.apache.impala.util.AvroSchemaParser;
 import org.apache.impala.util.AvroSchemaUtils;
 import org.apache.paimon.table.DataTable;
+import org.apache.paimon.table.FileStoreTable;
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -7770,6 +7772,9 @@ public class CatalogOpExecutor {
     // Only update metastore for Hdfs tables.
     Table table = getExistingTable(update.getDb_name(), update.getTarget_table(),
         "Load for INSERT", queryId, catalogTimeline);
+    if (table instanceof PaimonTable && update.isSetPaimon_operation()) {
+      return updatePaimonTable((PaimonTable) table, update, catalogTimeline);
+    }
     if (!(table instanceof FeFsTable)) {
       throw new InternalException("Unexpected table type: " +
           update.getTarget_table());
@@ -7932,6 +7937,60 @@ public class CatalogOpExecutor {
       catalogTimeline.markEvent(SENT_CATALOG_FOR_SYNC_DDL);
     }
 
+    if (update.isSetDebug_action()) {
+      DebugUtils.executeDebugAction(update.getDebug_action(),
+          DebugUtils.INSERT_FINISH_DELAY);
+    }
+    TRuntimeProfileNode profile = Frontend.createTRuntimeProfileNode("CatalogOp");
+    profile.addToEvent_sequences(catalogTimeline.toThrift());
+    response.setProfile(profile);
+    return response;
+  }
+
+  /**
+   * Commits the data files written by an INSERT into a Paimon table and reloads the
+   * table. Paimon tables have no HMS partitions, so none of the HDFS-specific partition
+   * and caching handling of updateCatalogImpl() applies.
+   */
+  private TUpdateCatalogResponse updatePaimonTable(PaimonTable table,
+      TUpdateCatalogRequest update, EventSequence catalogTimeline)
+      throws ImpalaException {
+    TUpdateCatalogResponse response = new TUpdateCatalogResponse();
+    tryWriteLock(table, "updating the catalog", catalogTimeline);
+    final Timer.Context context
+        = table.getMetrics().getTimer(HdfsTable.CATALOG_UPDATE_DURATION_METRIC).time();
+    InProgressTableModification modification = null;
+    try {
+      modification = new InProgressTableModification(catalog_, table);
+      catalog_.getLock().writeLock().unlock();
+      Preconditions.checkState(table.getPaimonApiTable() instanceof FileStoreTable);
+      PaimonCatalogOpExecutor.commitInsert(
+          (FileStoreTable) table.getPaimonApiTable(), update.getPaimon_operation(),
+          update.getDebug_action(), catalogTimeline);
+      response.setResult(new TCatalogUpdateResult());
+      response.getResult().setCatalog_service_id(JniCatalog.getServiceId());
+      response.getResult().setStatus(
+          new TStatus(TErrorCode.OK, new ArrayList<String>()));
+      loadTableMetadata(table, modification.newVersionNumber(), true, false,
+          "INSERT", update.getDebug_action(), catalogTimeline);
+      addTableToCatalogUpdate(table, update.header.want_minimal_response,
+          response.result);
+      modification.validateInProgressModificationComplete();
+    } catch (ImpalaException ex) {
+      if (modification != null) modification.cancelInflightEventIfExist();
+      throw ex;
+    } finally {
+      context.stop();
+      UnlockWriteLockIfErronouslyLocked();
+      table.releaseWriteLock();
+    }
+    catalogTimeline.markEvent("Finished updateCatalog request");
+
+    if (update.isSync_ddl()) {
+      response.getResult().setVersion(
+          catalog_.waitForSyncDdlVersion(response.getResult()));
+      catalogTimeline.markEvent(SENT_CATALOG_FOR_SYNC_DDL);
+    }
     if (update.isSetDebug_action()) {
       DebugUtils.executeDebugAction(update.getDebug_action(),
           DebugUtils.INSERT_FINISH_DELAY);
