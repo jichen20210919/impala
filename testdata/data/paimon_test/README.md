@@ -176,6 +176,11 @@ ALTER TABLE paimon_schema_evolution ALTER COLUMN small_value TYPE BIGINT;
 ALTER TABLE paimon_schema_evolution DROP COLUMN dropped;
 INSERT INTO paimon_schema_evolution VALUES (3, 'c', 30000000000, 3.5);
 ```
+## compat
+Static Paimon tables written by releases 1.0.1 through 2.1.0, in parquet,
+orc, and avro. functional_schema_template.sql copies each table to HDFS and
+creates an external Paimon table. QueryTest/paimon-format-compat and
+paimon-format-compat-native read them.
 ## TODO:
 Most of testing tables should be removed later once paimon write is supported
 for impala, if these table generation can be easily implemented using DML or

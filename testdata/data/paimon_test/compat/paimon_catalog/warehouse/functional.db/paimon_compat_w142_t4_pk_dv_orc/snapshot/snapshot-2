@@ -1,0 +1,16 @@
+{
+  "version" : 3,
+  "id" : 2,
+  "schemaId" : 0,
+  "baseManifestList" : "manifest-list-0c8fb136-e9e1-4ca1-94f3-17ed30942d40-2",
+  "baseManifestListSize" : 1110,
+  "deltaManifestList" : "manifest-list-0c8fb136-e9e1-4ca1-94f3-17ed30942d40-3",
+  "deltaManifestListSize" : 1108,
+  "commitUser" : "52b40355-6c44-4e34-8337-b3ed44e2f7aa",
+  "commitIdentifier" : 9223372036854775807,
+  "commitKind" : "COMPACT",
+  "timeMillis" : 1795078492325,
+  "totalRecordCount" : 3,
+  "deltaRecordCount" : 0,
+  "nextRowId" : 0
+}

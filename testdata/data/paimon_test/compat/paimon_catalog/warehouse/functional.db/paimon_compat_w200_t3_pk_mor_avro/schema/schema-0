@@ -1,0 +1,26 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "f_id",
+    "type" : "INT NOT NULL"
+  }, {
+    "id" : 1,
+    "name" : "f_name",
+    "type" : "STRING"
+  }, {
+    "id" : 2,
+    "name" : "f_amount",
+    "type" : "DECIMAL(10, 2)"
+  } ],
+  "highestFieldId" : 2,
+  "partitionKeys" : [ ],
+  "primaryKeys" : [ "f_id" ],
+  "options" : {
+    "bucket" : "2",
+    "write-only" : "true",
+    "file.format" : "avro"
+  },
+  "timeMillis" : 1795078496592
+}

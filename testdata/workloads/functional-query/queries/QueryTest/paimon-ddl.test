@@ -156,6 +156,21 @@ STORED AS PAIMON;
 'Table has been created.'
 ====
 ---- QUERY
+CREATE TABLE test_create_managed_paimon_avro_format (
+    user_id BIGINT,
+    item_id BIGINT,
+    behavior STRING)
+STORED AS PAIMON
+TBLPROPERTIES('file.format'='avro');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+DROP TABLE IF EXISTS test_create_managed_paimon_avro_format;
+---- RESULTS
+'Table has been dropped.'
+====
+---- QUERY
 DROP TABLE IF EXISTS test_create_managed_paimon_table;
 ---- RESULTS
 'Table has been dropped.'

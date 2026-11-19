@@ -5156,6 +5156,1699 @@ hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/paimon_catalog/wareho
 ====
 ---- DATASET
 functional
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t1_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t1_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t1_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t1_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t1_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t1_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t1_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t1_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t1_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t3_pk_mor_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t3_pk_mor_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t3_pk_mor_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t3_pk_mor_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t3_pk_mor_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t3_pk_mor_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t3_pk_mor_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t3_pk_mor_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t3_pk_mor_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t13_part_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t13_part_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t13_part_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t13_part_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t13_part_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t13_part_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t13_part_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t13_part_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t13_part_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t16_schema_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t16_schema_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t16_schema_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t16_schema_evolution_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t16_schema_evolution_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t16_schema_evolution_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w101_t16_schema_evolution_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t16_schema_evolution_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w101_t16_schema_evolution_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t1_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t1_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t1_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t1_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t1_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t1_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t1_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t1_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t1_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t3_pk_mor_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t3_pk_mor_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t3_pk_mor_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t3_pk_mor_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t3_pk_mor_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t3_pk_mor_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t3_pk_mor_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t3_pk_mor_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t3_pk_mor_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t13_part_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t13_part_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t13_part_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t13_part_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t13_part_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t13_part_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t13_part_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t13_part_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t13_part_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t16_schema_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t16_schema_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t16_schema_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t16_schema_evolution_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t16_schema_evolution_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t16_schema_evolution_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w111_t16_schema_evolution_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t16_schema_evolution_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w111_t16_schema_evolution_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t1_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t1_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t1_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t1_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t1_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t1_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t1_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t1_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t1_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t3_pk_mor_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t3_pk_mor_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t3_pk_mor_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t3_pk_mor_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t3_pk_mor_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t3_pk_mor_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t3_pk_mor_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t3_pk_mor_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t3_pk_mor_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t13_part_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t13_part_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t13_part_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t13_part_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t13_part_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t13_part_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t13_part_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t13_part_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t13_part_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t16_schema_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t16_schema_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t16_schema_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t16_schema_evolution_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t16_schema_evolution_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t16_schema_evolution_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w120_t16_schema_evolution_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t16_schema_evolution_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w120_t16_schema_evolution_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t1_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t1_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t1_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t1_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t1_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t1_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t1_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t1_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t1_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t3_pk_mor_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t3_pk_mor_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t3_pk_mor_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t3_pk_mor_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t3_pk_mor_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t3_pk_mor_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t3_pk_mor_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t3_pk_mor_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t3_pk_mor_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t13_part_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t13_part_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t13_part_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t13_part_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t13_part_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t13_part_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t13_part_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t13_part_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t13_part_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t16_schema_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t16_schema_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t16_schema_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t16_schema_evolution_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t16_schema_evolution_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t16_schema_evolution_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t16_schema_evolution_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t16_schema_evolution_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t16_schema_evolution_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t4_pk_dv_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t4_pk_dv_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t4_pk_dv_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t4_pk_dv_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t4_pk_dv_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t4_pk_dv_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t4_pk_dv_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t4_pk_dv_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t4_pk_dv_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t8_pk_aggregation_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t8_pk_aggregation_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t8_pk_aggregation_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t8_pk_aggregation_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t8_pk_aggregation_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t8_pk_aggregation_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t10_changelog_lookup_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t10_changelog_lookup_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t10_changelog_lookup_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t10_changelog_lookup_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t10_changelog_lookup_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t10_changelog_lookup_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_t10_changelog_lookup_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t10_changelog_lookup_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_t10_changelog_lookup_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w132_gold_nested_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_gold_nested_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w132_gold_nested_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_cross_cont_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_cross_cont_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_cross_cont_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_cross_cont_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_cross_cont_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_cross_cont_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_cross_cont_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_cross_cont_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_cross_cont_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_dv_width_mix_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_dv_width_mix_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_dv_width_mix_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t1_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t1_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t1_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t1_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t1_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t1_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t1_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t1_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t1_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t3_pk_mor_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t3_pk_mor_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t3_pk_mor_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t3_pk_mor_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t3_pk_mor_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t3_pk_mor_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t3_pk_mor_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t3_pk_mor_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t3_pk_mor_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t13_part_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t13_part_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t13_part_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t13_part_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t13_part_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t13_part_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t13_part_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t13_part_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t13_part_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t16_schema_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t16_schema_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t16_schema_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t16_schema_evolution_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t16_schema_evolution_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t16_schema_evolution_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t16_schema_evolution_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t16_schema_evolution_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t16_schema_evolution_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t4_pk_dv_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t4_pk_dv_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t4_pk_dv_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t4_pk_dv_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t4_pk_dv_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t4_pk_dv_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t4_pk_dv_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t4_pk_dv_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t4_pk_dv_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t8_pk_aggregation_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t8_pk_aggregation_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t8_pk_aggregation_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t8_pk_aggregation_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t8_pk_aggregation_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t8_pk_aggregation_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t10_changelog_lookup_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t10_changelog_lookup_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t10_changelog_lookup_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t10_changelog_lookup_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t10_changelog_lookup_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t10_changelog_lookup_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t10_changelog_lookup_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t10_changelog_lookup_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t10_changelog_lookup_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_t14_data_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t14_data_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_t14_data_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w142_gold_nested_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_gold_nested_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w142_gold_nested_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t1_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t1_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t1_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t1_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t1_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t1_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t1_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t1_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t1_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t3_pk_mor_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t3_pk_mor_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t3_pk_mor_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t3_pk_mor_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t3_pk_mor_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t3_pk_mor_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t3_pk_mor_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t3_pk_mor_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t3_pk_mor_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t13_part_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t13_part_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t13_part_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t13_part_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t13_part_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t13_part_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t13_part_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t13_part_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t13_part_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t16_schema_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t16_schema_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t16_schema_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t16_schema_evolution_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t16_schema_evolution_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t16_schema_evolution_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t16_schema_evolution_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t16_schema_evolution_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t16_schema_evolution_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t4_pk_dv_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t4_pk_dv_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t4_pk_dv_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t4_pk_dv_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t4_pk_dv_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t4_pk_dv_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t4_pk_dv_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t4_pk_dv_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t4_pk_dv_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t8_pk_aggregation_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t8_pk_aggregation_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t8_pk_aggregation_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t8_pk_aggregation_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t8_pk_aggregation_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t8_pk_aggregation_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t10_changelog_lookup_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t10_changelog_lookup_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t10_changelog_lookup_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t10_changelog_lookup_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t10_changelog_lookup_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t10_changelog_lookup_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t10_changelog_lookup_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t10_changelog_lookup_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t10_changelog_lookup_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t14_data_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t14_data_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t14_data_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_t15_data_evolution_dv_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t15_data_evolution_dv_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_t15_data_evolution_dv_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w200_gold_nested_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_gold_nested_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w200_gold_nested_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t1_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t1_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t1_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t1_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t1_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t1_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t1_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t1_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t1_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t3_pk_mor_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t3_pk_mor_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t3_pk_mor_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t3_pk_mor_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t3_pk_mor_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t3_pk_mor_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t3_pk_mor_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t3_pk_mor_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t3_pk_mor_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t13_part_append_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t13_part_append_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t13_part_append_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t13_part_append_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t13_part_append_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t13_part_append_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t13_part_append_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t13_part_append_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t13_part_append_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t16_schema_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t16_schema_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t16_schema_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t16_schema_evolution_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t16_schema_evolution_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t16_schema_evolution_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t16_schema_evolution_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t16_schema_evolution_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t16_schema_evolution_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t4_pk_dv_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t4_pk_dv_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t4_pk_dv_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t4_pk_dv_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t4_pk_dv_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t4_pk_dv_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t4_pk_dv_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t4_pk_dv_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t4_pk_dv_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t8_pk_aggregation_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t8_pk_aggregation_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t8_pk_aggregation_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t8_pk_aggregation_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t8_pk_aggregation_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t8_pk_aggregation_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t10_changelog_lookup_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t10_changelog_lookup_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t10_changelog_lookup_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t10_changelog_lookup_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t10_changelog_lookup_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t10_changelog_lookup_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t10_changelog_lookup_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t10_changelog_lookup_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t10_changelog_lookup_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t14_data_evolution_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t14_data_evolution_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t14_data_evolution_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_t15_data_evolution_dv_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t15_data_evolution_dv_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_t15_data_evolution_dv_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_gold_nested_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_gold_nested_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_gold_nested_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_gold_nested_orc
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_gold_nested_orc';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_gold_nested_orc /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_gold_nested_avro
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_gold_nested_avro';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_gold_nested_avro /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_mx1_format_drift_parquet
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_mx1_format_drift_parquet';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_mx1_format_drift_parquet /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_parquet_snappy
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_parquet_snappy';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_parquet_snappy /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_parquet_zstd
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_parquet_zstd';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_parquet_zstd /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_parquet_uncompressed
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_parquet_uncompressed';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_parquet_uncompressed /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_orc_zlib
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_orc_zlib';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_orc_zlib /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_orc_snappy
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_orc_snappy';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_orc_snappy /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_orc_none
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_orc_none';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_orc_none /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_avro_null
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_avro_null';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_avro_null /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_avro_deflate
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_avro_deflate';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_avro_deflate /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+---- DATASET
+functional
+---- BASE_TABLE_NAME
+paimon_compat_w210_codec_append_avro_snappy
+---- CREATE
+CREATE EXTERNAL TABLE IF NOT EXISTS {db_name}{db_suffix}.{table_name}
+STORED AS PAIMON
+LOCATION '/test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_avro_snappy';
+---- DEPENDENT_LOAD
+`hadoop fs -mkdir -p /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db && \
+hadoop fs -put -f ${IMPALA_HOME}/testdata/data/paimon_test/compat/paimon_catalog/warehouse/functional.db/paimon_compat_w210_codec_append_avro_snappy /test-warehouse/paimon_test/compat/paimon_catalog/warehouse/functional.db
+====
+====
 ---- BASE_TABLE_NAME
 geom_relations_wkt
 ---- COLUMNS

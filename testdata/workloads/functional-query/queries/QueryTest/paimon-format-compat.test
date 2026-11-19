@@ -1,0 +1,3157 @@
+# Paimon writer-version x file-format compatibility (JNI)
+====
+---- QUERY
+# writer=1.0.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w101_t1_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t1_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w101_t1_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t1_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w101_t1_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t1_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w101_t3_pk_mor_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t3_pk_mor_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w101_t3_pk_mor_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t3_pk_mor_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w101_t3_pk_mor_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t3_pk_mor_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w101_t13_part_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t13_part_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t13_part_append_parquet where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w101_t13_part_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t13_part_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t13_part_append_orc where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w101_t13_part_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t13_part_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t13_part_append_avro where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w101_t16_schema_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t16_schema_evolution_parquet
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w101_t16_schema_evolution_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t16_schema_evolution_orc
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.0.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w101_t16_schema_evolution_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w101_t16_schema_evolution_avro
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w111_t1_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t1_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w111_t1_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t1_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w111_t1_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t1_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w111_t3_pk_mor_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t3_pk_mor_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w111_t3_pk_mor_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t3_pk_mor_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w111_t3_pk_mor_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t3_pk_mor_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w111_t13_part_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t13_part_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t13_part_append_parquet where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w111_t13_part_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t13_part_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t13_part_append_orc where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w111_t13_part_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t13_part_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t13_part_append_avro where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w111_t16_schema_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t16_schema_evolution_parquet
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w111_t16_schema_evolution_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t16_schema_evolution_orc
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.1.1 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w111_t16_schema_evolution_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w111_t16_schema_evolution_avro
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w120_t1_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t1_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w120_t1_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t1_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w120_t1_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t1_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w120_t3_pk_mor_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t3_pk_mor_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w120_t3_pk_mor_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t3_pk_mor_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w120_t3_pk_mor_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t3_pk_mor_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w120_t13_part_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t13_part_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t13_part_append_parquet where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w120_t13_part_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t13_part_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t13_part_append_orc where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w120_t13_part_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t13_part_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t13_part_append_avro where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w120_t16_schema_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t16_schema_evolution_parquet
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w120_t16_schema_evolution_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t16_schema_evolution_orc
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.2.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w120_t16_schema_evolution_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w120_t16_schema_evolution_avro
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_t1_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t1_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w132_t1_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t1_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w132_t1_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t1_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_t3_pk_mor_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t3_pk_mor_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w132_t3_pk_mor_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t3_pk_mor_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w132_t3_pk_mor_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t3_pk_mor_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_t13_part_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t13_part_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t13_part_append_parquet where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w132_t13_part_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t13_part_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t13_part_append_orc where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w132_t13_part_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t13_part_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t13_part_append_avro where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_t16_schema_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t16_schema_evolution_parquet
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w132_t16_schema_evolution_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t16_schema_evolution_orc
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w132_t16_schema_evolution_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t16_schema_evolution_avro
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_t4_pk_dv_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t4_pk_dv_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w132_t4_pk_dv_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t4_pk_dv_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w132_t4_pk_dv_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t4_pk_dv_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_t8_pk_aggregation_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t8_pk_aggregation_parquet
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w132_t8_pk_aggregation_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t8_pk_aggregation_orc
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_t10_changelog_lookup_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t10_changelog_lookup_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w132_t10_changelog_lookup_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t10_changelog_lookup_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w132_t10_changelog_lookup_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_t10_changelog_lookup_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.3.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w132_gold_nested_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'[1,2]','{"k":10}','{"f0":1,"f1":"x"}'
+2,'[]','{}','{"f0":null,"f1":null}'
+---- TYPES
+INT,STRING,STRING,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w132_gold_nested_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_cross_cont_parquet ORDER BY f_id ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+100,-2147483648,-21474836480,NULL,'cont','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_cross_cont_parquet
+
+---- RESULTS
+11
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_cross_cont_orc ORDER BY f_id ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+100,-2147483648,-21474836480,NULL,'cont','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_cross_cont_orc
+
+---- RESULTS
+11
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_cross_cont_avro ORDER BY f_id ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+100,-2147483648,-21474836480,NULL,'cont','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_cross_cont_avro
+
+---- RESULTS
+11
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_dv_width_mix_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a'
+2,'b2'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_dv_width_mix_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t1_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t1_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w142_t1_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t1_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w142_t1_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t1_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t3_pk_mor_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t3_pk_mor_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w142_t3_pk_mor_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t3_pk_mor_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w142_t3_pk_mor_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t3_pk_mor_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t13_part_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t13_part_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t13_part_append_parquet where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w142_t13_part_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t13_part_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t13_part_append_orc where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w142_t13_part_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t13_part_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t13_part_append_avro where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t16_schema_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t16_schema_evolution_parquet
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w142_t16_schema_evolution_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t16_schema_evolution_orc
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w142_t16_schema_evolution_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t16_schema_evolution_avro
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t4_pk_dv_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t4_pk_dv_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w142_t4_pk_dv_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t4_pk_dv_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w142_t4_pk_dv_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t4_pk_dv_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t8_pk_aggregation_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t8_pk_aggregation_parquet
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w142_t8_pk_aggregation_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t8_pk_aggregation_orc
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t10_changelog_lookup_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t10_changelog_lookup_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w142_t10_changelog_lookup_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t10_changelog_lookup_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w142_t10_changelog_lookup_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t10_changelog_lookup_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_t14_data_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_t14_data_evolution_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=1.4.2 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w142_gold_nested_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'[1,2]','{"k":10}','{"f0":1,"f1":"x"}'
+2,'[]','{}','{"f0":null,"f1":null}'
+---- TYPES
+INT,STRING,STRING,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w142_gold_nested_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t1_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t1_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w200_t1_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t1_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w200_t1_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t1_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t3_pk_mor_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t3_pk_mor_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w200_t3_pk_mor_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t3_pk_mor_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w200_t3_pk_mor_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t3_pk_mor_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t13_part_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t13_part_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t13_part_append_parquet where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w200_t13_part_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t13_part_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t13_part_append_orc where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w200_t13_part_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t13_part_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t13_part_append_avro where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t16_schema_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t16_schema_evolution_parquet
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w200_t16_schema_evolution_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t16_schema_evolution_orc
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w200_t16_schema_evolution_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t16_schema_evolution_avro
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t4_pk_dv_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t4_pk_dv_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w200_t4_pk_dv_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t4_pk_dv_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w200_t4_pk_dv_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t4_pk_dv_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t8_pk_aggregation_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t8_pk_aggregation_parquet
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w200_t8_pk_aggregation_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t8_pk_aggregation_orc
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t10_changelog_lookup_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t10_changelog_lookup_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w200_t10_changelog_lookup_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t10_changelog_lookup_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w200_t10_changelog_lookup_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t10_changelog_lookup_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t14_data_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t14_data_evolution_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_t15_data_evolution_dv_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_t15_data_evolution_dv_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.0.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w200_gold_nested_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'[1,2]','{"k":10}','{"f0":1,"f1":"x"}'
+2,'[]','{}','{"f0":null,"f1":null}'
+---- TYPES
+INT,STRING,STRING,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w200_gold_nested_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t1_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t1_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_t1_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t1_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_t1_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t1_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t3_pk_mor_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t3_pk_mor_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_t3_pk_mor_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t3_pk_mor_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_t3_pk_mor_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',1.10
+2,'b2',22.20
+---- TYPES
+INT,STRING,DECIMAL
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t3_pk_mor_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t13_part_append_parquet ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t13_part_append_parquet
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t13_part_append_parquet where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_t13_part_append_orc ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t13_part_append_orc
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t13_part_append_orc where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_t13_part_append_avro ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-02'
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000,'2024-01-01'
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL,'2024-01-02'
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00,'2024-01-01'
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000,'2024-01-01'
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000,'2024-01-02'
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t13_part_append_avro
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t13_part_append_avro where dt = '2024-01-01'
+
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t16_schema_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t16_schema_evolution_parquet
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_t16_schema_evolution_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t16_schema_evolution_orc
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_t16_schema_evolution_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',3000000000,3.5
+---- TYPES
+INT,STRING,BIGINT,DOUBLE
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t16_schema_evolution_avro
+
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t4_pk_dv_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t4_pk_dv_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_t4_pk_dv_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t4_pk_dv_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_t4_pk_dv_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+3,'c',30
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t4_pk_dv_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t8_pk_aggregation_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t8_pk_aggregation_parquet
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_t8_pk_aggregation_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',15
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t8_pk_aggregation_orc
+
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t10_changelog_lookup_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t10_changelog_lookup_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_t10_changelog_lookup_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t10_changelog_lookup_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_t10_changelog_lookup_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'a',10
+2,'b2',200
+---- TYPES
+INT,STRING,BIGINT
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t10_changelog_lookup_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t14_data_evolution_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t14_data_evolution_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_t15_data_evolution_dv_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_t15_data_evolution_dv_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_gold_nested_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'[1,2]','{"k":10}','{"f0":1,"f1":"x"}'
+2,'[]','{}','{"f0":null,"f1":null}'
+---- TYPES
+INT,STRING,STRING,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_gold_nested_parquet
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_gold_nested_orc ORDER BY f_id ASC
+
+---- RESULTS
+1,'[1,2]','{"k":10}','{"f0":1,"f1":"x"}'
+2,'[]','{}','{"f0":null,"f1":null}'
+---- TYPES
+INT,STRING,STRING,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_gold_nested_orc
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_gold_nested_avro ORDER BY f_id ASC
+
+---- RESULTS
+1,'[1,2]','{"k":10}','{"f0":1,"f1":"x"}'
+2,'[]','{}','{"f0":null,"f1":null}'
+---- TYPES
+INT,STRING,STRING,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_gold_nested_avro
+
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_mx1_format_drift_parquet ORDER BY f_id ASC
+
+---- RESULTS
+1,'w0'
+2,'w1'
+3,'w2'
+4,'w3'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_mx1_format_drift_parquet
+
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_parquet_snappy ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_parquet_snappy
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_parquet_zstd ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_parquet_zstd
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=parquet
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_parquet_uncompressed ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_parquet_uncompressed
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_orc_zlib ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_orc_zlib
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_orc_snappy ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_orc_snappy
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=orc
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_orc_none ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_orc_none
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_avro_null ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_avro_null
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_avro_deflate ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_avro_deflate
+
+---- RESULTS
+10
+---- TYPES
+BIGINT
+====
+---- QUERY
+# writer=2.1.0 format=avro
+SELECT * FROM functional_parquet.paimon_compat_w210_codec_append_avro_snappy ORDER BY f0 ASC
+
+---- RESULTS
+0,-2147483648,-21474836480,NULL,'','\x01\x02',true,1970-01-01,1969-12-31 23:59:59.999999000
+1,-1,-10,-1.50,'ascii','!',false,1970-01-01,1969-12-31 23:59:59.999999000
+2,0,0,0.50,'\u4e2d\u6587','"',true,2022-01-01,1969-12-31 23:59:59.999999000
+3,1,10,1.50,'row3','#',false,2022-01-01,1969-12-31 23:59:59.999999000
+4,2147483647,21474836470,NULL,'row4','$',false,2022-01-01,1969-12-31 23:59:59.999999000
+5,NULL,NULL,NULL,'NULL','NULL',NULL,1970-01-01,NULL
+6,42,420,42.50,'row6','&',true,2022-01-01,1970-01-01 00:00:00
+7,100,1000,100.50,'row7','''',true,2022-01-01,2024-06-15 12:30:45.123456000
+8,13,130,13.50,'row8','(',false,1970-01-01,2024-06-15 12:30:45.123456000
+9,7,70,7.50,'row9',')',false,2022-01-01,2024-06-15 12:30:45.123456000
+---- TYPES
+INT,INT,BIGINT,DECIMAL,STRING,BINARY,BOOLEAN,DATE,TIMESTAMP
+====
+---- QUERY
+select count(*) from functional_parquet.paimon_compat_w210_codec_append_avro_snappy
+
+---- RESULTS
+10
+---- TYPES
+BIGINT

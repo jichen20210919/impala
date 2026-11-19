@@ -1,0 +1,47 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "f_id",
+    "type" : "INT"
+  }, {
+    "id" : 1,
+    "name" : "f_arr",
+    "type" : {
+      "type" : "ARRAY",
+      "element" : "INT"
+    }
+  }, {
+    "id" : 2,
+    "name" : "f_map",
+    "type" : {
+      "type" : "MAP",
+      "key" : "STRING NOT NULL",
+      "value" : "INT"
+    }
+  }, {
+    "id" : 3,
+    "name" : "f_row",
+    "type" : {
+      "type" : "ROW",
+      "fields" : [ {
+        "id" : 4,
+        "name" : "f0",
+        "type" : "INT"
+      }, {
+        "id" : 5,
+        "name" : "f1",
+        "type" : "STRING"
+      } ]
+    }
+  } ],
+  "highestFieldId" : 5,
+  "partitionKeys" : [ ],
+  "primaryKeys" : [ ],
+  "options" : {
+    "bucket" : "-1",
+    "file.format" : "parquet"
+  },
+  "timeMillis" : 1795078487606
+}
