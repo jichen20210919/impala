@@ -20,7 +20,8 @@ import re
 
 from tests.common.impala_test_suite import ImpalaTestSuite
 from tests.common.skip import SkipIf
-from tests.common.test_dimensions import add_exec_option_dimension
+from tests.common.test_dimensions import (add_exec_option_dimension,
+    add_mandatory_exec_option)
 from tests.util.cancel_util import cancel_query_and_validate_state
 
 @SkipIf.not_hdfs
@@ -67,6 +68,25 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonFormatCompatJni(ImpalaTestSuite):
+  """Paimon writer/format compatibility matrix via JNI scan only."""
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonFormatCompatJni, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+    add_mandatory_exec_option(cls, 'paimon_scan_type', 'jni')
+
+  def test_paimon_format_compat(self, vector):
+    self.run_test_case('QueryTest/paimon-format-compat', vector)
+
+
+@SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):
   """Reads paimon tables with both the native paimon-cpp scanner and the JNI scanner."""
 
@@ -83,6 +103,21 @@ class TestPaimonScan(ImpalaTestSuite):
 
   def test_paimon_query(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-query', vector, unique_database)
+
+  def test_paimon_format_compat_native(self, vector):
+    """Native paimon-cpp scan subset of the compatibility fixtures."""
+    self.run_test_case('QueryTest/paimon-format-compat-native', vector)
+
+  def test_paimon_format_compat_jni_fallback(self, vector):
+    """When paimon_scan_type=jni, EXPLAIN must show the JNI reader."""
+    if vector.get_exec_option('paimon_scan_type') != 'jni':
+      pytest.skip("Requires paimon_scan_type=jni.")
+    result = self.execute_query(
+        "explain select * from functional_parquet."
+        "paimon_compat_w132_t10_changelog_lookup_parquet",
+        vector.get_value('exec_option'))
+    profile = "\n".join(result.data)
+    assert "scan type: jni" in profile.lower()
 
   def test_paimon_alter(self, vector, unique_database):
     """ALTER TABLE on columns and table properties. Reads data files written with the

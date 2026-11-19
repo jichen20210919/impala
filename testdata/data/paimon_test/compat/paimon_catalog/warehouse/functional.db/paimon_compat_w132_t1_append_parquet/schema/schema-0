@@ -1,0 +1,49 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "f0",
+    "type" : "INT"
+  }, {
+    "id" : 1,
+    "name" : "f1",
+    "type" : "INT"
+  }, {
+    "id" : 2,
+    "name" : "f2",
+    "type" : "BIGINT"
+  }, {
+    "id" : 3,
+    "name" : "f3",
+    "type" : "DECIMAL(10, 2)"
+  }, {
+    "id" : 4,
+    "name" : "f4",
+    "type" : "STRING"
+  }, {
+    "id" : 5,
+    "name" : "f5",
+    "type" : "BINARY(2147483647)"
+  }, {
+    "id" : 6,
+    "name" : "f6",
+    "type" : "BOOLEAN"
+  }, {
+    "id" : 7,
+    "name" : "f7",
+    "type" : "DATE"
+  }, {
+    "id" : 8,
+    "name" : "f8",
+    "type" : "TIMESTAMP(6)"
+  } ],
+  "highestFieldId" : 8,
+  "partitionKeys" : [ ],
+  "primaryKeys" : [ ],
+  "options" : {
+    "bucket" : "-1",
+    "file.format" : "parquet"
+  },
+  "timeMillis" : 1795078482556
+}

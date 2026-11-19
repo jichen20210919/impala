@@ -1,0 +1,27 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "f_id",
+    "type" : "INT NOT NULL"
+  }, {
+    "id" : 1,
+    "name" : "f_name",
+    "type" : "STRING"
+  }, {
+    "id" : 2,
+    "name" : "f_bigint",
+    "type" : "BIGINT"
+  } ],
+  "highestFieldId" : 2,
+  "partitionKeys" : [ ],
+  "primaryKeys" : [ "f_id" ],
+  "options" : {
+    "bucket" : "2",
+    "file.format" : "orc",
+    "fields.f_bigint.aggregate-function" : "sum",
+    "merge-engine" : "aggregation"
+  },
+  "timeMillis" : 1795078492694
+}

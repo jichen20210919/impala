@@ -1,0 +1,49 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "f_id",
+    "type" : "INT"
+  }, {
+    "id" : 1,
+    "name" : "f_int",
+    "type" : "INT"
+  }, {
+    "id" : 2,
+    "name" : "f_bigint",
+    "type" : "BIGINT"
+  }, {
+    "id" : 3,
+    "name" : "f_decimal",
+    "type" : "DECIMAL(10, 2)"
+  }, {
+    "id" : 4,
+    "name" : "f_string",
+    "type" : "STRING"
+  }, {
+    "id" : 5,
+    "name" : "f_binary",
+    "type" : "BINARY(2147483647)"
+  }, {
+    "id" : 6,
+    "name" : "f_bool",
+    "type" : "BOOLEAN"
+  }, {
+    "id" : 7,
+    "name" : "f_date",
+    "type" : "DATE"
+  }, {
+    "id" : 8,
+    "name" : "f_ts",
+    "type" : "TIMESTAMP(6)"
+  } ],
+  "highestFieldId" : 8,
+  "partitionKeys" : [ ],
+  "primaryKeys" : [ ],
+  "options" : {
+    "bucket" : "-1",
+    "file.format" : "avro"
+  },
+  "timeMillis" : 1795078487855
+}
