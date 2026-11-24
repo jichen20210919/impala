@@ -59,8 +59,6 @@ DEFINE_int32(paimon_native_scan_row_to_batch_threads, 4,
     "batches when reading primary key tables. 1 disables multi-threaded conversion.");
 DEFINE_validator(paimon_native_scan_row_to_batch_threads, ge_one);
 
-DECLARE_bool(always_use_data_cache);
-
 namespace impala {
 
 PaimonNativeScanner::PaimonNativeScanner(PaimonScanNode& scan_node)
@@ -74,10 +72,11 @@ PaimonNativeScanner::~PaimonNativeScanner() {
 
 int PaimonNativeScanner::ChooseCacheOptions(
     RuntimeState* state, const std::string& table_location) {
-  // Block locations aren't known, so treat HDFS reads as possibly local and only cache
-  // them when forced, the same way HdfsScanNodeBase does for local ranges.
-  if (!state->query_options().disable_data_cache
-      && (!IsHdfsPath(table_location.c_str()) || FLAGS_always_use_data_cache)) {
+  // Block locations are not propagated for Paimon splits, so reads are issued with
+  // expected_local=false. HdfsScanNodeBase enables the data cache for such possibly-remote
+  // ranges, so do the same here. Repeated scans of the many small Paimon files can then be
+  // served from the data cache instead of re-reading footers/data from the filesystem.
+  if (!state->query_options().disable_data_cache) {
     return io::BufferOpts::USE_DATA_CACHE;
   }
   return io::BufferOpts::NO_CACHING;
