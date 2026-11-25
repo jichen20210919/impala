@@ -315,7 +315,7 @@ export IMPALA_DATASKETCHES_VERSION=6.0.0
 export IMPALA_PAIMON_VERSION=2.1.0
 # Native paimon-cpp toolchain package (libpaimon_impala.so), distinct from the Java
 # Paimon version above.
-export IMPALA_PAIMON_CPP_VERSION=0.4.0-p5
+export IMPALA_PAIMON_CPP_VERSION=9520864c-p6
 export IMPALA_ESRI_GEOMETRY_API_VERSION=2.2.4
 
 # Docker image used for the Valkey (Redis-compatible) server that backs the distributed

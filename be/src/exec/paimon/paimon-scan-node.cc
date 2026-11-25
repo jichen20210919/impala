@@ -17,13 +17,12 @@
 
 #include "exec/paimon/paimon-scan-node.h"
 #include "common/status.h"
-#include "exec/arrow-converter.h"
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
 #include "exec/filter-context.h"
+#include "exec/paimon/paimon-arrow-batch-reader.h"
 #include "exec/paimon/paimon-scanner-factory.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
-#include "exec/scratch-tuple-batch.h"
 #include "gen-cpp/PaimonObjects_types.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-filter.inline.h"
@@ -44,7 +43,9 @@ PaimonScanNode::PaimonScanNode(
     tuple_id_(pnode.tnode_->paimon_table_scan_node.tuple_id),
     scan_node_(pnode.tnode_->paimon_table_scan_node),
     table_name_(pnode.tnode_->paimon_table_scan_node.table_name),
-    splits_empty_(false) {}
+    splits_empty_(false),
+    arrow_record_batch_row_count_(0),
+    arrow_record_batch_row_index_(0) {}
 
 PaimonScanNode::~PaimonScanNode() = default;
 
@@ -68,11 +69,6 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
   }
   filter_rows_considered_.resize(filter_ctxs_.size());
   filter_rows_rejected_.resize(filter_ctxs_.size());
-
-  scratch_batch_.reset(
-      new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
-  arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc_));
-  RETURN_IF_ERROR(arrow_converter_->Init(state));
   return Status::OK();
 }
 
@@ -84,104 +80,50 @@ Status PaimonScanNode::Open(RuntimeState* state) {
   scanner_.reset(PaimonScannerFactory::CreateScanner(state, *this));
   RETURN_IF_ERROR(scanner_->Prepare(state));
   RETURN_IF_ERROR(scanner_->Init(state));
+  batch_reader_.reset(new PaimonArrowBatchReader(tuple_desc_, state->local_time_zone()));
   SCOPED_TIMER(paimon_api_scan_timer_);
   RETURN_IF_ERROR(scanner_->ScanTable(state));
   return Status::OK();
 }
 
-Status PaimonScanNode::GetNextBatch(RuntimeState* state, bool* is_empty_batch) {
-  SCOPED_TIMER(paimon_api_scan_timer_);
-  struct ArrowArray* array;
-  struct ArrowSchema* schema;
-  long row_count;
-
-  DCHECK(is_empty_batch != nullptr);
-
-  // JNI scanner tracks off-heap usage inside GetNextBatchDirect().
-  RETURN_IF_ERROR(scanner_->GetNextBatchDirect(
-      state, &array, &schema, &row_count, scanner_->GetNextBatchArg(state)));
-
-  *is_empty_batch = false;
-  if (row_count > 0) {
-    auto import_result = arrow::ImportRecordBatch(array, schema);
-    /// since the result type is arrow::Status, need to check status manually
-    /// without using macro RETURN_IF_ERROR
-    if (!import_result.ok()) {
-      return Status(import_result.status().message());
-    }
-    paimon_arrow_record_batch_holder_ = import_result.ValueUnsafe();
-    RETURN_IF_ERROR(scanner_->NormalizeBatch(&paimon_arrow_record_batch_holder_));
-    DCHECK_EQ(row_count, paimon_arrow_record_batch_holder_->num_rows());
-  } else {
-    /// No more batches to fetch.
-    paimon_arrow_record_batch_holder_ = nullptr;
-  }
-
-  *is_empty_batch = row_count == 0;
-  return Status::OK();
-}
-
-Status PaimonScanNode::FillScratchBatch(RuntimeState* state, bool* eos) {
-  // Fetch a new arrow batch if the current one is fully converted.
+Status PaimonScanNode::GetNextBatchIfNeeded(RuntimeState* state, bool* has_rows) {
+  DCHECK(has_rows != nullptr);
   if (paimon_arrow_record_batch_holder_ == nullptr
-      || arrow_batch_row_idx_ >= paimon_arrow_record_batch_holder_->num_rows()) {
-    bool is_empty_batch;
-    RETURN_IF_ERROR(GetNextBatch(state, &is_empty_batch));
-    if (is_empty_batch) {
-      *eos = true;
-      return Status::OK();
+      || arrow_record_batch_row_index_ >= arrow_record_batch_row_count_) {
+    SCOPED_TIMER(paimon_api_scan_timer_);
+    struct ArrowArray* array;
+    struct ArrowSchema* schema;
+    long row_count;
+    // JNI scanner tracks off-heap usage inside GetNextBatchDirect().
+    RETURN_IF_ERROR(scanner_->GetNextBatchDirect(
+        state, &array, &schema, &row_count, scanner_->GetNextBatchArg(state)));
+
+    if (row_count > 0) {
+      auto import_result = arrow::ImportRecordBatch(array, schema);
+      if (!import_result.ok()) {
+        return Status(import_result.status().message());
+      }
+      paimon_arrow_record_batch_holder_ = import_result.ValueUnsafe();
+      RETURN_IF_ERROR(scanner_->NormalizeBatch(&paimon_arrow_record_batch_holder_));
+      Status status = batch_reader_->ValidateBatch(*paimon_arrow_record_batch_holder_);
+      if (!status.ok()) {
+        status.AddDetail("Error reading Paimon table " + table_name_);
+        return status;
+      }
+      arrow_record_batch_row_count_ = paimon_arrow_record_batch_holder_->num_rows();
+      arrow_record_batch_row_index_ = 0;
+    } else {
+      paimon_arrow_record_batch_holder_ = nullptr;
+      arrow_record_batch_row_count_ = 0;
+      arrow_record_batch_row_index_ = 0;
     }
-    arrow_batch_row_idx_ = 0;
   }
 
-  // Start a new scratch batch.
-  RETURN_IF_ERROR(scratch_batch_->Reset(state));
-
-  // The scratch batch may hold fewer rows than the arrow batch.
-  int num_rows = std::min<int64_t>(scratch_batch_->capacity,
-      paimon_arrow_record_batch_holder_->num_rows() - arrow_batch_row_idx_);
-  int end_row_idx = arrow_batch_row_idx_ + num_rows;
-
-  RETURN_IF_ERROR(arrow_converter_->Convert(*paimon_arrow_record_batch_holder_,
-      arrow_batch_row_idx_, end_row_idx, scratch_batch_->tuple_mem,
-      &scratch_batch_->aux_mem_pool));
-
-  arrow_batch_row_idx_ = end_row_idx;
-  scratch_batch_->num_tuples = num_rows;
-  COUNTER_ADD(rows_read_counter(), num_rows);
+  *has_rows = arrow_record_batch_row_count_ > 0
+      && arrow_record_batch_row_index_ < arrow_record_batch_row_count_;
   return Status::OK();
 }
 
-void PaimonScanNode::TransferToRowBatch(RowBatch* row_batch) {
-  int num_rows_added = 0;
-  while (!scratch_batch_->AtEnd()) {
-    int row_batch_row_idx = row_batch->num_rows() + num_rows_added;
-
-    if (ReachedLimit() || row_batch_row_idx >= row_batch->capacity()) break;
-
-    Tuple* tuple = scratch_batch_->GetTuple(scratch_batch_->tuple_idx);
-    scratch_batch_->tuple_idx++;
-
-    TupleRow* tuple_row = row_batch->GetRow(row_batch_row_idx);
-    tuple_row->SetTuple(0, tuple);
-
-    if (EvalRuntimeFilters(tuple_row)
-        && ExecNode::EvalConjuncts(
-            conjunct_evals().data(), conjunct_evals().size(), tuple_row)) {
-      IncrementNumRowsReturned(1);
-      num_rows_added++;
-    }
-  }
-
-  scratch_batch_->FinalizeTupleTransfer(row_batch, num_rows_added);
-  row_batch->CommitRows(num_rows_added);
-}
-
-// Arrow record batches are converted to row batch in two steps:
-//   1. Arrow record batches are converted into scratch_batch_ (FillScratchBatch())
-//   2. Rows are added to row_batch from scratch_batch_ (TransferToRowBatch())
-// If at either point unconverted rows remain, they will be converted in the following
-// GetNext call.
 Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* eos) {
   SCOPED_TIMER(runtime_profile_->total_time_counter());
   ScopedGetNextEventAdder ea(this, eos);
@@ -195,26 +137,61 @@ Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* e
   }
   *eos = false;
 
+  uint8_t* tuple_buffer;
+  int64_t tuple_buffer_size;
+  RETURN_IF_ERROR(
+      row_batch->ResizeAndAllocateTupleBuffer(state, &tuple_buffer_size, &tuple_buffer));
+  const int tuple_size = tuple_desc_->byte_size();
+
   SCOPED_TIMER(materialize_tuple_timer());
   while (!ReachedLimit() && !row_batch->AtCapacity()) {
-    /// Break the loop if is canceled, or maintainance is needed.
-    if (state->is_cancelled() || !QueryMaintenance(state).ok()) break;
-
-    // If no remaining rows in scratch_batch_, convert the next arrow rows first.
-    // Otherwise, handle remaining rows first.
-    if (scratch_batch_->AtEnd()) {
-      RETURN_IF_ERROR(FillScratchBatch(state, eos));
-      if (*eos) {
-        UpdateFilterStats();
-        return Status::OK();
-      }
+    RETURN_IF_CANCELLED(state);
+    bool has_rows;
+    RETURN_IF_ERROR(GetNextBatchIfNeeded(state, &has_rows));
+    if (!has_rows) {
+      *eos = true;
+      break;
     }
-    TransferToRowBatch(row_batch);
+    DCHECK(paimon_arrow_record_batch_holder_ != nullptr);
+    // Committed rows use the tuples at the front of the buffer, so the next slice is
+    // materialized right after them, reusing the tuples of rejected rows.
+    int num_rows = std::min<int64_t>(row_batch->capacity() - row_batch->num_rows(),
+        arrow_record_batch_row_count_ - arrow_record_batch_row_index_);
+    uint8_t* slice_mem = tuple_buffer + row_batch->num_rows() * tuple_size;
+    memset(slice_mem, 0, num_rows * tuple_size);
+    RETURN_IF_ERROR(batch_reader_->Materialize(*paimon_arrow_record_batch_holder_,
+        arrow_record_batch_row_index_, num_rows, slice_mem,
+        row_batch->tuple_data_pool()));
+    COUNTER_ADD(rows_read_counter(), num_rows);
+    int num_processed = FilterAndCommitRows(slice_mem, num_rows, tuple_buffer, row_batch);
+    arrow_record_batch_row_index_ += num_processed;
   }
-
   UpdateFilterStats();
-  *eos = ReachedLimit();
+  if (ReachedLimit()) *eos = true;
   return Status::OK();
+}
+
+int PaimonScanNode::FilterAndCommitRows(
+    uint8_t* slice_mem, int num_rows, uint8_t* tuple_buffer, RowBatch* row_batch) {
+  const int tuple_size = tuple_desc_->byte_size();
+  ScalarExprEvaluator* const* evals = conjunct_evals().data();
+  const int num_evals = conjunct_evals().size();
+  int i = 0;
+  while (i < num_rows && !ReachedLimit()) {
+    Tuple* tuple = reinterpret_cast<Tuple*>(slice_mem + i * tuple_size);
+    ++i;
+    TupleRow* row = row_batch->GetRow(row_batch->AddRow());
+    row->SetTuple(0, tuple);
+    if (!EvalRuntimeFilters(row) || !EvalConjuncts(evals, num_evals, row)) continue;
+    uint8_t* dst = tuple_buffer + row_batch->num_rows() * tuple_size;
+    if (dst != reinterpret_cast<uint8_t*>(tuple)) {
+      memcpy(dst, tuple, tuple_size);
+      row->SetTuple(0, reinterpret_cast<Tuple*>(dst));
+    }
+    row_batch->CommitLastRow();
+    IncrementNumRowsReturned(1);
+  }
+  return i;
 }
 
 bool PaimonScanNode::EvalRuntimeFilters(TupleRow* row) {
@@ -243,15 +220,12 @@ void PaimonScanNode::UpdateFilterStats() {
 
 void PaimonScanNode::Close(RuntimeState* state) {
   if (is_closed()) return;
-  /// Eagerly release arrow batch before closing the scanner, in case of
-  /// mem leak. Leak was observed when query was canceled.
+  /// Release the Arrow batch before closing the scanner, otherwise memory owned by
+  /// the scanner may leak when the query is cancelled.
   paimon_arrow_record_batch_holder_.reset();
-  /// 'scanner_' is only created in Open(), and only if there are splits. Close()
-  /// is also called if Prepare() or Open() failed before that, or Open() was not called.
+  arrow_record_batch_row_index_ = 0;
+  arrow_record_batch_row_count_ = 0;
   if (scanner_ != nullptr) scanner_->Close(state);
-  if (scratch_batch_ != nullptr) {
-    scratch_batch_->ReleaseResources(nullptr);
-  }
   ScanNode::Close(state);
 }
 

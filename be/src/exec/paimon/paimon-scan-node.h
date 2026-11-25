@@ -18,9 +18,7 @@
 #pragma once
 
 #include "common/global-types.h"
-#include "exec/arrow-converter.h"
 #include "exec/scan-node.h"
-#include "exec/scratch-tuple-batch.h"
 #include "gen-cpp/PaimonObjects_types.h"
 #include "runtime/descriptors.h"
 
@@ -30,6 +28,7 @@
 namespace impala {
 
 class ExecNode;
+class PaimonArrowBatchReader;
 class RuntimeState;
 class Status;
 class PaimonScanPlanNode;
@@ -45,18 +44,16 @@ class PaimonScannerFactory;
 ///   data tables and metadata tables. The Java side writes batches of InternalRows to
 ///   Arrow record batches in off-heap memory and passes the pointers back.
 /// - PaimonNativeScanner reads data splits with paimon-cpp in the backend.
-/// Both scanners return Arrow C data interface structs. This node imports them and
-/// converts Arrow record batches to Impala tuples with ArrowToTupleConverter
-/// (IMPALA-14882): columnar conversion into a ScratchTupleBatch, then filtered rows
-/// are transferred to the output RowBatch. Bloom runtime filters are evaluated on
-/// the materialized rows.
+/// Both scanners return Arrow C data interface structs, which this node imports and
+/// converts into Impala RowBatches with PaimonArrowBatchReader (column-at-a-time
+/// materialization). Bloom runtime filters are evaluated on the materialized rows.
 ///
 /// The flow of scanning is:
 /// 1. Open(): create the scanner, prepare it with the splits from the scan ranges and
 ///    start the scan.
 /// 2. GetNext(): fetch the next Arrow batch from the scanner when the current one is
-///    consumed, materialize rows into the RowBatch and evaluate runtime filters and
-///    conjuncts.
+///    consumed, materialize a slice of it into the RowBatch column by column, then
+///    evaluate runtime filters and conjuncts on each row.
 /// 3. Close(): release the current Arrow batch, then close the scanner.
 ///
 /// Note:
@@ -67,10 +64,10 @@ class PaimonScanNode : public ScanNode {
       ObjectPool* pool, const PaimonScanPlanNode& pnode, const DescriptorTbl& descs);
   ~PaimonScanNode() override;
 
-  /// Initializes counters and materialization helpers.
+  /// Initializes counters and the tuple descriptor.
   Status Prepare(RuntimeState* state) override;
 
-  /// Creates the selected scanner and starts the table scan.
+  /// Creates the scanner and the row reader, and starts the scan.
   Status Open(RuntimeState* state) override;
 
   /// Fills the next rowbatch with the results returned by the Paimon scan.
@@ -95,26 +92,19 @@ class PaimonScanNode : public ScanNode {
   /// Scanner that produces Arrow batches, either through JNI or paimon-cpp.
   std::shared_ptr<PaimonScannerBase> scanner_;
 
-  /// Values from arrow record batch will be written into this scratch batch first,
-  /// and rows will be added to row batch from this scratch batch.
-  std::unique_ptr<ScratchTupleBatch> scratch_batch_;
+  /// Materializes the Arrow batches into Impala tuples.
+  std::unique_ptr<PaimonArrowBatchReader> batch_reader_;
 
-  /// Converts the arrow record batches into the tuples of 'scratch_batch_'.
-  std::unique_ptr<ArrowToTupleConverter> arrow_converter_;
+  /// Get the next arrow row record batch from the scanner.
+  /// Sets 'has_rows' to false if no record is available anymore.
+  Status GetNextBatchIfNeeded(RuntimeState* state, bool* has_rows);
 
-  /// Fetch the next arrow record batch from the scanner when needed.
-  /// Sets *is_empty_batch to true when no more batches are available.
-  Status GetNextBatch(RuntimeState* state, bool* is_empty_batch);
-
-  /// Converts the next rows of the current arrow batch into 'scratch_batch_', fetching
-  /// a new arrow batch first if the current one is consumed. Sets *eos to true if there
-  /// are no more batches.
-  Status FillScratchBatch(RuntimeState* state, bool* eos);
-
-  /// Adds the rows of 'scratch_batch_' that pass the runtime filters and conjuncts to
-  /// 'row_batch' until either is exhausted, the limit is reached or the row batch is
-  /// full.
-  void TransferToRowBatch(RowBatch* row_batch);
+  /// Evaluates runtime filters and conjuncts on the 'num_rows' tuples at 'slice_mem'
+  /// and commits the rows that pass to 'row_batch'. The tuples of committed rows are
+  /// moved to the front of 'tuple_buffer'. Stops early when the limit is reached.
+  /// Returns the number of tuples processed.
+  int FilterAndCommitRows(
+      uint8_t* slice_mem, int num_rows, uint8_t* tuple_buffer, RowBatch* row_batch);
 
   /// Returns false if any runtime filter rejects 'row'.
   bool EvalRuntimeFilters(TupleRow* row);
@@ -133,9 +123,10 @@ class PaimonScanNode : public ScanNode {
 
   /// current unconsumed arrow record batch.
   std::shared_ptr<arrow::RecordBatch> paimon_arrow_record_batch_holder_;
-  /// Index of the first row in 'paimon_arrow_record_batch_holder_' that has not been
-  /// converted into 'scratch_batch_' yet.
-  int arrow_batch_row_idx_ = 0;
+  /// current row_count of the arrow record batch.
+  long arrow_record_batch_row_count_;
+  /// current row_index of the arrow record batch.
+  long arrow_record_batch_row_index_;
   /// Paimon scan specific counters.
   RuntimeProfile::Counter* scan_open_timer_;
   RuntimeProfile::Counter* paimon_api_scan_timer_;
