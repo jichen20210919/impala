@@ -338,11 +338,19 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         columns referenced by the query.
       </p>
       <p>
-        <codeph>WHERE</codeph>, joins, <codeph>ORDER BY</codeph>,
-        <codeph>LIMIT</codeph>, and <codeph>COUNT(*)</codeph> are evaluated by
-        Impala. Predicates, including predicates on partition columns, are
-        applied after the scan. Impala does not push predicates into the Paimon
-        reader and does not prune partitions while planning the scan.
+        <codeph>WHERE</codeph>, joins, <codeph>ORDER BY</codeph>, and
+        <codeph>LIMIT</codeph> are evaluated by Impala. Predicates on partition
+        columns and supported data predicates are pushed into the Paimon reader
+        when possible; residual predicates are applied after the scan.
+      </p>
+      <p>
+        For an eligible <codeph>COUNT(*)</codeph> on a native scan with no
+        residual data predicates, Impala sums
+        <codeph>DataSplit.mergedRowCount()</codeph> when every planned split
+        reports that value. Otherwise Impala uses the paimon-cpp count reader.
+        Neither path materializes data rows. Set
+        <codeph>PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION=true</codeph> to disable
+        that shortcut. The JNI reader always counts scanned rows.
       </p>
       <p>
         An existing table that has <codeph>ARRAY</codeph>, <codeph>MAP</codeph>,

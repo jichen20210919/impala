@@ -84,6 +84,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -123,6 +124,11 @@ public class PaimonScanNode extends ScanNode {
   // When useNativeScan_ is false, a short reason for the explain plan. Null when native
   // scan was selected.
   private String nativeScanFallbackReason_;
+  // Slot that holds the row count for the count(*) optimization. Null when disabled.
+  private SlotDescriptor countStarSlot_ = null;
+  // True when every planned split has DataSplit.mergedRowCount() and the backend
+  // sums TPaimonSplit.merged_row_count instead of CreateCountReader.
+  private boolean countStarMetadata_ = false;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -132,6 +138,8 @@ public class PaimonScanNode extends ScanNode {
     table_ = table;
     paimonApiTable_ = table.getPaimonApiTable();
   }
+
+  public SlotDescriptor getCountStarSlot() { return countStarSlot_; }
 
   @Override
   public void init(Analyzer analyzer) throws ImpalaException {
@@ -144,11 +152,131 @@ public class PaimonScanNode extends ScanNode {
     List<Expr> exprsToMaterialize = Lists.newArrayList(conjuncts_);
     exprsToMaterialize.addAll(extractedPredicates_.getPushedExprs());
     analyzer.materializeSlots(exprsToMaterialize);
+    // Plan splits and choose native vs JNI before the count(*) slot and mem layout.
+    // The slot byte offset requires the layout, and the optimization is native-only.
+    computeScanRangeLocations(analyzer);
+    choosePaimonTableScanType(analyzer);
+    countStarSlot_ =
+        helper_.getCountStarOptimizationDescriptor(this, analyzer, conjuncts_);
+    enableCountStarMetadataIfPossible();
     collectProjectionId();
     computeMemLayout(analyzer);
-    computeScanRangeLocations(analyzer);
     computePaimonStats(analyzer);
-    choosePaimonTableScanType(analyzer);
+  }
+
+  /**
+   * When count(*) is enabled and every planned DataSplit reports mergedRowCount(),
+   * stamp those counts onto the scan ranges so the backend can sum them without
+   * CreateCountReader. Leaves countStarMetadata_ false when any split lacks a count
+   * so the backend keeps the CountReader path.
+   */
+  private void enableCountStarMetadataIfPossible() {
+    countStarMetadata_ = false;
+    if (countStarSlot_ == null) return;
+    if (paimonSplits_ == null || paimonSplits_.isEmpty()) {
+      // Empty table: emit 0 from metadata with no ranges to stamp.
+      countStarMetadata_ = true;
+      return;
+    }
+    List<Long> counts = Lists.newArrayListWithCapacity(paimonSplits_.size());
+    for (PaimonSplit paimonSplit : paimonSplits_) {
+      Long count = mergedRowCountForRange(paimonSplit);
+      if (count == null) return;
+      counts.add(count);
+    }
+    countStarMetadata_ = true;
+    Preconditions.checkState(scanRangeSpecs_ != null);
+    Preconditions.checkState(
+        scanRangeSpecs_.getConcrete_rangesSize() == paimonSplits_.size());
+    for (int i = 0; i < paimonSplits_.size(); i++) {
+      paimonSplits_.get(i).setMergedRowCount(counts.get(i));
+      byte[] splitBytes = PaimonSplit.serialize(paimonSplits_.get(i));
+      scanRangeSpecs_.getConcrete_ranges().get(i).getScan_range().setPaimon_split(
+          splitBytes);
+    }
+  }
+
+  /**
+   * Sum of DataSplit.mergedRowCount() for every split in the range, or null when any
+   * entry is not a DataSplit or lacks a merged count. Never falls back to rowCount().
+   */
+  private static Long mergedRowCountForRange(PaimonSplit paimonSplit) {
+    long sum = 0;
+    for (Split split : paimonSplit.getSplit()) {
+      if (!(split instanceof DataSplit)) return null;
+      OptionalLong merged = ((DataSplit) split).mergedRowCount();
+      if (!merged.isPresent()) return null;
+      sum += merged.getAsLong();
+    }
+    return sum;
+  }
+
+  /**
+   * Returns true when count(*) can use paimon-cpp CreateCountReader on the native path.
+   * Exact partition predicates may materialize partition columns; those are allowed.
+   * GROUP BY is not supported in v1 because CountReader does not fill partition slots.
+   */
+  @Override
+  protected boolean canApplyCountStarOptimization(Analyzer analyzer) {
+    if (analyzer.getQueryOptions().paimon_disable_count_star_optimization) {
+      return false;
+    }
+    if (!useNativeScan_) return false;
+    if (table_ instanceof FePaimonMetaSupport) return false;
+    if (table_ instanceof FePaimonIncrementalSupport) return false;
+    if (hasIndexedSplit()) return false;
+    if (hasVirtualColumnSlots()) return false;
+    if (!hasPartitionColsOnly()) return false;
+    // v1: no GROUP BY. Partition columns may be materialized for predicates, but
+    // CountReader only writes the stats slot.
+    if (hasGroupingExprs()) return false;
+    // Replicate ScanNode.canApplyCountStarOptimization() without relying on
+    // TupleDescriptor.hasClusteringColsOnly(), which only works for FeFsTable.
+    if (analyzer.getNumTableRefs() != 1) return false;
+    if (aggInfo_ == null || aggInfo_.getMaterializedAggClasses().size() != 1
+        || !aggInfo_.getMaterializedAggClass(0).hasCountStarOnly()) {
+      return false;
+    }
+    return conjuncts_.isEmpty();
+  }
+
+  private boolean hasIndexedSplit() {
+    if (paimonSplits_ == null) return false;
+    return paimonSplits_.stream().anyMatch(PaimonSplit::hasIndexedSplit);
+  }
+
+  private boolean hasVirtualColumnSlots() {
+    for (SlotDescriptor sd : desc_.getSlots()) {
+      if (sd.isVirtualColumn()) return true;
+    }
+    return false;
+  }
+
+  /**
+   * True when every materialized slot is a Paimon partition (clustering) column.
+   * {@link TupleDescriptor#hasClusteringColsOnly()} only works for {@code FeFsTable}.
+   */
+  private boolean hasPartitionColsOnly() {
+    if (!desc_.hasMaterializedSlots()) return true;
+    int numClusteringCols = table_.getNumClusteringCols();
+    if (numClusteringCols == 0) return false;
+    for (SlotDescriptor slotDesc : desc_.getSlots()) {
+      if (!slotDesc.isMaterialized()) continue;
+      if (isCountStarOptimizationDescriptor(slotDesc)) continue;
+      if (slotDesc.isVirtualColumn()) return false;
+      if (slotDesc.getColumn() == null) return false;
+      if (slotDesc.getColumn().getPosition() >= numClusteringCols) return false;
+    }
+    return true;
+  }
+
+  private boolean hasGroupingExprs() {
+    if (aggInfo_ == null || aggInfo_.getMaterializedAggClasses().isEmpty()) {
+      return false;
+    }
+    List<Expr> grouping =
+        aggInfo_.getMaterializedAggClass(0).getGroupingExprs();
+    return grouping != null && !grouping.isEmpty();
   }
 
   // check if push down can be applied to given table.
@@ -167,11 +295,20 @@ public class PaimonScanNode extends ScanNode {
 
   public void computePaimonStats(Analyzer analyzer) {
     computeNumNodes(analyzer);
-    // Update the cardinality, hint value will be used when table has no stats.
-    inputCardinality_ = cardinality_ = estimateTableRowCount();
-    cardinality_ = applyConjunctsSelectivity(cardinality_);
-    cardinality_ = capCardinalityAtLimit(cardinality_);
-    avgRowSize_ = estimateAvgRowSize();
+    if (countStarSlot_ != null) {
+      // One BIGINT output per CountReader invocation. Estimate with the number of
+      // splits (same idea as HDFS footer count(*) using the file count). The
+      // backend may coalesce several splits into one CountRows() call per
+      // instance; the merge agg still sums correctly.
+      inputCardinality_ = cardinality_ = Math.max(splits_.size(), 1);
+      avgRowSize_ = 8;
+    } else {
+      // Update the cardinality, hint value will be used when table has no stats.
+      inputCardinality_ = cardinality_ = estimateTableRowCount();
+      cardinality_ = applyConjunctsSelectivity(cardinality_);
+      cardinality_ = capCardinalityAtLimit(cardinality_);
+      avgRowSize_ = estimateAvgRowSize();
+    }
     if (LOG.isTraceEnabled()) {
       LOG.trace("computeStats paimonScan: cardinality=" + Long.toString(cardinality_));
     }
@@ -187,6 +324,7 @@ public class PaimonScanNode extends ScanNode {
     boolean readRowId = false;
     boolean readSequenceNumber = false;
     for (SlotDescriptor sd : desc_.getSlots()) {
+      if (isCountStarOptimizationDescriptor(sd)) continue;
       if (sd.isVirtualColumn()) {
         switch (sd.getVirtualColumnType()) {
           // ROW__KIND is filled by the backend from the row kind of each record.
@@ -458,10 +596,16 @@ public class PaimonScanNode extends ScanNode {
 
   @Override
   public void computeNodeResourceProfile(TQueryOptions queryOptions) {
-    // current batch size is from query options, so estimated bytes
-    // is calculated as BATCH_SIZE * average row size * 2
-    long batchSize = getRowBatchSize(queryOptions);
-    long memSize = batchSize * (long) getAvgRowSize() * 2;
+    long memSize;
+    if (countStarSlot_ != null) {
+      // CountReader returns one BIGINT; no column batches are materialized.
+      memSize = 1024L;
+    } else {
+      // current batch size is from query options, so estimated bytes
+      // is calculated as BATCH_SIZE * average row size * 2
+      long batchSize = getRowBatchSize(queryOptions);
+      memSize = batchSize * (long) getAvgRowSize() * 2;
+    }
     nodeResourceProfile_ =
         new ResourceProfileBuilder().setMemEstimateBytes(memSize).build();
   }
@@ -502,6 +646,12 @@ public class PaimonScanNode extends ScanNode {
       }
       tPaimonScanNode.setNative_scan_setting(tPaimonNativeScanSetting);
     }
+    Preconditions.checkState((optimizedAggSmap_ == null) == (countStarSlot_ == null));
+    if (countStarSlot_ != null) {
+      Preconditions.checkState(useNativeScan_);
+      tPaimonScanNode.setCount_star_slot_offset(countStarSlot_.getByteOffset());
+      if (countStarMetadata_) tPaimonScanNode.setCount_star_metadata(true);
+    }
     node.paimon_table_scan_node = tPaimonScanNode;
   }
 
@@ -533,6 +683,10 @@ public class PaimonScanNode extends ScanNode {
               + ")\n");
         } else {
           result.append(detailPrefix + "scan type: jni\n");
+        }
+        if (countStarSlot_ != null) {
+          result.append(detailPrefix + "count(*) optimization: enabled ("
+              + (countStarMetadata_ ? "metadata" : "count reader") + ")\n");
         }
         if (table_ instanceof FePaimonSnapshotSupport) {
           result.append(detailPrefix + "snapshot id: "

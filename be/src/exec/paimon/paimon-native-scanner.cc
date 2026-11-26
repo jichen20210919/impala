@@ -25,6 +25,7 @@
 #include <gflags/gflags.h>
 #include <glog/logging.h>
 #include <paimon/defs.h>
+#include <paimon/reader/count_reader.h>
 
 #include "common/object-pool.h"
 #include "common/status.h"
@@ -176,6 +177,17 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
   pool_ = std::make_shared<ImpalaPaimonMemoryPool>(mem_tracker_);
   SetupFileSystem(state, setting.table_location);
 
+  std::vector<std::shared_ptr<paimon::Split>> data_splits;
+  RETURN_IF_ERROR(DeserializeSplits(&data_splits));
+
+  if (scan_node_.optimize_count_star()) {
+    // Splits are already partition-pruned. Do not attach a predicate: a data filter
+    // would have left residual conjuncts and disabled the optimization, and a
+    // predicate here can knock CountReader off the metadata path.
+    RETURN_IF_ERROR(CreateCountReader(state, setting, data_splits));
+    return CheckMemLimit(state);
+  }
+
   std::shared_ptr<paimon::Predicate> predicate;
   if (setting.__isset.predicate) {
     // The predicate only reduces the amount of data read, so a malformed tree is
@@ -188,9 +200,6 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
       predicate.reset();
     }
   }
-
-  std::vector<std::shared_ptr<paimon::Split>> data_splits;
-  RETURN_IF_ERROR(DeserializeSplits(&data_splits));
 
   Status status = CreateReader(state, setting, predicate, data_splits);
   if (!status.ok() && predicate != nullptr) {
@@ -215,6 +224,15 @@ Status PaimonNativeScanner::CreateReader(RuntimeState* state,
     const std::vector<std::shared_ptr<paimon::Split>>& data_splits) {
   RETURN_IF_ERROR(CreateTableRead(state, setting, predicate));
   IMPALA_PAIMON_ASSIGN_OR_RETURN(batch_reader_, table_read_->CreateReader(data_splits));
+  return Status::OK();
+}
+
+Status PaimonNativeScanner::CreateCountReader(RuntimeState* state,
+    const TPaimonNativeScanSetting& setting,
+    const std::vector<std::shared_ptr<paimon::Split>>& data_splits) {
+  RETURN_IF_ERROR(CreateTableRead(state, setting, nullptr));
+  IMPALA_PAIMON_ASSIGN_OR_RETURN(
+      count_reader_, table_read_->CreateCountReader(data_splits));
   return Status::OK();
 }
 
@@ -285,6 +303,16 @@ Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
   *array = arrow_array_.get();
   *schema = arrow_schema_.get();
   *rows = arrow_array_->length;
+  return Status::OK();
+}
+
+Status PaimonNativeScanner::CountRows(RuntimeState* state, int64_t* row_count) {
+  DCHECK(scan_node_.optimize_count_star());
+  DCHECK(count_reader_ != nullptr);
+  DCHECK(row_count != nullptr);
+  SCOPED_TIMER(read_timer_);
+  IMPALA_PAIMON_ASSIGN_OR_RETURN(*row_count, count_reader_->CountRows());
+  RETURN_IF_ERROR(CheckMemLimit(state));
   return Status::OK();
 }
 
@@ -374,6 +402,7 @@ void PaimonNativeScanner::ReleaseResources() {
     batch_reader_->Close();
     batch_reader_.reset();
   }
+  count_reader_.reset();
   table_read_.reset();
   file_system_.reset();
   if (reader_context_ != nullptr) {

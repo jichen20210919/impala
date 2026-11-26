@@ -1,0 +1,62 @@
+====
+---- QUERY
+# Append-only native count(*) uses the mergedRowCount metadata fast path.
+SET PAIMON_SCAN_TYPE=native;
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- RESULTS
+452
+---- TYPES
+BIGINT
+---- RUNTIME_PROFILE
+aggregation(SUM, PaimonCountStarRows): 452
+====
+---- QUERY
+# Same table through JNI still returns the correct count without the shortcut.
+SET PAIMON_SCAN_TYPE=jni;
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- RESULTS
+452
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Partition-only filter keeps the optimization and the correct count.
+SET PAIMON_SCAN_TYPE=native;
+select count(*) from functional_parquet.qm_29_count_pushdown where region = 'r1';
+---- RESULTS
+20
+---- TYPES
+BIGINT
+---- RUNTIME_PROFILE
+aggregation(SUM, PaimonCountStarRows): 20
+====
+---- QUERY
+# Primary-key table with deletion vectors.
+SET PAIMON_SCAN_TYPE=native;
+select count(*) from functional_parquet.qm_06_pk_deletion_vectors;
+---- RESULTS
+100
+---- TYPES
+BIGINT
+---- RUNTIME_PROFILE
+aggregation(SUM, PaimonCountStarRows): 100
+====
+---- QUERY
+# Data predicates disable the optimization; the result is still correct.
+SET PAIMON_SCAN_TYPE=native;
+select count(*) from functional_parquet.paimon_partitioned where userid = 1;
+---- RESULTS
+53
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Kill switch falls back to a normal native scan.
+SET PAIMON_SCAN_TYPE=native;
+SET PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION=1;
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- RESULTS
+452
+---- TYPES
+BIGINT
+====

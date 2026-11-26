@@ -47,6 +47,10 @@ Status PaimonScannerBase::GetNextBatchDirect(RuntimeState* state,
   return Status::OK();
 }
 
+Status PaimonScannerBase::CountRows(RuntimeState* state, int64_t* row_count) {
+  return Status("Count(*) optimization is not supported for this Paimon scanner");
+}
+
 void* PaimonScannerBase::GetNextBatchArg(RuntimeState* state) { return nullptr; }
 
 Status PaimonScannerBase::OnArrowBatchFetched(long offheap_consumed_bytes) {
@@ -86,7 +90,8 @@ Status PaimonScannerBase::CollectProjection() {
       }
       continue;
     }
-    DCHECK(!slot_desc->col_path().empty());
+    // The count(*) optimization slot has no column path.
+    if (slot_desc->col_path().empty()) continue;
     int col_idx = slot_desc->col_path()[0];
     DCHECK_LT(col_idx, col_descs.size());
     if (!seen_cols.insert(col_idx).second) continue;

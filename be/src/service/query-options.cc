@@ -1503,6 +1503,10 @@ Status impala::SetQueryOption(TImpalaQueryOptions::type option, const string& va
         query_options->__set_paimon_scan_type(enum_type);
         break;
       }
+      case TImpalaQueryOptions::PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION: {
+        query_options->__set_paimon_disable_count_star_optimization(IsTrue(value));
+        break;
+      }
       default:
         string key = to_string(option);
         if (IsRemovedQueryOption(key)) {

@@ -1,0 +1,129 @@
+# Native count(*) uses sum_init_zero of the stats slot.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.paimon_non_partitioned.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   count(*) optimization: enabled (metadata)
+   row-size=8B cardinality=1
+====
+# Exact partition predicates still allow the optimization.
+select count(*) from functional_parquet.qm_29_count_pushdown where region = 'r1';
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.qm_29_count_pushdown.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.qm_29_count_pushdown]
+   scan type: native
+   count(*) optimization: enabled (metadata)
+   paimon predicates: region = 'r1'
+   paimon partition predicates: region = 'r1'
+   row-size=8B cardinality=1
+====
+# PK table with deletion vectors is eligible on the native path.
+select count(*) from functional_parquet.qm_06_pk_deletion_vectors;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.qm_06_pk_deletion_vectors.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.qm_06_pk_deletion_vectors]
+   scan type: native
+   count(*) optimization: enabled (metadata)
+   row-size=8B cardinality=1
+====
+# Data predicates disable the optimization.
+select count(*) from functional_parquet.paimon_non_partitioned where userid = 1;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   predicates: userid = 1
+   paimon predicates: userid = 1
+   row-size=8B cardinality=11
+====
+# Forced JNI keeps a normal count(*).
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=jni
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: jni (paimon_scan_type is jni)
+   row-size=4B cardinality=452
+====
+# Kill switch disables the optimization on an otherwise eligible native scan.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION=true
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=4B cardinality=452
+====
+# count(col) is not count(*).
+select count(userid) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(userid)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=8B cardinality=452
+====
+# GROUP BY disables the optimization in v1.
+select count(*) from functional_parquet.paimon_partitioned group by userid;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  group by: userid
+|  row-size=12B cardinality=5
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   row-size=8B cardinality=452
+====
