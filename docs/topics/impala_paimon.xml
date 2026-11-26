@@ -338,10 +338,14 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         columns referenced by the query.
       </p>
       <p>
-        <codeph>WHERE</codeph>, joins, <codeph>ORDER BY</codeph>, and
-        <codeph>LIMIT</codeph> are evaluated by Impala. Predicates on partition
-        columns and supported data predicates are pushed into the Paimon reader
-        when possible; residual predicates are applied after the scan.
+        <codeph>WHERE</codeph>, joins, and <codeph>ORDER BY</codeph> are
+        evaluated by Impala. Predicates on partition columns and supported data
+        predicates are pushed into the Paimon reader when possible; residual
+        predicates are applied after the scan. When a scan has a
+        <codeph>LIMIT</codeph> and no residual predicates or runtime filters,
+        Impala also pushes that limit into Paimon split planning, the JNI
+        reader, and the native scanner so fewer splits and rows are read.
+        Impala still enforces the limit at the scan node.
       </p>
       <p>
         For an eligible <codeph>COUNT(*)</codeph> on a native scan with no

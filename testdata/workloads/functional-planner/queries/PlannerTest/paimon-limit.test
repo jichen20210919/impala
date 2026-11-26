@@ -1,0 +1,53 @@
+# LIMIT pushdown when there are no residual conjuncts.
+select * from functional_parquet.paimon_non_partitioned limit 10;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   paimon limit pushdown: 10
+   limit: 10
+   row-size=24B cardinality=10
+====
+# Forced JNI also pushes LIMIT into split planning and the reader.
+select * from functional_parquet.paimon_non_partitioned limit 10;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=jni
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: jni (paimon_scan_type is jni)
+   paimon limit pushdown: 10
+   limit: 10
+   row-size=24B cardinality=10
+====
+# Pushed partition predicates still allow LIMIT pushdown.
+select * from functional_parquet.paimon_partitioned where userid = 1 limit 5;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   paimon limit pushdown: 5
+   paimon predicates: userid = 1
+   paimon partition predicates: userid = 1
+   limit: 5
+   row-size=24B cardinality=5
+====
+# Residual CHAR LIKE blocks LIMIT pushdown.
+select int_value, char_value from functional_parquet.paimon_primitive_alltypes
+where char_value like 'char%' limit 3;
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_primitive_alltypes]
+   scan type: jni (type:timestamp-ltz)
+   predicates: char_value LIKE 'char%'
+   limit: 3
+   row-size=18B cardinality=1
+====

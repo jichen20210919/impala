@@ -118,12 +118,21 @@ class PaimonNativeScanner : public PaimonScannerBase {
   /// Copies the paimon-cpp reader metrics of 'batch_reader_' into a child profile.
   void UpdateReaderMetrics();
 
+  /// Truncates 'array' (and its children) to 'length' rows from the start. Used when
+  /// a pushed LIMIT would be exceeded by the current batch.
+  static void TruncateArrowArray(struct ArrowArray* array, int64_t length);
+
   /// Time spent deserializing splits and creating the paimon-cpp reader.
   RuntimeProfile::Counter* create_reader_timer_ = nullptr;
   /// Time spent in paimon-cpp BatchReader::NextBatch() or CountReader::CountRows().
   RuntimeProfile::Counter* read_timer_ = nullptr;
   RuntimeProfile::Counter* num_splits_counter_ = nullptr;
   RuntimeProfile::Counter* num_batches_counter_ = nullptr;
+
+  /// FE-pushed LIMIT for reader early stop. -1 means unset.
+  int32_t pushed_limit_ = -1;
+  /// Rows already returned by GetNextBatchDirect when 'pushed_limit_' is set.
+  int64_t rows_returned_ = 0;
 
   /// Tracks all memory allocated by paimon-cpp through 'pool_'. Owned by the
   /// RuntimeState's object pool and closed in ReleaseResources().

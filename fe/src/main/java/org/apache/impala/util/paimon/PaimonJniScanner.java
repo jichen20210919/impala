@@ -81,6 +81,8 @@ public class PaimonJniScanner implements AutoCloseable {
   // upper bound mem limit.
   // -1 means no limit.
   private long allocator_mem_limit_ = -1;
+  // Row limit from FE LIMIT pushdown. -1 means no reader-side limit.
+  private int limit_ = -1;
 
   /**
    * Constructor for PaimonJniScanner, will be called in Open
@@ -122,6 +124,9 @@ public class PaimonJniScanner implements AutoCloseable {
       readFilters_ = PaimonJniReadFilter.empty();
     }
     readRowKind_ = paimonJniScanParam.isRead_row_kind();
+    if (paimonJniScanParam.isSetLimit()) {
+      limit_ = paimonJniScanParam.getLimit();
+    }
     // get batch size
     batchSize_ = paimonJniScanParam.getBatch_size();
     if (batchSize_ <= 0) { batchSize_ = DEFAULT_ROWBATCH_SIZE; }
@@ -195,14 +200,17 @@ public class PaimonJniScanner implements AutoCloseable {
       // Data filters stay in logical-row index space. Paimon projects them onto
       // the read schema. Remapping them here filters the wrong column.
       readFilters_.applyTo(table_, readBuilder);
+      if (limit_ >= 0) {
+        readBuilder.withLimit(limit_);
+      }
       // Create Iterator for given splits.
       List<Split> splits =
           splits_.stream().map(PaimonSplit::getSplit).flatMap(Collection::stream)
               .collect(Collectors.toList());
       RecordReader<InternalRow> reader = readBuilder.newRead().createReader(splits);
       iterator_ = new RecordReaderIterator<>(reader);
-      LOG.info(
-          String.format("Reading %d splits for %s", splits.size(), table_.fullName()));
+      LOG.info(String.format("Reading %d splits for %s%s", splits.size(),
+          table_.fullName(), limit_ >= 0 ? " with limit " + limit_ : ""));
     } catch (Exception ex) {
       throw new RuntimeException(
           "failed to init reader for " + table_.fullName(), ex);
