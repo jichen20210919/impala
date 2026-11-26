@@ -1,0 +1,82 @@
+# TopN pushdown into Paimon split planning (native-capable table).
+select userid, movieid from functional_parquet.paimon_partitioned
+order by userid limit 5;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:TOP-N [LIMIT=5]
+|  order by: userid ASC
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   paimon topn pushdown: userid ASC LIMIT 5
+   row-size=12B cardinality=
+====
+# JNI TopN pushdown.
+select userid, movieid from functional_parquet.paimon_partitioned
+order by userid desc limit 3;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=jni
+---- PLAN
+PLAN-ROOT SINK
+|
+01:TOP-N [LIMIT=3]
+|  order by: userid DESC
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: jni (paimon_scan_type is jni)
+   paimon topn pushdown: userid DESC LIMIT 3
+   row-size=12B cardinality=
+====
+# Limit above 100 does not push TopN.
+select userid, movieid from functional_parquet.paimon_partitioned
+order by userid limit 101;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:TOP-N [LIMIT=101]
+|  order by: userid ASC
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   row-size=12B cardinality=
+====
+# Multi-key ORDER BY does not push TopN.
+select userid, movieid from functional_parquet.paimon_partitioned
+order by userid, movieid limit 5;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:TOP-N [LIMIT=5]
+|  order by: userid ASC, movieid ASC
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   row-size=12B cardinality=
+====
+# Deletion vectors block TopN pushdown.
+select userid, movieid from functional_parquet.paimon_non_partitioned
+order by userid limit 5;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:TOP-N [LIMIT=5]
+|  order by: userid ASC
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=12B cardinality=
+====

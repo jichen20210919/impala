@@ -648,6 +648,32 @@ public class AggregateInfo extends AggregateInfoBase {
   }
 
   /**
+   * Returns true when every materialized aggregate is MIN(slot), MAX(slot), or
+   * COUNT(*), there is at least one MIN/MAX, and there are no grouping exprs.
+   * Used by Paimon file-stats MIN/MAX pushdown.
+   */
+  public boolean hasMinMaxOrCountStarOnly() {
+    if (isDistinctAgg()) return false;
+    if (groupingExprs_ != null && !groupingExprs_.isEmpty()) return false;
+    List<FunctionCallExpr> aggs = getMaterializedAggregateExprs();
+    if (aggs.isEmpty()) return false;
+    boolean hasMinMax = false;
+    for (FunctionCallExpr agg : aggs) {
+      String fn = agg.getFnName().getFunction().toLowerCase();
+      if (fn.equals("min") || fn.equals("max")) {
+        if (agg.getChildren().size() != 1) return false;
+        if (agg.getChild(0).unwrapSlotRef(false) == null) return false;
+        hasMinMax = true;
+      } else if (fn.equals("count") && agg.getParams().isStar()) {
+        // COUNT(*) is allowed alongside MIN/MAX.
+      } else {
+        return false;
+      }
+    }
+    return hasMinMax;
+  }
+
+  /**
    * Validates the internal state of this agg info: Checks that the number of
    * materialized slots of the output tuple corresponds to the number of materialized
    * aggregate functions plus the number of grouping exprs. Also checks that the return

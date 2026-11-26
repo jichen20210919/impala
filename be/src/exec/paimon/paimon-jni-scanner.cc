@@ -215,6 +215,9 @@ Status PaimonJniScanner::Prepare(RuntimeState * state) {
   if (paimon_scan_node.__isset.pushed_limit) {
     paimon_jni_scan_param_.__set_limit(paimon_scan_node.pushed_limit);
   }
+  if (paimon_scan_node.__isset.topn) {
+    paimon_jni_scan_param_.__set_topn(paimon_scan_node.topn);
+  }
   std::vector<std::string> scan_range_vector;
   const google::protobuf::RepeatedPtrField<ScanRangeParamsPB>& scan_range_params =
       *scan_node_.scan_range_params_;

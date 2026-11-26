@@ -139,9 +139,12 @@ Status PaimonNativeScanner::CreateTableRead(RuntimeState* state,
   options[paimon::Options::READ_BATCH_SIZE] = std::to_string(state->batch_size());
   read_context_builder.SetOptions(options);
   if (predicate != nullptr) read_context_builder.SetPredicate(predicate);
-  // Prefetch can read past a pushed LIMIT; turn it off when the FE pushed one.
+  // Prefetch can read past a pushed LIMIT/TopN; turn it off when the FE pushed one.
+  const TPaimonScanNode& paimon_scan = scan_node_.scan_node_;
+  const bool topn_pushed =
+      paimon_scan.__isset.topn_pushed && paimon_scan.topn_pushed;
   const bool enable_prefetch =
-      FLAGS_paimon_native_scan_prefetch && pushed_limit_ < 0;
+      FLAGS_paimon_native_scan_prefetch && pushed_limit_ < 0 && !topn_pushed;
   read_context_builder.EnablePrefetch(enable_prefetch);
   if (enable_prefetch) {
     read_context_builder.SetPrefetchMaxParallelNum(
