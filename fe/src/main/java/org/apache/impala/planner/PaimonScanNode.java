@@ -23,11 +23,19 @@ import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 
 import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.analysis.AggregateInfo;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
+import org.apache.impala.analysis.ExprSubstitutionMap;
+import org.apache.impala.analysis.FunctionCallExpr;
+import org.apache.impala.analysis.FunctionName;
+import org.apache.impala.analysis.FunctionParams;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.SlotDescriptor;
+import org.apache.impala.analysis.SlotRef;
+import org.apache.impala.analysis.SortInfo;
 import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.FePaimonIncrementalSupport;
 import org.apache.impala.catalog.paimon.FePaimonMetaSupport;
 import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
@@ -43,6 +51,7 @@ import org.apache.impala.planner.paimon.PaimonPredicateToThrift;
 import org.apache.impala.planner.paimon.PaimonScanRouter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.planner.paimon.PredicateExtractor;
+import org.apache.impala.thrift.TColumnValue;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TNetworkAddress;
 import org.apache.impala.thrift.TPaimonJNIScanSetting;
@@ -51,6 +60,7 @@ import org.apache.impala.thrift.TPaimonPredicate;
 import org.apache.impala.thrift.TPaimonScanNode;
 import org.apache.impala.thrift.TPaimonScanType;
 import org.apache.impala.thrift.TPaimonScanTypeMode;
+import org.apache.impala.thrift.TPaimonTopN;
 import org.apache.impala.thrift.TPlanNode;
 import org.apache.impala.thrift.TPlanNodeType;
 import org.apache.impala.thrift.TQueryOptions;
@@ -60,12 +70,18 @@ import org.apache.impala.thrift.TScanRangeLocationList;
 import org.apache.impala.thrift.TScanRangeSpec;
 import org.apache.impala.thrift.TVirtualColumnType;
 import org.apache.impala.util.ExecutorMembershipSnapshot;
+import org.apache.impala.util.paimon.PaimonStatsAggregator;
+import org.apache.paimon.CoreOptions;
+import org.apache.paimon.predicate.FieldRef;
+import org.apache.paimon.predicate.SortValue;
+import org.apache.paimon.predicate.TopN;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.globalindex.IndexedSplit;
 import org.apache.paimon.table.source.DataSplit;
+import org.apache.paimon.table.source.PushDownUtils;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.types.ArrayType;
@@ -133,6 +149,13 @@ public class PaimonScanNode extends ScanNode {
   private boolean limitPushed_ = false;
   // Limit value last passed to withLimit, or -1 when not pushed.
   private long pushedLimit_ = -1;
+  // Slots and FE-computed values for MIN/MAX metadata optimization.
+  private final List<SlotDescriptor> minMaxSlots_ = Lists.newArrayList();
+  private final List<TColumnValue> minMaxValues_ = Lists.newArrayList();
+  private final List<String> minMaxExplain_ = Lists.newArrayList();
+  // TopN pushed into ReadBuilder.withTopN. Null when not pushed.
+  private TopN pushedTopN_ = null;
+  private String topNExplain_ = null;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -144,6 +167,19 @@ public class PaimonScanNode extends ScanNode {
   }
 
   public SlotDescriptor getCountStarSlot() { return countStarSlot_; }
+
+  public boolean hasMinMaxMetadata() { return !minMaxSlots_.isEmpty(); }
+
+  public boolean hasTopNPushdown() { return pushedTopN_ != null; }
+
+  public TPaimonTopN getPushedTopNThrift() {
+    if (pushedTopN_ == null) return null;
+    SortValue order = pushedTopN_.orders().get(0);
+    TPaimonTopN topn = new TPaimonTopN(order.field().index(), order.field().name(),
+        order.direction() == SortValue.SortDirection.ASCENDING,
+        order.nullOrdering() == SortValue.NullOrdering.NULLS_FIRST, pushedTopN_.limit());
+    return topn;
+  }
 
   @Override
   public void init(Analyzer analyzer) throws ImpalaException {
@@ -163,6 +199,7 @@ public class PaimonScanNode extends ScanNode {
     countStarSlot_ =
         helper_.getCountStarOptimizationDescriptor(this, analyzer, conjuncts_);
     enableCountStarMetadataIfPossible();
+    applyMinMaxOptimization(analyzer);
     collectProjectionId();
     computeMemLayout(analyzer);
     computePaimonStats(analyzer);
@@ -267,6 +304,7 @@ public class PaimonScanNode extends ScanNode {
     for (SlotDescriptor slotDesc : desc_.getSlots()) {
       if (!slotDesc.isMaterialized()) continue;
       if (isCountStarOptimizationDescriptor(slotDesc)) continue;
+      if (isMinMaxOptimizationDescriptor(slotDesc)) continue;
       if (slotDesc.isVirtualColumn()) return false;
       if (slotDesc.getColumn() == null) return false;
       if (slotDesc.getColumn().getPosition() >= numClusteringCols) return false;
@@ -281,6 +319,191 @@ public class PaimonScanNode extends ScanNode {
     List<Expr> grouping =
         aggInfo_.getMaterializedAggClass(0).getGroupingExprs();
     return grouping != null && !grouping.isEmpty();
+  }
+
+  private boolean isMinMaxOptimizationDescriptor(SlotDescriptor desc) {
+    return desc.getLabel() != null && desc.getLabel().startsWith("stats: minmax:");
+  }
+
+  private boolean deletionVectorsEnabled() {
+    return CoreOptions.fromMap(paimonApiTable_.options()).deletionVectorsEnabled();
+  }
+
+  /**
+   * True when MIN/MAX (+ optional COUNT(*)) can be answered from DataSplit file stats.
+   */
+  private boolean canApplyMinMaxOptimization(Analyzer analyzer) {
+    if (analyzer.getNumTableRefs() != 1) return false;
+    if (table_ instanceof FePaimonMetaSupport) return false;
+    if (table_ instanceof FePaimonIncrementalSupport) return false;
+    if (!(paimonApiTable_ instanceof FileStoreTable)) return false;
+    if (PaimonUtil.hasPrimaryKey(paimonApiTable_)) return false;
+    if (deletionVectorsEnabled()) return false;
+    if (!conjuncts_.isEmpty()) return false;
+    if (!runtimeFilters_.isEmpty()) return false;
+    if (hasIndexedSplit()) return false;
+    if (hasVirtualColumnSlots()) return false;
+    if (aggInfo_ == null || aggInfo_.getMaterializedAggClasses().size() != 1) {
+      return false;
+    }
+    AggregateInfo agg = aggInfo_.getMaterializedAggClass(0);
+    if (!agg.hasMinMaxOrCountStarOnly()) return false;
+    Set<String> minMaxCols = Sets.newHashSet();
+    boolean needsCount = false;
+    for (FunctionCallExpr fn : agg.getMaterializedAggregateExprs()) {
+      String name = fn.getFnName().getFunction().toLowerCase();
+      if (name.equals("count")) {
+        needsCount = true;
+        continue;
+      }
+      SlotRef slotRef = fn.getChild(0).unwrapSlotRef(false);
+      if (slotRef == null || slotRef.getDesc().getColumn() == null) return false;
+      if (!(slotRef.getDesc().getColumn() instanceof PaimonColumn)) return false;
+      PaimonColumn col = (PaimonColumn) slotRef.getDesc().getColumn();
+      DataField field = resolvePaimonField(col.getName());
+      if (field == null || !PushDownUtils.minmaxAvailable(field.type())) return false;
+      // Use the schema field name: Impala lowercases columns, Paimon does not.
+      minMaxCols.add(field.name());
+    }
+    if (minMaxCols.isEmpty()) return false;
+    if (!PaimonStatsAggregator.splitsSupportMinMax(splits_, minMaxCols)) return false;
+    if (needsCount) {
+      // COUNT(*) in the same agg requires metadata counts on every split.
+      // Empty table (no splits) is fine: sum_init_zero yields 0.
+      if (paimonSplits_ != null) {
+        for (PaimonSplit paimonSplit : paimonSplits_) {
+          if (mergedRowCountForRange(paimonSplit) == null) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Apply MIN/MAX metadata optimization when eligible. May also create a count(*)
+   * slot when COUNT(*) is present alongside MIN/MAX.
+   */
+  private void applyMinMaxOptimization(Analyzer analyzer) {
+    minMaxSlots_.clear();
+    minMaxValues_.clear();
+    minMaxExplain_.clear();
+    if (!canApplyMinMaxOptimization(analyzer)) return;
+    AggregateInfo agg = aggInfo_.getMaterializedAggClass(0);
+    FileStoreTable fileStoreTable = (FileStoreTable) paimonApiTable_;
+    if (optimizedAggSmap_ == null) optimizedAggSmap_ = new ExprSubstitutionMap();
+    boolean needsCount = false;
+    for (FunctionCallExpr fn : agg.getMaterializedAggregateExprs()) {
+      String name = fn.getFnName().getFunction().toLowerCase();
+      if (name.equals("count")) {
+        needsCount = true;
+        continue;
+      }
+      boolean isMin = name.equals("min");
+      SlotRef input = fn.getChild(0).unwrapSlotRef(false);
+      PaimonColumn col = (PaimonColumn) input.getDesc().getColumn();
+      DataField field = resolvePaimonField(col.getName());
+      Preconditions.checkNotNull(field);
+      Object bound = PaimonStatsAggregator.aggregateMinMax(
+          fileStoreTable, splits_, field, isMin);
+      SlotDescriptor sd = analyzer.addSlotDescriptor(desc_);
+      sd.setType(input.getType());
+      sd.setIsMaterialized(true);
+      sd.setIsNullable(true);
+      sd.setLabel("stats: minmax:" + col.getName() + ":" + (isMin ? "min" : "max"));
+      FunctionCallExpr replacement =
+          new FunctionCallExpr(new FunctionName(name), Lists.newArrayList(new SlotRef(sd)));
+      replacement.analyzeNoThrow(analyzer);
+      optimizedAggSmap_.put(fn, replacement);
+      minMaxSlots_.add(sd);
+      minMaxValues_.add(PaimonStatsAggregator.toColumnValue(bound, field.type()));
+      minMaxExplain_.add(col.getName() + " " + (isMin ? "min" : "max"));
+    }
+    if (needsCount && countStarSlot_ == null) {
+      FunctionCallExpr countFn = new FunctionCallExpr(
+          new FunctionName("count"), FunctionParams.createStarParam());
+      countFn.analyzeNoThrow(analyzer);
+      countStarSlot_ = createCountStarOptimizationDesc(desc_, analyzer);
+      FunctionCallExpr sumFn = new FunctionCallExpr(
+          "sum_init_zero", Lists.newArrayList(new SlotRef(countStarSlot_)));
+      sumFn.analyzeNoThrow(analyzer);
+      optimizedAggSmap_.put(countFn, sumFn);
+      enableCountStarMetadataIfPossible();
+      Preconditions.checkState(countStarMetadata_,
+          "MIN/MAX+COUNT(*) requires metadata row counts on every split");
+    }
+  }
+
+  /**
+   * Push ORDER BY col LIMIT n into ReadBuilder.withTopN when eligible. Called from
+   * {@link SingleNodePlanner} after the scan is initialized and before distribution.
+   */
+  public void tryPushTopN(SortInfo sortInfo, long limit, Analyzer analyzer) {
+    if (pushedTopN_ != null) return;
+    PaimonColumn col = resolveTopNColumn(sortInfo, limit);
+    if (col == null) return;
+    DataField field = resolvePaimonField(col.getName());
+    Preconditions.checkNotNull(field);
+    int index = PaimonUtil.getFieldIndexByNameIgnoreCase(
+        paimonApiTable_.rowType(), col.getName());
+    boolean asc = sortInfo.getIsAscOrder().get(0);
+    boolean nullsFirst = sortInfo.getNullsFirst().get(0);
+    FieldRef fieldRef = new FieldRef(index, field.name(), field.type());
+    SortValue.SortDirection direction =
+        asc ? SortValue.SortDirection.ASCENDING : SortValue.SortDirection.DESCENDING;
+    SortValue.NullOrdering nullOrdering = nullsFirst ?
+        SortValue.NullOrdering.NULLS_FIRST : SortValue.NullOrdering.NULLS_LAST;
+    pushedTopN_ = new TopN(fieldRef, direction, nullOrdering, (int) limit);
+    topNExplain_ = col.getName() + (asc ? " ASC" : " DESC") + " LIMIT " + limit;
+    // TopN replaces unordered LIMIT pushdown.
+    limitPushed_ = false;
+    pushedLimit_ = -1;
+    try {
+      hostIndexSet_.clear();
+      computeScanRangeLocations(analyzer);
+      if (countStarSlot_ != null) enableCountStarMetadataIfPossible();
+      computePaimonStats(analyzer);
+    } catch (ImpalaRuntimeException e) {
+      throw new IllegalStateException(
+          "Failed to replan Paimon splits with TopN pushdown", e);
+    }
+  }
+
+  /**
+   * Resolve the single TopN sort key to a Paimon table column, or null if ineligible.
+   * Prefers {@link SortInfo#getOrigSortExprs()} because materialized sort exprs point
+   * at the sort tuple rather than the scan column.
+   */
+  private PaimonColumn resolveTopNColumn(SortInfo sortInfo, long limit) {
+    if (sortInfo == null) return null;
+    if (limit <= 0 || limit > 100) return null;
+    List<Expr> sortExprs = sortInfo.getOrigSortExprs();
+    if (sortExprs == null || sortExprs.isEmpty()) sortExprs = sortInfo.getSortExprs();
+    if (sortExprs == null || sortExprs.size() != 1) return null;
+    if (!conjuncts_.isEmpty()) return null;
+    if (!runtimeFilters_.isEmpty()) return null;
+    if (table_ instanceof FePaimonMetaSupport) return null;
+    if (table_ instanceof FePaimonIncrementalSupport) return null;
+    if (PaimonUtil.hasPrimaryKey(paimonApiTable_)) return null;
+    if (deletionVectorsEnabled()) return null;
+    if (hasIndexedSplit()) return null;
+    SlotRef slotRef = sortExprs.get(0).unwrapSlotRef(false);
+    if (slotRef == null || slotRef.getDesc().getColumn() == null) return null;
+    if (!(slotRef.getDesc().getColumn() instanceof PaimonColumn)) return null;
+    PaimonColumn col = (PaimonColumn) slotRef.getDesc().getColumn();
+    DataField field = resolvePaimonField(col.getName());
+    if (field == null || !PushDownUtils.minmaxAvailable(field.type())) return null;
+    return col;
+  }
+
+  /**
+   * Resolve an Impala column name to the Paimon schema {@link DataField}. Impala
+   * lowercases column names while Paimon preserves original casing.
+   */
+  private DataField resolvePaimonField(String colName) {
+    int index =
+        PaimonUtil.getFieldIndexByNameIgnoreCase(paimonApiTable_.rowType(), colName);
+    if (index < 0) return null;
+    return paimonApiTable_.rowType().getFields().get(index);
   }
 
   // check if push down can be applied to given table.
@@ -299,13 +522,12 @@ public class PaimonScanNode extends ScanNode {
 
   public void computePaimonStats(Analyzer analyzer) {
     computeNumNodes(analyzer);
-    if (countStarSlot_ != null) {
-      // One BIGINT output per CountReader invocation. Estimate with the number of
-      // splits (same idea as HDFS footer count(*) using the file count). The
-      // backend may coalesce several splits into one CountRows() call per
-      // instance; the merge agg still sums correctly.
+    if (countStarSlot_ != null || hasMinMaxMetadata()) {
+      // One stats row per fragment. Estimate with the number of splits (same idea
+      // as HDFS footer count(*) using the file count). The merge agg combines
+      // partial results.
       inputCardinality_ = cardinality_ = Math.max(splits_.size(), 1);
-      avgRowSize_ = 8;
+      avgRowSize_ = 8L * (1 + minMaxSlots_.size());
     } else {
       // Update the cardinality, hint value will be used when table has no stats.
       inputCardinality_ = cardinality_ = estimateTableRowCount();
@@ -345,8 +567,10 @@ public class PaimonScanNode extends ScanNode {
    * True when the scan LIMIT can be passed to ReadBuilder.withLimit. Residual Impala
    * conjuncts and runtime filters would under-return if the reader stopped early.
    * Pushed Paimon predicates are fine: Paimon applies the limit after those filters.
+   * Mutually exclusive with TopN pushdown.
    */
   private boolean canPushLimitToPaimon() {
+    if (pushedTopN_ != null) return false;
     if (!hasLimit()) return false;
     if (getLimit() <= 0 || getLimit() > Integer.MAX_VALUE) return false;
     if (!conjuncts_.isEmpty()) return false;
@@ -365,6 +589,7 @@ public class PaimonScanNode extends ScanNode {
     boolean readSequenceNumber = false;
     for (SlotDescriptor sd : desc_.getSlots()) {
       if (isCountStarOptimizationDescriptor(sd)) continue;
+      if (isMinMaxOptimizationDescriptor(sd)) continue;
       if (sd.isVirtualColumn()) {
         switch (sd.getVirtualColumnType()) {
           // ROW__KIND is filled by the backend from the row kind of each record.
@@ -445,7 +670,10 @@ public class PaimonScanNode extends ScanNode {
     getEffectiveReadFilters().applyTo(paimonApiTable_, readBuilder);
     limitPushed_ = false;
     pushedLimit_ = -1;
-    if (canPushLimitToPaimon()) {
+    if (pushedTopN_ != null) {
+      // withTopN prunes splits by file stats and is also applied by the JNI reader.
+      readBuilder.withTopN(pushedTopN_);
+    } else if (canPushLimitToPaimon()) {
       // withLimit trims the split list during planning and is also applied by the
       // JNI reader. Native scanners stop early using pushed_limit on the thrift node.
       readBuilder.withLimit((int) getLimit());
@@ -646,8 +874,8 @@ public class PaimonScanNode extends ScanNode {
   @Override
   public void computeNodeResourceProfile(TQueryOptions queryOptions) {
     long memSize;
-    if (countStarSlot_ != null) {
-      // CountReader returns one BIGINT; no column batches are materialized.
+    if (countStarSlot_ != null || hasMinMaxMetadata()) {
+      // Stats optimization returns one row; no column batches are materialized.
       memSize = 1024L;
     } else {
       // current batch size is from query options, so estimated bytes
@@ -695,14 +923,28 @@ public class PaimonScanNode extends ScanNode {
       }
       tPaimonScanNode.setNative_scan_setting(tPaimonNativeScanSetting);
     }
-    Preconditions.checkState((optimizedAggSmap_ == null) == (countStarSlot_ == null));
+    Preconditions.checkState(
+        (optimizedAggSmap_ == null)
+            == (countStarSlot_ == null && minMaxSlots_.isEmpty()));
     if (countStarSlot_ != null) {
-      Preconditions.checkState(useNativeScan_);
+      // CountReader path is native-only; metadata count works for both.
+      Preconditions.checkState(useNativeScan_ || countStarMetadata_);
       tPaimonScanNode.setCount_star_slot_offset(countStarSlot_.getByteOffset());
       if (countStarMetadata_) tPaimonScanNode.setCount_star_metadata(true);
     }
+    if (!minMaxSlots_.isEmpty()) {
+      Preconditions.checkState(minMaxSlots_.size() == minMaxValues_.size());
+      List<Integer> offsets = Lists.newArrayListWithCapacity(minMaxSlots_.size());
+      for (SlotDescriptor sd : minMaxSlots_) offsets.add(sd.getByteOffset());
+      tPaimonScanNode.setMinmax_slot_offsets(offsets);
+      tPaimonScanNode.setMinmax_values(minMaxValues_);
+    }
     if (limitPushed_) {
       tPaimonScanNode.setPushed_limit((int) pushedLimit_);
+    }
+    if (pushedTopN_ != null) {
+      tPaimonScanNode.setTopn_pushed(true);
+      tPaimonScanNode.setTopn(getPushedTopNThrift());
     }
     node.paimon_table_scan_node = tPaimonScanNode;
   }
@@ -740,8 +982,15 @@ public class PaimonScanNode extends ScanNode {
           result.append(detailPrefix + "count(*) optimization: enabled ("
               + (countStarMetadata_ ? "metadata" : "count reader") + ")\n");
         }
+        if (!minMaxExplain_.isEmpty()) {
+          result.append(detailPrefix + "paimon min/max metadata: "
+              + String.join(", ", minMaxExplain_) + "\n");
+        }
         if (limitPushed_) {
           result.append(detailPrefix + "paimon limit pushdown: " + pushedLimit_ + "\n");
+        }
+        if (topNExplain_ != null) {
+          result.append(detailPrefix + "paimon topn pushdown: " + topNExplain_ + "\n");
         }
         if (table_ instanceof FePaimonSnapshotSupport) {
           result.append(detailPrefix + "snapshot id: "

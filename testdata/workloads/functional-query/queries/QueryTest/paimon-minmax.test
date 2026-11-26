@@ -1,0 +1,28 @@
+====
+---- QUERY
+# Native MIN/MAX metadata matches a full scan.
+SET PAIMON_SCAN_TYPE=native;
+select min(userid), max(userid), count(*) from functional_parquet.paimon_partitioned;
+---- RESULTS
+1,5,452
+---- TYPES
+INT,INT,BIGINT
+====
+---- QUERY
+# JNI MIN/MAX metadata matches a full scan.
+SET PAIMON_SCAN_TYPE=jni;
+select min(int_col), max(int_col), count(*) from functional_parquet.alltypes_paimon;
+---- RESULTS
+0,9,7300
+---- TYPES
+INT,INT,BIGINT
+====
+---- QUERY
+# DV table is not optimized but still returns correct results.
+SET PAIMON_SCAN_TYPE=native;
+select min(userid), max(userid) from functional_parquet.paimon_non_partitioned;
+---- RESULTS
+1,5
+---- TYPES
+INT,INT
+====

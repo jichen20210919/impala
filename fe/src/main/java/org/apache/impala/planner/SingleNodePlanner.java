@@ -357,6 +357,7 @@ public class SingleNodePlanner implements SingleNodePlannerIntf {
 
     if (hasLimit && offset == 0) {
       checkAndApplyLimitPushdown(root, sortInfo, limit, analyzer, planCtx);
+      tryPushPaimonTopN(root, sortInfo, limit, analyzer);
     }
 
     if (hasLimit && !disableTopN) {
@@ -371,6 +372,18 @@ public class SingleNodePlanner implements SingleNodePlannerIntf {
     sortNode.init(analyzer);
 
     return sortNode;
+  }
+
+  /**
+   * Push ORDER BY col LIMIT n into a Paimon scan via ReadBuilder.withTopN when the
+   * sort input is a PaimonScanNode (optionally under a SelectNode).
+   */
+  private static void tryPushPaimonTopN(
+      PlanNode root, SortInfo sortInfo, long limit, Analyzer analyzer) {
+    PlanNode scan = root;
+    if (scan instanceof SelectNode) scan = scan.getChild(0);
+    if (!(scan instanceof PaimonScanNode)) return;
+    ((PaimonScanNode) scan).tryPushTopN(sortInfo, limit, analyzer);
   }
 
   /**

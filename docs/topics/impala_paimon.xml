@@ -345,7 +345,11 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         <codeph>LIMIT</codeph> and no residual predicates or runtime filters,
         Impala also pushes that limit into Paimon split planning, the JNI
         reader, and the native scanner so fewer splits and rows are read.
-        Impala still enforces the limit at the scan node.
+        Impala still enforces the limit at the scan node. For an eligible
+        <codeph>ORDER BY col LIMIT n</codeph> (single min/max-capable column,
+        <codeph>n</codeph> at most 100, append-only table without deletion
+        vectors), Impala pushes TopN into Paimon split planning and the JNI
+        reader; the Impala TopN node remains the correctness boundary.
       </p>
       <p>
         For an eligible <codeph>COUNT(*)</codeph> on a native scan with no
@@ -354,7 +358,11 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         reports that value. Otherwise Impala uses the paimon-cpp count reader.
         Neither path materializes data rows. Set
         <codeph>PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION=true</codeph> to disable
-        that shortcut. The JNI reader always counts scanned rows.
+        that shortcut. The JNI reader always counts scanned rows. Eligible
+        <codeph>MIN</codeph>/<codeph>MAX</codeph> aggregates on append-only
+        tables without deletion vectors can be answered from file column stats
+        without reading data rows (optionally together with
+        <codeph>COUNT(*)</codeph>).
       </p>
       <p>
         An existing table that has <codeph>ARRAY</codeph>, <codeph>MAP</codeph>,

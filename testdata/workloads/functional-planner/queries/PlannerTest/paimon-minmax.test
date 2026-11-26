@@ -1,0 +1,79 @@
+# MIN/MAX metadata from file stats on an append-only native table.
+select min(userid), max(userid) from functional_parquet.paimon_partitioned;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: min(functional_parquet.paimon_partitioned.stats: minmax:userid:min), max(functional_parquet.paimon_partitioned.stats: minmax:userid:max)
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   paimon min/max metadata: userid min, userid max
+   row-size=8B cardinality=
+====
+# MIN/MAX + COUNT(*) from metadata.
+select min(userid), max(userid), count(*) from functional_parquet.paimon_partitioned;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: min(functional_parquet.paimon_partitioned.stats: minmax:userid:min), max(functional_parquet.paimon_partitioned.stats: minmax:userid:max), sum_init_zero(functional_parquet.paimon_partitioned.stats: num_rows)
+|  row-size=16B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   count(*) optimization: enabled (metadata)
+   paimon min/max metadata: userid min, userid max
+   row-size=16B cardinality=
+====
+# JNI also uses MIN/MAX metadata (alltypes falls back to JNI for timestamp-ltz).
+select min(int_col), max(int_col) from functional_parquet.alltypes_paimon;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=jni
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: min(functional_parquet.alltypes_paimon.stats: minmax:int_col:min), max(functional_parquet.alltypes_paimon.stats: minmax:int_col:max)
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.alltypes_paimon]
+   scan type: jni (paimon_scan_type is jni)
+   paimon min/max metadata: int_col min, int_col max
+   row-size=24B cardinality=
+====
+# Deletion vectors block MIN/MAX metadata.
+select min(userid), max(userid) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: min(userid), max(userid)
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=8B cardinality=
+====
+# Primary-key tables block MIN/MAX metadata.
+select min(id), max(id) from functional_parquet.paimon_aggregation_pk;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: min(id), max(id)
+|  row-size=8B cardinality=
+|
+00:SCAN PAIMON [functional_parquet.paimon_aggregation_pk]
+   scan type: native
+   row-size=8B cardinality=
+====

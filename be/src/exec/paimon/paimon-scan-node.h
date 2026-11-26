@@ -79,8 +79,17 @@ class PaimonScanNode : public ScanNode {
   /// Finalize and close this operator.
   void Close(RuntimeState* state) override;
 
-  /// True when the FE enabled count(*) optimization for this native scan.
+  /// True when the FE enabled count(*) optimization for this scan.
   bool optimize_count_star() const { return count_star_slot_offset_ != -1; }
+
+  /// True when the FE enabled MIN/MAX metadata optimization for this scan.
+  bool optimize_minmax() const { return !minmax_slot_offsets_.empty(); }
+
+  /// True when count(*) and/or MIN/MAX are answered from thrift metadata without
+  /// opening a BatchReader.
+  bool optimize_stats_agg() const {
+    return optimize_count_star() || optimize_minmax();
+  }
 
   /// True when the FE stamped merged_row_count on each split and CreateCountReader
   /// is not needed.
@@ -99,19 +108,25 @@ class PaimonScanNode : public ScanNode {
   const int count_star_slot_offset_;
   /// True when count(*) uses per-range merged_row_count instead of CountReader.
   const bool count_star_metadata_;
+  /// Slot offsets and FE-computed values for MIN/MAX metadata optimization.
+  const std::vector<int32_t> minmax_slot_offsets_;
+  const std::vector<TColumnValue> minmax_values_;
   friend class PaimonScannerBase;
   friend class PaimonJniScanner;
   friend class PaimonNativeScanner;
   friend class PaimonScannerFactory;
 
  private:
-  /// Emits one tuple whose BIGINT slot at 'count_star_slot_offset_' holds the row
-  /// count (metadata sum or CountReader), then sets eos.
-  Status GetNextWithCountStarOptimization(
+  /// Emits one tuple with count(*) and/or MIN/MAX metadata slots filled, then sets eos.
+  Status GetNextWithStatsAggOptimization(
       RuntimeState* state, RowBatch* row_batch, bool* eos);
 
   /// Sums TPaimonSplit.merged_row_count from the assigned scan ranges.
   Status SumMergedRowCountsFromRanges(int64_t* row_count);
+
+  /// Writes a thrift column value into 'tuple' at 'slot_desc'.
+  Status WriteMinMaxSlot(
+      Tuple* tuple, const SlotDescriptor* slot_desc, const TColumnValue& value);
   /// Scanner that produces Arrow batches, either through JNI or paimon-cpp.
   std::shared_ptr<PaimonScannerBase> scanner_;
 

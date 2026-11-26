@@ -27,12 +27,14 @@
 #include "exec/scratch-tuple-batch.h"
 #include "gen-cpp/control_service.pb.h"
 #include "gen-cpp/PaimonObjects_types.h"
+#include "runtime/date-value.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-filter.inline.h"
 #include "gutil/strings/substitute.h"
 #include "runtime/runtime-state.h"
 #include "runtime/string-value.inline.h"
 #include "runtime/tuple-row.h"
+#include "service/hs2-util.h"
 #include "util/runtime-profile-counters.h"
 
 #include <arrow/array.h>
@@ -65,7 +67,17 @@ PaimonScanNode::PaimonScanNode(
     count_star_metadata_(
         pnode.tnode_->paimon_table_scan_node.__isset.count_star_metadata
         && pnode.tnode_->paimon_table_scan_node.count_star_metadata),
-    splits_empty_(false) {}
+    minmax_slot_offsets_(
+        pnode.tnode_->paimon_table_scan_node.__isset.minmax_slot_offsets ?
+            pnode.tnode_->paimon_table_scan_node.minmax_slot_offsets :
+            std::vector<int32_t>()),
+    minmax_values_(
+        pnode.tnode_->paimon_table_scan_node.__isset.minmax_values ?
+            pnode.tnode_->paimon_table_scan_node.minmax_values :
+            std::vector<TColumnValue>()),
+    splits_empty_(false) {
+  DCHECK_EQ(minmax_slot_offsets_.size(), minmax_values_.size());
+}
 
 PaimonScanNode::~PaimonScanNode() = default;
 
@@ -81,7 +93,6 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
     AddBytesReadCounters();
   }
   if (optimize_count_star()) {
-    DCHECK_EQ(scan_node_.paimon_scan_type, TPaimonScanType::PAIMON_SCAN_NATIVE);
     count_star_rows_counter_ =
         ADD_COUNTER(runtime_profile(), "PaimonCountStarRows", TUnit::UNIT);
   }
@@ -99,7 +110,9 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
   filter_rows_considered_.resize(filter_ctxs_.size());
   filter_rows_rejected_.resize(filter_ctxs_.size());
 
-  if (!optimize_count_star()) {
+  // Stats-agg metadata (count metadata and/or min/max) does not need Arrow conversion.
+  // CountReader still needs a scanner but not scratch batches.
+  if (!optimize_stats_agg()) {
     scratch_batch_.reset(
         new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
     arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc_));
@@ -112,8 +125,10 @@ Status PaimonScanNode::Open(RuntimeState* state) {
   SCOPED_TIMER(scan_open_timer_);
   RETURN_IF_ERROR(ScanNode::Open(state));
   if (splits_empty_) return Status::OK();
-  // Metadata count(*) only needs thrift merged_row_count on the assigned ranges.
-  if (optimize_count_star() && count_star_metadata()) return Status::OK();
+  // Metadata-only stats agg: thrift values / merged_row_count, no BatchReader.
+  if (optimize_minmax() || (optimize_count_star() && count_star_metadata())) {
+    return Status::OK();
+  }
   if (!filter_ctxs_.empty()) WaitForRuntimeFilters(state, filter_ctxs_);
   scanner_.reset(PaimonScannerFactory::CreateScanner(state, *this));
   RETURN_IF_ERROR(scanner_->Prepare(state));
@@ -284,14 +299,58 @@ Status PaimonScanNode::SumMergedRowCountsFromRanges(int64_t* row_count) {
   return Status::OK();
 }
 
-Status PaimonScanNode::GetNextWithCountStarOptimization(
+Status PaimonScanNode::WriteMinMaxSlot(
+    Tuple* tuple, const SlotDescriptor* slot_desc, const TColumnValue& value) {
+  DCHECK(tuple != nullptr);
+  DCHECK(slot_desc != nullptr);
+  const ColumnType& type = slot_desc->type();
+  const bool is_null = !isOneFieldSet(value);
+  if (is_null) {
+    tuple->SetNull(slot_desc->null_indicator_offset());
+    return Status::OK();
+  }
+  tuple->SetNotNull(slot_desc->null_indicator_offset());
+  void* slot = tuple->GetSlot(slot_desc->tuple_offset());
+  switch (type.type) {
+    case TYPE_BOOLEAN:
+      *reinterpret_cast<bool*>(slot) = value.bool_val;
+      break;
+    case TYPE_TINYINT:
+      *reinterpret_cast<int8_t*>(slot) = value.byte_val;
+      break;
+    case TYPE_SMALLINT:
+      *reinterpret_cast<int16_t*>(slot) = value.short_val;
+      break;
+    case TYPE_INT:
+      *reinterpret_cast<int32_t*>(slot) = value.int_val;
+      break;
+    case TYPE_BIGINT:
+      *reinterpret_cast<int64_t*>(slot) = value.long_val;
+      break;
+    case TYPE_FLOAT:
+      *reinterpret_cast<float*>(slot) = static_cast<float>(value.double_val);
+      break;
+    case TYPE_DOUBLE:
+      *reinterpret_cast<double*>(slot) = value.double_val;
+      break;
+    case TYPE_DATE:
+      *reinterpret_cast<DateValue*>(slot) = DateValue(value.date_val);
+      break;
+    default:
+      return Status(strings::Substitute(
+          "Unsupported Paimon MIN/MAX slot type $0", type.DebugString()));
+  }
+  return Status::OK();
+}
+
+Status PaimonScanNode::GetNextWithStatsAggOptimization(
     RuntimeState* state, RowBatch* row_batch, bool* eos) {
-  DCHECK(optimize_count_star());
+  DCHECK(optimize_stats_agg());
   *eos = true;
   if (count_star_done_ || ReachedLimit()) return Status::OK();
 
   int64_t row_count = 0;
-  {
+  if (optimize_count_star()) {
     SCOPED_TIMER(paimon_api_scan_timer_);
     if (count_star_metadata()) {
       RETURN_IF_ERROR(SumMergedRowCountsFromRanges(&row_count));
@@ -302,8 +361,8 @@ Status PaimonScanNode::GetNextWithCountStarOptimization(
       DCHECK(scanner_ != nullptr);
       RETURN_IF_ERROR(scanner_->CountRows(state, &row_count));
     }
+    COUNTER_SET(count_star_rows_counter_, row_count);
   }
-  COUNTER_SET(count_star_rows_counter_, row_count);
   COUNTER_ADD(rows_read_counter(), 1);
 
   int64_t tuple_buffer_size;
@@ -316,7 +375,24 @@ Status PaimonScanNode::GetNextWithCountStarOptimization(
   Tuple* tuple = reinterpret_cast<Tuple*>(tuple_buffer);
   Tuple::ClearNullBits(tuple, tuple_desc_->null_bytes_offset(),
       tuple_desc_->num_null_bytes());
-  *tuple->GetBigIntSlot(count_star_slot_offset_) = row_count;
+  if (optimize_count_star()) {
+    *tuple->GetBigIntSlot(count_star_slot_offset_) = row_count;
+  }
+  for (size_t i = 0; i < minmax_slot_offsets_.size(); ++i) {
+    const SlotDescriptor* slot_desc = nullptr;
+    for (const SlotDescriptor* sd : tuple_desc_->slots()) {
+      if (sd->tuple_offset() == minmax_slot_offsets_[i]) {
+        slot_desc = sd;
+        break;
+      }
+    }
+    if (slot_desc == nullptr) {
+      return Status(strings::Substitute(
+          "Missing slot descriptor for Paimon MIN/MAX offset $0",
+          minmax_slot_offsets_[i]));
+    }
+    RETURN_IF_ERROR(WriteMinMaxSlot(tuple, slot_desc, minmax_values_[i]));
+  }
   TupleRow* dst_row = row_batch->GetRow(row_batch->AddRow());
   dst_row->SetTuple(0, tuple);
   row_batch->CommitLastRow();
@@ -337,12 +413,22 @@ Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* e
   RETURN_IF_CANCELLED(state);
   RETURN_IF_ERROR(QueryMaintenance(state));
 
-  if (splits_empty_ || ReachedLimit()) {
+  if (ReachedLimit()) {
     *eos = true;
     return Status::OK();
   }
-  if (optimize_count_star()) {
-    return GetNextWithCountStarOptimization(state, row_batch, eos);
+  if (optimize_stats_agg()) {
+    // count(*)-only with no ranges: rely on sum_init_zero (no row).
+    // MIN/MAX metadata: every fragment emits the global values (merge is idempotent).
+    if (splits_empty_ && !optimize_minmax()) {
+      *eos = true;
+      return Status::OK();
+    }
+    return GetNextWithStatsAggOptimization(state, row_batch, eos);
+  }
+  if (splits_empty_) {
+    *eos = true;
+    return Status::OK();
   }
   *eos = false;
 

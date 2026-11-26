@@ -1,0 +1,35 @@
+====
+---- QUERY
+# Native TopN pushdown returns the correct limited rows.
+SET PAIMON_SCAN_TYPE=native;
+select count(*) from (
+  select userid from functional_parquet.paimon_partitioned
+  order by userid limit 5) t;
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# JNI TopN pushdown returns the correct limited rows.
+SET PAIMON_SCAN_TYPE=jni;
+select count(*) from (
+  select userid from functional_parquet.paimon_partitioned
+  order by userid desc limit 3) t;
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TopN values are ordered.
+SET PAIMON_SCAN_TYPE=native;
+select userid from functional_parquet.paimon_partitioned
+order by userid limit 3;
+---- RESULTS
+1
+1
+1
+---- TYPES
+INT
+====

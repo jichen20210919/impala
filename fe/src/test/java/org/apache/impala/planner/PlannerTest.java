@@ -1884,6 +1884,22 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks MIN/MAX metadata optimization from Paimon file column stats.
+   */
+  @Test
+  public void testPaimonMinMax() {
+    runPlannerTestFile("paimon-minmax", "functional_parquet");
+  }
+
+  /**
+   * Checks TopN pushdown into Paimon ReadBuilder.withTopN.
+   */
+  @Test
+  public void testPaimonTopN() {
+    runPlannerTestFile("paimon-topn", "functional_parquet");
+  }
+
+  /**
    * Checks paimon scans of the changes between two snapshots with
    * FOR SYSTEM_VERSION BETWEEN.
    */

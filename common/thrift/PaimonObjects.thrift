@@ -20,6 +20,7 @@ namespace cpp impala
 namespace java org.apache.impala.thrift
 
 include "Types.thrift"
+include "Data.thrift"
 
 // Scan type for paimon scan node.
 enum TPaimonScanType {
@@ -135,6 +136,17 @@ struct TPaimonNativeScanSetting {
   // Paimon predicate tree for native scan (paimon-cpp PredicateBuilder).
   5: optional TPaimonPredicate predicate
 }
+
+// TopN pushdown parameters for ReadBuilder.withTopN.
+struct TPaimonTopN {
+  // Ordinal index of the sort field in the table row type.
+  1: required i32 field_index
+  2: required string field_name
+  3: required bool ascending
+  4: required bool nulls_first
+  5: required i32 limit
+}
+
 // Paimon scan node thrift object.
 struct TPaimonScanNode {
   // Tuple id for paimon scan node.
@@ -158,7 +170,18 @@ struct TPaimonScanNode {
   // LIMIT pushed into Paimon split planning (and the JNI/native readers). Unset when
   // residual conjuncts or runtime filters prevent pushdown.
   8: optional i32 pushed_limit
+  // Parallel lists for MIN/MAX metadata optimization. Each entry is one optimized
+  // MIN/MAX slot: offset into the scan tuple and the FE-computed global value.
+  // Unset fields on a TColumnValue mean NULL.
+  9: optional list<i32> minmax_slot_offsets
+  10: optional list<Data.TColumnValue> minmax_values
+  // True when ORDER BY ... LIMIT was pushed via ReadBuilder.withTopN (split prune;
+  // JNI also applies reader-side TopN). Native uses this to disable prefetch.
+  11: optional bool topn_pushed
+  // TopN parameters for the JNI reader when topn_pushed is set.
+  12: optional TPaimonTopN topn
 }
+
 // Jni scan open param thrift object.
 // It will be passed to frontend
 // PaimonJniScanner to open scan.
@@ -184,6 +207,8 @@ struct TPaimonJniScanParam {
   // Row limit for ReadBuilder.withLimit when the FE pushed LIMIT. Unset means no
   // reader-side limit.
   9: optional i32 limit
+  // TopN for ReadBuilder.withTopN when the FE pushed ORDER BY ... LIMIT.
+  10: optional TPaimonTopN topn
 }
 
 // Kind of a serialized Paimon split, one entry per data_split element.

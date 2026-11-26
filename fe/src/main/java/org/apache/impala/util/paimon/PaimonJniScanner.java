@@ -26,8 +26,12 @@ import org.apache.impala.common.JniUtil;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TPaimonJniScanParam;
+import org.apache.impala.thrift.TPaimonTopN;
 import org.apache.paimon.arrow.vector.ArrowCStruct;
 import org.apache.paimon.data.InternalRow;
+import org.apache.paimon.predicate.FieldRef;
+import org.apache.paimon.predicate.SortValue;
+import org.apache.paimon.predicate.TopN;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.reader.RecordReaderIterator;
 import org.apache.paimon.table.SpecialFields;
@@ -83,6 +87,8 @@ public class PaimonJniScanner implements AutoCloseable {
   private long allocator_mem_limit_ = -1;
   // Row limit from FE LIMIT pushdown. -1 means no reader-side limit.
   private int limit_ = -1;
+  // TopN from FE ORDER BY ... LIMIT pushdown. Null when unset.
+  private TopN topN_ = null;
 
   /**
    * Constructor for PaimonJniScanner, will be called in Open
@@ -126,6 +132,17 @@ public class PaimonJniScanner implements AutoCloseable {
     readRowKind_ = paimonJniScanParam.isRead_row_kind();
     if (paimonJniScanParam.isSetLimit()) {
       limit_ = paimonJniScanParam.getLimit();
+    }
+    if (paimonJniScanParam.isSetTopn()) {
+      TPaimonTopN tTopN = paimonJniScanParam.getTopn();
+      DataField field = table_.rowType().getFields().get(tTopN.getField_index());
+      FieldRef fieldRef =
+          new FieldRef(tTopN.getField_index(), tTopN.getField_name(), field.type());
+      SortValue.SortDirection direction = tTopN.isAscending() ?
+          SortValue.SortDirection.ASCENDING : SortValue.SortDirection.DESCENDING;
+      SortValue.NullOrdering nullOrdering = tTopN.isNulls_first() ?
+          SortValue.NullOrdering.NULLS_FIRST : SortValue.NullOrdering.NULLS_LAST;
+      topN_ = new TopN(fieldRef, direction, nullOrdering, tTopN.getLimit());
     }
     // get batch size
     batchSize_ = paimonJniScanParam.getBatch_size();
@@ -200,7 +217,9 @@ public class PaimonJniScanner implements AutoCloseable {
       // Data filters stay in logical-row index space. Paimon projects them onto
       // the read schema. Remapping them here filters the wrong column.
       readFilters_.applyTo(table_, readBuilder);
-      if (limit_ >= 0) {
+      if (topN_ != null) {
+        readBuilder.withTopN(topN_);
+      } else if (limit_ >= 0) {
         readBuilder.withLimit(limit_);
       }
       // Create Iterator for given splits.
@@ -209,8 +228,10 @@ public class PaimonJniScanner implements AutoCloseable {
               .collect(Collectors.toList());
       RecordReader<InternalRow> reader = readBuilder.newRead().createReader(splits);
       iterator_ = new RecordReaderIterator<>(reader);
-      LOG.info(String.format("Reading %d splits for %s%s", splits.size(),
-          table_.fullName(), limit_ >= 0 ? " with limit " + limit_ : ""));
+      String pushdown = topN_ != null ? " with topn " + topN_ :
+          (limit_ >= 0 ? " with limit " + limit_ : "");
+      LOG.info(String.format(
+          "Reading %d splits for %s%s", splits.size(), table_.fullName(), pushdown));
     } catch (Exception ex) {
       throw new RuntimeException(
           "failed to init reader for " + table_.fullName(), ex);
