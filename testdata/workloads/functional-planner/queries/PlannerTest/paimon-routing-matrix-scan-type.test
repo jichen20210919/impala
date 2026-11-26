@@ -143,12 +143,13 @@ paimon_scan_type=auto
 PLAN-ROOT SINK
 |
 01:AGGREGATE [FINALIZE]
-|  output: count(*)
+|  output: sum_init_zero(functional_parquet.qm_10_changelog_full_compaction.stats: num_rows)
 |  row-size=8B cardinality=1
 |
 00:SCAN PAIMON [functional_parquet.qm_10_changelog_full_compaction]
    scan type: native
-   row-size=4B cardinality=100
+   count(*) optimization: enabled
+   row-size=8B cardinality=1
 ====
 # QM11: part_prune
 select id, payload from functional_parquet.qm_11_append_partitioned where region = 'r0' order by id;
@@ -297,14 +298,15 @@ paimon_scan_type=auto
 PLAN-ROOT SINK
 |
 01:AGGREGATE [FINALIZE]
-|  output: count(*)
+|  output: sum_init_zero(functional_parquet.qm_29_count_pushdown.stats: num_rows)
 |  row-size=8B cardinality=1
 |
 00:SCAN PAIMON [functional_parquet.qm_29_count_pushdown]
    scan type: native
+   count(*) optimization: enabled
    paimon predicates: region = 'r1'
    paimon partition predicates: region = 'r1'
-   row-size=24B cardinality=20
+   row-size=8B cardinality=1
 ====
 # QM30: metastore_part
 select id from functional_parquet.qm_30_metastore_partitioned where p = 'p0' order by id;

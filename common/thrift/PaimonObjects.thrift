@@ -149,6 +149,12 @@ struct TPaimonScanNode {
   // Native scan setting for paimon scan node.
   // should be set if paimon_scan_type is PAIMON_SCAN_NATIVE.
   5: optional TPaimonNativeScanSetting native_scan_setting
+  // Byte offset of the BIGINT slot holding the row count when count(*)
+  // optimization is enabled for a native scan. Unset for JNI scans.
+  6: optional i32 count_star_slot_offset
+  // When true with count_star_slot_offset, each assigned TPaimonSplit carries
+  // merged_row_count and the backend sums those values instead of CreateCountReader.
+  7: optional bool count_star_metadata
 }
 // Jni scan open param thrift object.
 // It will be passed to frontend
@@ -193,4 +199,7 @@ struct TPaimonSplit {
   // kind of each entry in data_split. Unset means every entry is a data split
   // or Java-serialized, as indicated by is_data_split.
   3: optional list<TPaimonSplitKind> split_kind
+  // Exact merged row count for this scan range when count_star_metadata is set.
+  // Sum of DataSplit.mergedRowCount() for every split in this range.
+  4: optional i64 merged_row_count
 }

@@ -51,6 +51,10 @@ class PaimonScannerBase {
   virtual Status GetNextBatchDirect(RuntimeState* state, struct ArrowArray** array,
       struct ArrowSchema** schema, long* rows, void* arg);
 
+  /// Returns the row count for count(*) optimization. Only implemented by the native
+  /// scanner when the FE set count_star_slot_offset.
+  virtual Status CountRows(RuntimeState* state, int64_t* row_count);
+
   /// Returns the scanner specific argument passed to GetNextBatchDirect().
   virtual void* GetNextBatchArg(RuntimeState* state);
 

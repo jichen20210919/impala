@@ -1135,6 +1135,11 @@ enum TImpalaQueryOptions {
   // Selects the Paimon reader: JNI, AUTO (default), or NATIVE. AUTO currently
   // selects JNI. Case-insensitive.
   PAIMON_SCAN_TYPE = 210
+
+  // Disables count(*) optimization for native Paimon scans. When false (default),
+  // eligible count(*) queries use paimon-cpp CreateCountReader instead of
+  // materializing rows.
+  PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION = 211
 }
 
 // The summary of a DML statement.

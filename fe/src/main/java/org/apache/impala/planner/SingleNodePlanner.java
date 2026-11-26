@@ -763,7 +763,8 @@ public class SingleNodePlanner implements SingleNodePlannerIntf {
     if (multiAggInfo != null) {
       // Apply substitution for optimized scan/agg plan,
       if (multiAggInfo.getMaterializedAggClasses().size() == 1 &&
-          (root instanceof HdfsScanNode || root instanceof KuduScanNode)) {
+          (root instanceof HdfsScanNode || root instanceof KuduScanNode
+              || root instanceof PaimonScanNode)) {
         AggregateInfo scanAggInfo = multiAggInfo.getMaterializedAggClass(0);
         scanAggInfo.substitute(((ScanNode) root).getOptimizedAggSmap(), analyzer);
         scanAggInfo.getMergeAggInfo().substitute(

@@ -79,6 +79,15 @@ class PaimonScanNode : public ScanNode {
   /// Finalize and close this operator.
   void Close(RuntimeState* state) override;
 
+  /// True when the FE enabled count(*) optimization for this native scan.
+  bool optimize_count_star() const { return count_star_slot_offset_ != -1; }
+
+  /// True when the FE stamped merged_row_count on each split and CreateCountReader
+  /// is not needed.
+  bool count_star_metadata() const { return count_star_metadata_; }
+
+  int count_star_slot_offset() const { return count_star_slot_offset_; }
+
  protected:
   /// The TupleId and TupleDescriptor of the tuple that this scan node will populate.
   const TupleId tuple_id_;
@@ -86,12 +95,23 @@ class PaimonScanNode : public ScanNode {
   const TPaimonScanNode scan_node_;
   /// The table name.
   const std::string table_name_;
+  /// Byte offset of the BIGINT count(*) slot, or -1 when the optimization is off.
+  const int count_star_slot_offset_;
+  /// True when count(*) uses per-range merged_row_count instead of CountReader.
+  const bool count_star_metadata_;
   friend class PaimonScannerBase;
   friend class PaimonJniScanner;
   friend class PaimonNativeScanner;
   friend class PaimonScannerFactory;
 
  private:
+  /// Emits one tuple whose BIGINT slot at 'count_star_slot_offset_' holds the row
+  /// count (metadata sum or CountReader), then sets eos.
+  Status GetNextWithCountStarOptimization(
+      RuntimeState* state, RowBatch* row_batch, bool* eos);
+
+  /// Sums TPaimonSplit.merged_row_count from the assigned scan ranges.
+  Status SumMergedRowCountsFromRanges(int64_t* row_count);
   /// Scanner that produces Arrow batches, either through JNI or paimon-cpp.
   std::shared_ptr<PaimonScannerBase> scanner_;
 
@@ -138,6 +158,12 @@ class PaimonScanNode : public ScanNode {
   /// Indicates whether the splits are empty. If so, the scanner is not created and
   /// GetNext() returns eos directly.
   bool splits_empty_;
+
+  /// True after GetNextWithCountStarOptimization() has emitted its single row.
+  bool count_star_done_ = false;
+
+  /// Profile counter for the BIGINT returned by the count(*) optimization.
+  RuntimeProfile::Counter* count_star_rows_counter_ = nullptr;
 
   /// current unconsumed arrow record batch.
   std::shared_ptr<arrow::RecordBatch> paimon_arrow_record_batch_holder_;

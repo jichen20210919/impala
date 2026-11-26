@@ -63,6 +63,9 @@ class PaimonNativeScanner : public PaimonScannerBase {
   Status GetNextBatchDirect(RuntimeState* state, struct ArrowArray** array,
       struct ArrowSchema** schema, long* rows, void* arg) override;
 
+  /// Returns the row count from CreateCountReader for count(*) optimization.
+  Status CountRows(RuntimeState* state, int64_t* row_count) override;
+
   /// Drops the row kind column that paimon-cpp prepends to every batch and checks that
   /// the batch has one column per materialized slot.
   Status NormalizeBatch(std::shared_ptr<arrow::RecordBatch>* batch) override;
@@ -104,6 +107,11 @@ class PaimonNativeScanner : public PaimonScannerBase {
       const std::shared_ptr<paimon::Predicate>& predicate,
       const std::vector<std::shared_ptr<paimon::Split>>& data_splits);
 
+  /// Creates 'table_read_' and 'count_reader_' for count(*) optimization. Does not
+  /// attach a predicate; splits are already partition-pruned by the FE.
+  Status CreateCountReader(RuntimeState* state, const TPaimonNativeScanSetting& setting,
+      const std::vector<std::shared_ptr<paimon::Split>>& data_splits);
+
   /// Copies the IoMgr read statistics of 'reader_context_' into the profile.
   void UpdateIoCounters();
 
@@ -112,7 +120,7 @@ class PaimonNativeScanner : public PaimonScannerBase {
 
   /// Time spent deserializing splits and creating the paimon-cpp reader.
   RuntimeProfile::Counter* create_reader_timer_ = nullptr;
-  /// Time spent in paimon-cpp BatchReader::NextBatch().
+  /// Time spent in paimon-cpp BatchReader::NextBatch() or CountReader::CountRows().
   RuntimeProfile::Counter* read_timer_ = nullptr;
   RuntimeProfile::Counter* num_splits_counter_ = nullptr;
   RuntimeProfile::Counter* num_batches_counter_ = nullptr;
@@ -126,6 +134,7 @@ class PaimonNativeScanner : public PaimonScannerBase {
   std::shared_ptr<ImpalaPaimonMemoryPool> pool_;
   std::unique_ptr<paimon::TableRead> table_read_;
   std::unique_ptr<paimon::BatchReader> batch_reader_;
+  std::unique_ptr<paimon::CountReader> count_reader_;
   std::unique_ptr<ArrowArray, ArrowStructDeleter<ArrowArray>> arrow_array_;
   std::unique_ptr<ArrowSchema, ArrowStructDeleter<ArrowSchema>> arrow_schema_;
 };

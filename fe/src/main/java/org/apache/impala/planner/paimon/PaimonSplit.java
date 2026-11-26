@@ -66,6 +66,12 @@ public class PaimonSplit implements Serializable {
   /** True when every entry of {@link #split_} is a {@link DataSplit}. */
   private boolean isDataSplit_;
 
+  /**
+   * Exact merged row count for this range when count(*) uses the metadata fast path.
+   * Null when unset.
+   */
+  private Long mergedRowCount_;
+
   /** Wraps a single split. */
   public PaimonSplit(Split split) {
     this(Lists.newArrayList(split));
@@ -82,6 +88,14 @@ public class PaimonSplit implements Serializable {
 
   /** Splits scanned by this range. */
   public List<Split> getSplit() { return split_; }
+
+  /** Sets the merged row count stamped into thrift for the count(*) metadata path. */
+  public void setMergedRowCount(long mergedRowCount) {
+    mergedRowCount_ = mergedRowCount;
+  }
+
+  /** Merged row count for the count(*) metadata path, or null when unset. */
+  public Long getMergedRowCount() { return mergedRowCount_; }
 
   /** True when every entry of this range is a {@link DataSplit}. */
   public boolean isDataSplit() { return isDataSplit_; }
@@ -288,6 +302,7 @@ public class PaimonSplit implements Serializable {
   protected void assign(PaimonSplit other) {
     this.isDataSplit_ = other.isDataSplit_;
     this.split_ = other.split_;
+    this.mergedRowCount_ = other.mergedRowCount_;
   }
 
   /**
@@ -307,6 +322,9 @@ public class PaimonSplit implements Serializable {
         paimonSplit.setData_split(splits_data);
         paimonSplit.setSplit_kind(kinds);
         paimonSplit.setIs_data_split(isDataSplit_);
+      }
+      if (mergedRowCount_ != null) {
+        paimonSplit.setMerged_row_count(mergedRowCount_);
       }
       byte[] thriftData = JniUtil.serializeToThrift(paimonSplit, protocolFactory_);
       out.writeInt(thriftData.length);

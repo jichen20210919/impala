@@ -21,9 +21,11 @@
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
 #include "exec/filter-context.h"
+#include "exec/paimon/paimon-native-util.h"
 #include "exec/paimon/paimon-scanner-factory.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/scratch-tuple-batch.h"
+#include "gen-cpp/control_service.pb.h"
 #include "gen-cpp/PaimonObjects_types.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-filter.inline.h"
@@ -56,6 +58,13 @@ PaimonScanNode::PaimonScanNode(
     tuple_id_(pnode.tnode_->paimon_table_scan_node.tuple_id),
     scan_node_(pnode.tnode_->paimon_table_scan_node),
     table_name_(pnode.tnode_->paimon_table_scan_node.table_name),
+    count_star_slot_offset_(
+        pnode.tnode_->paimon_table_scan_node.__isset.count_star_slot_offset ?
+            pnode.tnode_->paimon_table_scan_node.count_star_slot_offset :
+            -1),
+    count_star_metadata_(
+        pnode.tnode_->paimon_table_scan_node.__isset.count_star_metadata
+        && pnode.tnode_->paimon_table_scan_node.count_star_metadata),
     splits_empty_(false) {}
 
 PaimonScanNode::~PaimonScanNode() = default;
@@ -71,6 +80,11 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
   if (scan_node_.paimon_scan_type == TPaimonScanType::PAIMON_SCAN_NATIVE) {
     AddBytesReadCounters();
   }
+  if (optimize_count_star()) {
+    DCHECK_EQ(scan_node_.paimon_scan_type, TPaimonScanType::PAIMON_SCAN_NATIVE);
+    count_star_rows_counter_ =
+        ADD_COUNTER(runtime_profile(), "PaimonCountStarRows", TUnit::UNIT);
+  }
 
   tuple_desc_ = state->desc_tbl().GetTupleDescriptor(tuple_id_);
   if (tuple_desc_ == nullptr) {
@@ -85,10 +99,12 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
   filter_rows_considered_.resize(filter_ctxs_.size());
   filter_rows_rejected_.resize(filter_ctxs_.size());
 
-  scratch_batch_.reset(
-      new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
-  arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc_));
-  RETURN_IF_ERROR(arrow_converter_->Init(state));
+  if (!optimize_count_star()) {
+    scratch_batch_.reset(
+        new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
+    arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc_));
+    RETURN_IF_ERROR(arrow_converter_->Init(state));
+  }
   return Status::OK();
 }
 
@@ -96,6 +112,8 @@ Status PaimonScanNode::Open(RuntimeState* state) {
   SCOPED_TIMER(scan_open_timer_);
   RETURN_IF_ERROR(ScanNode::Open(state));
   if (splits_empty_) return Status::OK();
+  // Metadata count(*) only needs thrift merged_row_count on the assigned ranges.
+  if (optimize_count_star() && count_star_metadata()) return Status::OK();
   if (!filter_ctxs_.empty()) WaitForRuntimeFilters(state, filter_ctxs_);
   scanner_.reset(PaimonScannerFactory::CreateScanner(state, *this));
   RETURN_IF_ERROR(scanner_->Prepare(state));
@@ -247,6 +265,66 @@ void PaimonScanNode::TransferToRowBatch(RowBatch* row_batch) {
   row_batch->CommitRows(num_rows_added);
 }
 
+Status PaimonScanNode::SumMergedRowCountsFromRanges(int64_t* row_count) {
+  DCHECK(row_count != nullptr);
+  DCHECK(count_star_metadata());
+  *row_count = 0;
+  if (splits_empty_ || scan_range_params_ == nullptr) return Status::OK();
+  for (const ScanRangeParamsPB& params : *scan_range_params_) {
+    DCHECK(params.scan_range().has_paimon_split());
+    TPaimonSplit t_split;
+    RETURN_IF_ERROR(ParsePaimonSplit(params.scan_range().paimon_split(), &t_split));
+    if (!t_split.__isset.merged_row_count) {
+      return Status(strings::Substitute(
+          "Missing merged_row_count on Paimon split for metadata count(*) of $0",
+          table_name_));
+    }
+    *row_count += t_split.merged_row_count;
+  }
+  return Status::OK();
+}
+
+Status PaimonScanNode::GetNextWithCountStarOptimization(
+    RuntimeState* state, RowBatch* row_batch, bool* eos) {
+  DCHECK(optimize_count_star());
+  *eos = true;
+  if (count_star_done_ || ReachedLimit()) return Status::OK();
+
+  int64_t row_count = 0;
+  {
+    SCOPED_TIMER(paimon_api_scan_timer_);
+    if (count_star_metadata()) {
+      RETURN_IF_ERROR(SumMergedRowCountsFromRanges(&row_count));
+    } else if (splits_empty_) {
+      // No ranges on this instance; contribute 0 to sum_init_zero.
+      row_count = 0;
+    } else {
+      DCHECK(scanner_ != nullptr);
+      RETURN_IF_ERROR(scanner_->CountRows(state, &row_count));
+    }
+  }
+  COUNTER_SET(count_star_rows_counter_, row_count);
+  COUNTER_ADD(rows_read_counter(), 1);
+
+  int64_t tuple_buffer_size;
+  uint8_t* tuple_buffer;
+  int capacity = 1;
+  SCOPED_TIMER(materialize_tuple_timer());
+  RETURN_IF_ERROR(row_batch->ResizeAndAllocateTupleBuffer(state,
+      row_batch->tuple_data_pool(), row_batch->row_desc()->GetRowSize(), &capacity,
+      &tuple_buffer_size, &tuple_buffer));
+  Tuple* tuple = reinterpret_cast<Tuple*>(tuple_buffer);
+  Tuple::ClearNullBits(tuple, tuple_desc_->null_bytes_offset(),
+      tuple_desc_->num_null_bytes());
+  *tuple->GetBigIntSlot(count_star_slot_offset_) = row_count;
+  TupleRow* dst_row = row_batch->GetRow(row_batch->AddRow());
+  dst_row->SetTuple(0, tuple);
+  row_batch->CommitLastRow();
+  IncrementNumRowsReturned(1);
+  count_star_done_ = true;
+  return Status::OK();
+}
+
 // Arrow record batches are converted to row batch in two steps:
 //   1. Arrow record batches are converted into scratch_batch_ (FillScratchBatch())
 //   2. Rows are added to row_batch from scratch_batch_ (TransferToRowBatch())
@@ -262,6 +340,9 @@ Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* e
   if (splits_empty_ || ReachedLimit()) {
     *eos = true;
     return Status::OK();
+  }
+  if (optimize_count_star()) {
+    return GetNextWithCountStarOptimization(state, row_batch, eos);
   }
   *eos = false;
 
@@ -324,5 +405,6 @@ void PaimonScanNode::Close(RuntimeState* state) {
   }
   ScanNode::Close(state);
 }
+
 
 } // namespace impala

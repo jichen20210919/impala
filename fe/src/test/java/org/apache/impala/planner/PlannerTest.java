@@ -1865,6 +1865,15 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks count(*) optimization for native Paimon scans (sum_init_zero + CountReader).
+   */
+  @Test
+  public void testPaimonCountStar() {
+    runPlannerTestFile("paimon-count-star", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks paimon scans of the changes between two snapshots with
    * FOR SYSTEM_VERSION BETWEEN.
    */
