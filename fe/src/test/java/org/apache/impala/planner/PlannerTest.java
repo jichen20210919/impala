@@ -1874,6 +1874,16 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks LIMIT pushdown into Paimon split planning when there are no residual
+   * conjuncts or runtime filters.
+   */
+  @Test
+  public void testPaimonLimit() {
+    runPlannerTestFile("paimon-limit", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks paimon scans of the changes between two snapshots with
    * FOR SYSTEM_VERSION BETWEEN.
    */

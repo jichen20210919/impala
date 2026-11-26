@@ -203,6 +203,24 @@ class TestPaimonCountStarOptimization(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonLimit(ImpalaTestSuite):
+  """Checks LIMIT pushdown for native and JNI Paimon scans."""
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonLimit, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def test_paimon_limit(self, vector, unique_database):
+    self.run_test_case('QueryTest/paimon-limit', vector, unique_database)
+
+
+@SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):
   """Runs the routing-matrix queries (tables qm_*) with PAIMON_SCAN_TYPE=AUTO and JNI.
   Both modes are checked against the same expected rows, so the queries that AUTO

@@ -139,8 +139,11 @@ Status PaimonNativeScanner::CreateTableRead(RuntimeState* state,
   options[paimon::Options::READ_BATCH_SIZE] = std::to_string(state->batch_size());
   read_context_builder.SetOptions(options);
   if (predicate != nullptr) read_context_builder.SetPredicate(predicate);
-  read_context_builder.EnablePrefetch(FLAGS_paimon_native_scan_prefetch);
-  if (FLAGS_paimon_native_scan_prefetch) {
+  // Prefetch can read past a pushed LIMIT; turn it off when the FE pushed one.
+  const bool enable_prefetch =
+      FLAGS_paimon_native_scan_prefetch && pushed_limit_ < 0;
+  read_context_builder.EnablePrefetch(enable_prefetch);
+  if (enable_prefetch) {
     read_context_builder.SetPrefetchMaxParallelNum(
         FLAGS_paimon_native_scan_prefetch_parallelism);
   }
@@ -160,6 +163,10 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
 
   const TPaimonScanNode& scan_node = scan_node_.scan_node_;
   DCHECK(scan_node.paimon_scan_type == TPaimonScanType::PAIMON_SCAN_NATIVE);
+  if (scan_node.__isset.pushed_limit) {
+    pushed_limit_ = scan_node.pushed_limit;
+    rows_returned_ = 0;
+  }
   if (!scan_node.__isset.native_scan_setting) {
     return Status("Native scan setting is missing for Paimon table " + table_name_);
   }
@@ -283,9 +290,26 @@ int32_t PaimonNativeScanner::PickExtraColumnFieldId() const {
   return col_descs[0].field_id();
 }
 
+void PaimonNativeScanner::TruncateArrowArray(
+    struct ArrowArray* array, int64_t length) {
+  DCHECK(array != nullptr);
+  DCHECK_GE(length, 0);
+  DCHECK_LE(length, array->length);
+  array->length = length;
+  // null_count is unknown after a partial truncate.
+  array->null_count = -1;
+  for (int64_t i = 0; i < array->n_children; ++i) {
+    if (array->children[i] != nullptr) TruncateArrowArray(array->children[i], length);
+  }
+}
+
 Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
     struct ArrowArray** array, struct ArrowSchema** schema, long* rows, void* arg) {
   DCHECK(batch_reader_ != nullptr);
+  if (pushed_limit_ >= 0 && rows_returned_ >= pushed_limit_) {
+    *rows = 0;
+    return Status::OK();
+  }
   paimon::BatchReader::ReadBatch batch;
   {
     SCOPED_TIMER(read_timer_);
@@ -300,6 +324,13 @@ Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
   arrow_array_.reset(batch.first.release());
   arrow_schema_.reset(batch.second.release());
   RETURN_IF_ERROR(CheckMemLimit(state));
+  if (pushed_limit_ >= 0) {
+    const int64_t remaining = pushed_limit_ - rows_returned_;
+    if (arrow_array_->length > remaining) {
+      TruncateArrowArray(arrow_array_.get(), remaining);
+    }
+    rows_returned_ += arrow_array_->length;
+  }
   *array = arrow_array_.get();
   *schema = arrow_schema_.get();
   *rows = arrow_array_->length;

@@ -155,6 +155,9 @@ struct TPaimonScanNode {
   // When true with count_star_slot_offset, each assigned TPaimonSplit carries
   // merged_row_count and the backend sums those values instead of CreateCountReader.
   7: optional bool count_star_metadata
+  // LIMIT pushed into Paimon split planning (and the JNI/native readers). Unset when
+  // residual conjuncts or runtime filters prevent pushdown.
+  8: optional i32 pushed_limit
 }
 // Jni scan open param thrift object.
 // It will be passed to frontend
@@ -178,6 +181,9 @@ struct TPaimonJniScanParam {
   // If true, the batches start with a '_VALUE_KIND' TINYINT column holding the row
   // kind of each record, like the batches of paimon-cpp readers.
   8: optional bool read_row_kind
+  // Row limit for ReadBuilder.withLimit when the FE pushed LIMIT. Unset means no
+  // reader-side limit.
+  9: optional i32 limit
 }
 
 // Kind of a serialized Paimon split, one entry per data_split element.

@@ -129,6 +129,10 @@ public class PaimonScanNode extends ScanNode {
   // True when every planned split has DataSplit.mergedRowCount() and the backend
   // sums TPaimonSplit.merged_row_count instead of CreateCountReader.
   private boolean countStarMetadata_ = false;
+  // True when LIMIT was pushed into ReadBuilder.withLimit for split planning.
+  private boolean limitPushed_ = false;
+  // Limit value last passed to withLimit, or -1 when not pushed.
+  private long pushedLimit_ = -1;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -315,6 +319,42 @@ public class PaimonScanNode extends ScanNode {
   }
 
   /**
+   * LIMIT is set on the scan after init(). Replan splits with withLimit when eligible
+   * and refresh cardinality so it is capped at the limit.
+   */
+  @Override
+  public void computeStats(Analyzer analyzer) {
+    super.computeStats(analyzer);
+    // PlanNode.init() calls computeStats before PaimonScanNode.init() plans splits.
+    // Limit pushdown runs on the later computeStats after setLimit().
+    if (splits_ == null) return;
+    if (canPushLimitToPaimon() && pushedLimit_ != getLimit()) {
+      try {
+        hostIndexSet_.clear();
+        computeScanRangeLocations(analyzer);
+        if (countStarSlot_ != null) enableCountStarMetadataIfPossible();
+      } catch (ImpalaRuntimeException e) {
+        throw new IllegalStateException(
+            "Failed to replan Paimon splits with LIMIT pushdown", e);
+      }
+    }
+    computePaimonStats(analyzer);
+  }
+
+  /**
+   * True when the scan LIMIT can be passed to ReadBuilder.withLimit. Residual Impala
+   * conjuncts and runtime filters would under-return if the reader stopped early.
+   * Pushed Paimon predicates are fine: Paimon applies the limit after those filters.
+   */
+  private boolean canPushLimitToPaimon() {
+    if (!hasLimit()) return false;
+    if (getLimit() <= 0 || getLimit() > Integer.MAX_VALUE) return false;
+    if (!conjuncts_.isEmpty()) return false;
+    if (!runtimeFilters_.isEmpty()) return false;
+    return true;
+  }
+
+  /**
    * Collect and analyze top-level columns.
    */
   public void collectProjectionId() throws AnalysisException {
@@ -403,7 +443,16 @@ public class PaimonScanNode extends ScanNode {
     scanRangeSpecs_ = new TScanRangeSpec();
     ReadBuilder readBuilder = paimonApiTable_.newReadBuilder();
     getEffectiveReadFilters().applyTo(paimonApiTable_, readBuilder);
-    // 2. Plan splits in 'Coordinator'.
+    limitPushed_ = false;
+    pushedLimit_ = -1;
+    if (canPushLimitToPaimon()) {
+      // withLimit trims the split list during planning and is also applied by the
+      // JNI reader. Native scanners stop early using pushed_limit on the thrift node.
+      readBuilder.withLimit((int) getLimit());
+      limitPushed_ = true;
+      pushedLimit_ = getLimit();
+    }
+    // Plan splits in 'Coordinator'.
     splits_ = readBuilder.newScan().plan().splits();
 
     if (splits_.size() <= 0) {
@@ -652,6 +701,9 @@ public class PaimonScanNode extends ScanNode {
       tPaimonScanNode.setCount_star_slot_offset(countStarSlot_.getByteOffset());
       if (countStarMetadata_) tPaimonScanNode.setCount_star_metadata(true);
     }
+    if (limitPushed_) {
+      tPaimonScanNode.setPushed_limit((int) pushedLimit_);
+    }
     node.paimon_table_scan_node = tPaimonScanNode;
   }
 
@@ -687,6 +739,9 @@ public class PaimonScanNode extends ScanNode {
         if (countStarSlot_ != null) {
           result.append(detailPrefix + "count(*) optimization: enabled ("
               + (countStarMetadata_ ? "metadata" : "count reader") + ")\n");
+        }
+        if (limitPushed_) {
+          result.append(detailPrefix + "paimon limit pushdown: " + pushedLimit_ + "\n");
         }
         if (table_ instanceof FePaimonSnapshotSupport) {
           result.append(detailPrefix + "snapshot id: "
