@@ -325,9 +325,9 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         Impala reads natively, and the file format is Parquet, ORC, or Avro.
         Impala uses the JNI reader for a dynamic-bucket primary-key table, a
         metastore-partitioned table, MAP shared shredding on a
-        postpone-bucket table, a TIME column on a primary-key table, a
-        TIMESTAMP WITH LOCAL TIME ZONE column, a VECTOR column, or any other
-        file format. <codeph>EXPLAIN</codeph> prints the reason after
+        postpone-bucket table, a TIME, VARIANT, BLOB, or VECTOR column, a
+        TIMESTAMP WITH LOCAL TIME ZONE column, or any other file format.
+        <codeph>EXPLAIN</codeph> prints the reason after
         <codeph>scan type: jni</codeph>. Set the option to
         <codeph>JNI</codeph> to force the JNI reader.
       </p>
@@ -336,6 +336,19 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         does not return the raw changelog. Deletion vectors that belong to the
         snapshot are applied by the Paimon reader. Impala projects the scalar
         columns referenced by the query.
+      </p>
+      <p>
+        Vector and full-text search use table-valued functions that always run
+        on the JNI reader and add a
+        <codeph>__paimon_search_score</codeph> column:
+        <codeblock>
+SELECT id, __paimon_search_score
+FROM paimon_vector_search(db.vec_t, ARRAY(0.1, 0.2, 0.3), 10,
+  MAP('vector_column', 'emb'));
+SELECT id, __paimon_search_score
+FROM paimon_fulltext_search(db.txt_t, 'hello world', 10,
+  MAP('query_column', 'content'));
+        </codeblock>
       </p>
       <p>
         <codeph>WHERE</codeph>, joins, and <codeph>ORDER BY</codeph> are
@@ -466,9 +479,13 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         <xref href="https://paimon.apache.org/docs/2.1/concepts/data-types/" scope="external" format="html">
           the Paimon spec</xref>.
         Impala can create and query the primitive types in the table below.
-        <codeph>CREATE TABLE</codeph> rejects every other type. The Paimon 2.x
-        types <codeph>BLOB</codeph>, <codeph>VECTOR</codeph> and
-        <codeph>VARIANT</codeph> are not supported.
+        <codeph>CREATE TABLE</codeph> rejects every other type. Existing tables
+        that already contain <codeph>TIME</codeph>, <codeph>MULTISET</codeph>,
+        <codeph>BLOB</codeph>, <codeph>VECTOR</codeph>, or
+        <codeph>VARIANT</codeph> can be loaded; those columns map as shown
+        below and are read with the JNI scanner. Other unmapped Paimon types
+        load as an unsupported column and fail only when a query references
+        them.
       </p>
 
       <p>
@@ -550,35 +567,35 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
               </row>
               <row>
                 <entry>TIME</entry>
-                <entry>Not supported</entry>
+                <entry>STRING (load only; CREATE rejects TIME)</entry>
               </row>
               <row>
-                <entry>MULTISET</entry>
-                <entry>Not supported</entry>
+                <entry>MULTISET(T)</entry>
+                <entry>MAP&lt;T, INT&gt; (load only)</entry>
               </row>
               <row>
                 <entry>ARRAY</entry>
-                <entry>Not supported</entry>
+                <entry>ARRAY (load only; CREATE rejects nested types)</entry>
               </row>
               <row>
                 <entry>MAP</entry>
-                <entry>Not supported</entry>
+                <entry>MAP (load only)</entry>
               </row>
               <row>
                 <entry>ROW</entry>
-                <entry>Not supported</entry>
+                <entry>STRUCT (load only)</entry>
               </row>
               <row>
                 <entry>VARIANT</entry>
-                <entry>Not supported</entry>
+                <entry>VARIANT (load only; JNI)</entry>
               </row>
               <row>
                 <entry>BLOB</entry>
-                <entry>Not supported</entry>
+                <entry>BINARY (load only; JNI)</entry>
               </row>
               <row>
                 <entry>VECTOR</entry>
-                <entry>Not supported</entry>
+                <entry>ARRAY of the element type (load only; JNI)</entry>
               </row>
             </tbody>
           </tgroup>
@@ -621,8 +638,8 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           <codeph>DESCRIBE HISTORY</codeph></li>
       </ul>
       <p>
-        Impala also does not provide predicate pushdown, partition pruning,
-        HDFS caching, or a JDBC or REST catalog for Paimon tables.
+        Impala also does not provide HDFS caching, or a JDBC or REST catalog for
+        Paimon tables.
       </p>
     </conbody>
   </concept>

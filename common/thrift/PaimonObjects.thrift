@@ -222,6 +222,9 @@ struct TPaimonJniScanParam {
   9: optional i32 limit
   // TopN for ReadBuilder.withTopN when the FE pushed ORDER BY ... LIMIT.
   10: optional TPaimonTopN topn
+  // When true, projection may include the sentinel search-score field id and the
+  // JNI scanner materializes __paimon_search_score from ScoreRecordIterator.
+  11: optional bool emit_search_score
 }
 
 // Kind of a serialized Paimon split, one entry per data_split element.

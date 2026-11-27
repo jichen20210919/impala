@@ -104,16 +104,22 @@ public class ImpalaTypeUtilsTest {
                 rowType.getField(1).id())));
     assertEquals(expectedStructType, PaimonImpalaTypeUtils.toImpalaType(rowType));
 
-    // doesn't support time
-    assertThrowUnexpected(() -> PaimonImpalaTypeUtils.toImpalaType(DataTypes.TIME()));
-    // doesn't support multiset
-    assertThrowUnexpected(
-        () -> PaimonImpalaTypeUtils
-            .toImpalaType(DataTypes.MULTISET(DataTypes.INT())));
-    // doesn't support timestamp with local timezone
-    assertThrowUnexpected(
-        () -> PaimonImpalaTypeUtils
-            .toImpalaType(DataTypes.TIMESTAMP_WITH_LOCAL_TIME_ZONE()));
+    // TIME has no Impala counterpart; surface as STRING.
+    assertEquals(Type.STRING, PaimonImpalaTypeUtils.toImpalaType(DataTypes.TIME()));
+    // MULTISET<T> → MAP<T, INT>
+    assertEquals(new org.apache.impala.catalog.MapType(Type.INT, Type.INT),
+        PaimonImpalaTypeUtils.toImpalaType(DataTypes.MULTISET(DataTypes.INT())));
+    // TIMESTAMP_LTZ → TIMESTAMP
+    assertEquals(Type.TIMESTAMP, PaimonImpalaTypeUtils
+        .toImpalaType(DataTypes.TIMESTAMP_WITH_LOCAL_TIME_ZONE()));
+    // VARIANT / BLOB / VECTOR
+    assertEquals(Type.VARIANT, PaimonImpalaTypeUtils.toImpalaType(DataTypes.VARIANT()));
+    assertEquals(Type.BINARY, PaimonImpalaTypeUtils.toImpalaType(DataTypes.BLOB()));
+    assertEquals(new org.apache.impala.catalog.ArrayType(Type.FLOAT),
+        PaimonImpalaTypeUtils.toImpalaType(DataTypes.VECTOR(4, DataTypes.FLOAT())));
+    // Unknown Paimon types load as INVALID (reject on project, not on table load).
+    assertEquals(Type.INVALID,
+        PaimonImpalaTypeUtils.toImpalaType(DataTypes.GEOMETRY("EPSG:4326")));
   }
 
   @Test
