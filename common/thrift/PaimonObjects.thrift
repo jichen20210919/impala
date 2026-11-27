@@ -254,4 +254,7 @@ struct TPaimonSplit {
   5: optional list<Data.TColumnValue> partition_values
   // DataSplit.bucket(); unset when unknown / non-DataSplit.
   6: optional i32 bucket_id
+  // Absolute path of the first data file in the first DataSplit, for INPUT__FILE__NAME
+  // when the range has a single file. Unset for multi-file or non-DataSplit ranges.
+  7: optional string input_file_name
 }

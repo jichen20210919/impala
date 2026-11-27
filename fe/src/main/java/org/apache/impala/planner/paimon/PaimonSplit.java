@@ -83,6 +83,9 @@ public class PaimonSplit implements Serializable {
   /** DataSplit.bucket() for runtime bucket pruning. Null when unset. */
   private Integer bucketId_;
 
+  /** Absolute path of the sole data file for INPUT__FILE__NAME. Null when unset. */
+  private String inputFileName_;
+
   /** Wraps a single split. */
   public PaimonSplit(Split split) {
     this(Lists.newArrayList(split));
@@ -119,6 +122,7 @@ public class PaimonSplit implements Serializable {
     List<TColumnValue> partVals = PaimonSplitMetadata.partitionValues(table, first);
     if (!partVals.isEmpty()) partitionValues_ = partVals;
     bucketId_ = PaimonSplitMetadata.bucketId(first);
+    inputFileName_ = PaimonSplitMetadata.inputFileName(first);
   }
 
   /** True when every entry of this range is a {@link DataSplit}. */
@@ -356,6 +360,7 @@ public class PaimonSplit implements Serializable {
         paimonSplit.setPartition_values(partitionValues_);
       }
       if (bucketId_ != null) paimonSplit.setBucket_id(bucketId_);
+      if (inputFileName_ != null) paimonSplit.setInput_file_name(inputFileName_);
       byte[] thriftData = JniUtil.serializeToThrift(paimonSplit, protocolFactory_);
       out.writeInt(thriftData.length);
       out.write(thriftData);

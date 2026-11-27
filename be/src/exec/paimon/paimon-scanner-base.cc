@@ -67,6 +67,7 @@ Status PaimonScannerBase::CollectProjection() {
   project_field_ids_.clear();
   project_field_names_.clear();
   read_row_kind_ = false;
+  read_split_metadata_ = false;
   num_table_columns_ = 0;
   bool read_row_id = false;
   bool read_sequence_number = false;
@@ -83,6 +84,13 @@ Status PaimonScannerBase::CollectProjection() {
           break;
         case TVirtualColumnType::PAIMON_SEQUENCE_NUMBER:
           read_sequence_number = true;
+          break;
+        case TVirtualColumnType::INPUT_FILE_NAME:
+        case TVirtualColumnType::FILE_POSITION:
+        case TVirtualColumnType::PARTITION_VALUE_SERIALIZED:
+        case TVirtualColumnType::BUCKET_ID:
+          // Filled by PaimonScanNode from TPaimonSplit metadata on the JNI path.
+          read_split_metadata_ = true;
           break;
         default:
           return Status(Substitute("Unsupported virtual column $0 for Paimon table $1",

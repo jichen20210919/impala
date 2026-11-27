@@ -615,11 +615,18 @@ public class PaimonUtil {
   }
 
   /**
-   * Returns the virtual columns of the given Paimon table. ROW__KIND is always
-   * available; row_id and sequence_number only when row tracking is enabled.
+   * Returns the virtual columns of the given Paimon table. ROW__KIND and the Impala
+   * file/partition/bucket metadata columns are always available; row_id and
+   * sequence_number only when row tracking is enabled. File metadata columns are
+   * filled on the JNI scanner path.
    */
   public static List<VirtualColumn> getVirtualColumns(Table table) {
-    List<VirtualColumn> virtualColumns = Lists.newArrayList(VirtualColumn.ROW_KIND);
+    List<VirtualColumn> virtualColumns = Lists.newArrayList(
+        VirtualColumn.ROW_KIND,
+        VirtualColumn.INPUT_FILE_NAME,
+        VirtualColumn.FILE_POSITION,
+        VirtualColumn.PARTITION_VALUE_SERIALIZED,
+        VirtualColumn.BUCKET_ID);
     if (isRowTrackingEnabled(table)) {
       for (VirtualColumn vCol : Arrays.asList(
           VirtualColumn.PAIMON_ROW_ID, VirtualColumn.PAIMON_SEQUENCE_NUMBER)) {

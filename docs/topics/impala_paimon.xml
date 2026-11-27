@@ -353,7 +353,10 @@ SELECT * FROM paimon_tbl.branch_feature;
         Impala uses the JNI reader for a dynamic-bucket primary-key table, a
         metastore-partitioned table, MAP shared shredding on a
         postpone-bucket table, a TIME, VARIANT, BLOB, or VECTOR column, a
-        TIMESTAMP WITH LOCAL TIME ZONE column, or any other file format.
+        TIMESTAMP WITH LOCAL TIME ZONE column, queries that project
+        <codeph>INPUT__FILE__NAME</codeph>, <codeph>FILE__POSITION</codeph>,
+        <codeph>PARTITION__VALUE__SERIALIZED</codeph>, or
+        <codeph>BUCKET_ID</codeph>, or any other file format.
         <codeph>EXPLAIN</codeph> prints the reason after
         <codeph>scan type: jni</codeph>. Set the option to
         <codeph>JNI</codeph> to force the JNI reader.

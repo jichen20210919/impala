@@ -247,9 +247,14 @@ select * from functional_parquet.paimon_pk_mor order by id limit 1
 INT, STRING, DECIMAL, INT
 ====
 ---- QUERY
-select INPUT__FILE__NAME from functional_parquet.alltypes_structs_paimon where year=2009 and month=1 and id > 300
----- CATCH
-AnalysisException: Could not resolve column/field reference: 'input__file__name'
+# INPUT__FILE__NAME is available on Paimon scans (IMPALA-14595).
+select count(*) from (
+  select INPUT__FILE__NAME from functional_parquet.alltypes_structs_paimon
+  where year=2009 and month=1 and id > 300) t
+---- RESULTS
+9
+---- TYPES
+BIGINT
 ====
 ---- QUERY
 # A Paimon table without data has no splits, so the scan node gets no scan ranges.

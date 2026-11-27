@@ -186,6 +186,13 @@ class PaimonScanNode : public ScanNode {
   /// starting at 'tuple_mem', using rows [start_row, start_row + num_rows).
   Status WriteRowKindSlots(int64_t start_row, int num_rows, uint8_t* tuple_mem);
 
+  /// Writes INPUT__FILE__NAME / FILE__POSITION / PARTITION__VALUE__SERIALIZED /
+  /// BUCKET_ID from the first surviving TPaimonSplit into 'num_rows' tuples.
+  Status WriteSplitMetadataSlots(int num_rows, uint8_t* tuple_mem);
+
+  /// Loads metadata from the first surviving scan range for virtual columns.
+  Status InitSplitMetadataFromRanges();
+
   /// Returns false if any runtime filter rejects 'row'.
   bool EvalRuntimeFilters(TupleRow* row);
 
@@ -215,6 +222,17 @@ class PaimonScanNode : public ScanNode {
 
   /// Profile counter for the BIGINT returned by the count(*) optimization.
   RuntimeProfile::Counter* count_star_rows_counter_ = nullptr;
+
+  /// Cached metadata from the first surviving TPaimonSplit for virtual columns.
+  bool split_metadata_ready_ = false;
+  bool has_input_file_name_ = false;
+  std::string input_file_name_;
+  bool has_bucket_id_ = false;
+  int32_t bucket_id_ = -1;
+  bool has_partition_bytes_ = false;
+  std::string partition_bytes_;
+  /// Next FILE__POSITION value within this scan node.
+  int64_t next_file_position_ = 0;
 
   /// current unconsumed arrow record batch.
   std::shared_ptr<arrow::RecordBatch> paimon_arrow_record_batch_holder_;
