@@ -160,10 +160,16 @@ public class PaimonAnalyzer {
     }
 
     // Determine the Paimon catalog being used. The default catalog is HiveCatalog.
-    TPaimonCatalog catalog = PaimonUtil.getTPaimonCatalog(tblProperties);
+    TPaimonCatalog catalog;
+    try {
+      catalog = PaimonUtil.getTPaimonCatalog(tblProperties);
+    } catch (IllegalArgumentException e) {
+      throw new AnalysisException(e.getMessage());
+    }
     switch (catalog) {
       case HIVE_CATALOG: validateTableInHiveCatalog(stmt, tblProperties); break;
       case HADOOP_CATALOG: validateTableInHadoopCatalog(stmt, tblProperties); break;
+      case REST_CATALOG: validateTableInRestCatalog(stmt, tblProperties); break;
       default:
         throw new AnalysisException(
             String.format("Unknown Paimon catalog type: %s", catalog));
@@ -223,6 +229,29 @@ public class PaimonAnalyzer {
         String.format(
             "Table property '%s' is necessary for Paimon table with 'hadoop.catalog'.",
             PaimonUtil.PAIMON_TABLE_IDENTIFIER));
+  }
+
+  /**
+   * Validate for REST catalog. Requires an endpoint URI and, for external tables,
+   * a table identifier in the REST catalog.
+   */
+  private static void validateTableInRestCatalog(
+      CreateTableStmt stmt, Map<String, String> tblProperties) throws AnalysisException {
+    String uri = tblProperties.get(PaimonUtil.PAIMON_REST_URI);
+    if (uri == null || uri.isEmpty()) {
+      throw new AnalysisException(String.format(
+          "Table property '%s' is required for Paimon tables with 'rest' catalog.",
+          PaimonUtil.PAIMON_REST_URI));
+    }
+    AnalysisUtils.throwIfTrue(stmt.isExternal()
+            && tblProperties.get(PaimonUtil.PAIMON_TABLE_IDENTIFIER) == null,
+        String.format(
+            "Table property '%s' is required for external Paimon tables with "
+                + "'rest' catalog.",
+            PaimonUtil.PAIMON_TABLE_IDENTIFIER));
+    AnalysisUtils.throwIfTrue(!stmt.isExternal(),
+        "Managed Paimon tables with REST catalog are not supported; "
+            + "create an EXTERNAL table that points at an existing REST table.");
   }
 
   /**

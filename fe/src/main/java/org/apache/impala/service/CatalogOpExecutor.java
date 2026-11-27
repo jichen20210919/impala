@@ -4448,27 +4448,34 @@ public class CatalogOpExecutor {
             // existing in an Paimon Catalog.
             TPaimonCatalog underlyingCatalog = PaimonUtil.getTPaimonCatalog(newTable);
             if (underlyingCatalog != TPaimonCatalog.HADOOP_CATALOG &&
-                 underlyingCatalog != TPaimonCatalog.HIVE_CATALOG) {
+                 underlyingCatalog != TPaimonCatalog.HIVE_CATALOG &&
+                 underlyingCatalog != TPaimonCatalog.REST_CATALOG) {
                 throw new TableLoadingException(
-                  "Paimon table only support hadoop catalog and hive catalog.");
+                  "Paimon table only supports hadoop, hive, and rest catalogs.");
             }
-            String locationToLoadFrom;
-            if (underlyingCatalog == TPaimonCatalog.HIVE_CATALOG) {
-              if (location == null) {
-                addSummary(response,
-                    "Location is necessary for external paimon table with hive catalog.");
-                return false;
-              }
-              locationToLoadFrom = location;
-            } else {
-              // For HadoopCatalog tables 'locationToLoadFrom' is the location of the
-              // hadoop catalog. For HiveCatalog tables it remains null.
-              locationToLoadFrom =
-                  PaimonUtil.getPaimonCatalogLocation(msClient, newTable);
-            }
+            String locationToLoadFrom = null;
+            org.apache.paimon.table.Table paimonTable;
             try {
-              org.apache.paimon.table.Table paimonTable =
-                  PaimonUtil.createFileStoreTable(locationToLoadFrom);
+              if (underlyingCatalog == TPaimonCatalog.REST_CATALOG) {
+                org.apache.paimon.catalog.Catalog restCatalog =
+                    PaimonUtil.getPaimonCatalog(TPaimonCatalog.REST_CATALOG, true,
+                        null, newTable.getParameters());
+                paimonTable = restCatalog.getTable(
+                    PaimonUtil.getTableIdentifier(newTable));
+              } else if (underlyingCatalog == TPaimonCatalog.HIVE_CATALOG) {
+                if (location == null) {
+                  addSummary(response, "Location is necessary for external "
+                      + "paimon table with hive catalog.");
+                  return false;
+                }
+                locationToLoadFrom = location;
+                paimonTable = PaimonUtil.createFileStoreTable(locationToLoadFrom);
+              } else {
+                // Hadoop catalog: load via catalog location.
+                locationToLoadFrom =
+                    PaimonUtil.getPaimonCatalogLocation(msClient, newTable);
+                paimonTable = PaimonUtil.createFileStoreTable(locationToLoadFrom);
+              }
               // Populate the HMS table schema based on the Paimon table's schema because
               // the Paimon metadata is the source of truth. This also avoids an
               // unnecessary ALTER TABLE.
