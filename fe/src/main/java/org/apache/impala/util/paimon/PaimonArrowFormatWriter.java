@@ -19,6 +19,7 @@
 package org.apache.impala.util.paimon;
 
 import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.memory.OutOfMemoryException;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.TinyIntVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
@@ -67,6 +68,9 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
   private final BufferAllocator allocator_;
   // rowid for current batch.
   private int rowId_;
+  // Row that could not fit in the current batch due to Arrow overflow. Survives
+  // reset() so GetNextBatch can drain it into the next batch. Never dropped.
+  private InternalRow pendingRow_;
 
   public PaimonArrowFormatWriter(
       RowType rowType, int writeBatchSize, boolean caseSensitive) {
@@ -130,23 +134,28 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
 
   public void flush() { vectorSchemaRoot_.setRowCount(rowId_); }
 
+  /**
+   * Appends {@code currentRow} to the current batch. Returns false when the row
+   * could not fit because the batch already has rows and Arrow ran out of space;
+   * the row is stashed in {@link #pendingRow_} for {@link #drainPending()}. Throws
+   * if the batch is empty and the row alone cannot fit.
+   */
   public boolean write(InternalRow currentRow) {
     if (rowId_ >= batchSize_) { return false; }
     for (int i = 0; i < currentRow.getFieldCount(); i++) {
       try {
         fieldWriters_[i].write(rowId_, currentRow, i);
-      } catch (OversizedAllocationException | IndexOutOfBoundsException e) {
-        // maybe out of memory
-        LOG.warn("Arrow field writer failed while writing", e);
-        return false;
+      } catch (OversizedAllocationException | IndexOutOfBoundsException
+          | OutOfMemoryException e) {
+        return handleWriteOverflow(currentRow, e);
       }
     }
     if (rowKindVector_ != null) {
       try {
         rowKindVector_.setSafe(rowId_, currentRow.getRowKind().toByteValue());
-      } catch (OversizedAllocationException | IndexOutOfBoundsException e) {
-        LOG.warn("Arrow row kind writer failed while writing", e);
-        return false;
+      } catch (OversizedAllocationException | IndexOutOfBoundsException
+          | OutOfMemoryException e) {
+        return handleWriteOverflow(currentRow, e);
       }
     }
 
@@ -154,8 +163,32 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
     return true;
   }
 
+  private boolean handleWriteOverflow(InternalRow currentRow, RuntimeException e) {
+    LOG.warn("Arrow field writer failed while writing", e);
+    if (rowId_ == 0) {
+      throw new IllegalStateException(
+          "Paimon row exceeds Arrow batch / allocator limit and cannot be written", e);
+    }
+    pendingRow_ = currentRow;
+    return false;
+  }
+
+  public boolean hasPending() { return pendingRow_ != null; }
+
+  /**
+   * Writes a previously stashed overflow row into a fresh batch. Throws if the
+   * row still cannot fit in an empty batch.
+   */
+  public boolean drainPending() {
+    if (pendingRow_ == null) return true;
+    InternalRow pending = pendingRow_;
+    pendingRow_ = null;
+    return write(pending);
+  }
+
   public boolean empty() { return rowId_ == 0; }
 
+  /** Clears vectors for the next batch. Does not drop {@link #pendingRow_}. */
   public void reset() {
     for (ArrowFieldWriter fieldWriter : fieldWriters_) { fieldWriter.reset(); }
     if (rowKindVector_ != null) { rowKindVector_.reset(); }
@@ -164,6 +197,7 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
 
   @Override
   public void close() {
+    pendingRow_ = null;
     vectorSchemaRoot_.close();
     allocator_.close();
   }

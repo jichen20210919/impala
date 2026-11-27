@@ -101,7 +101,9 @@ public class PaimonJniScanner implements AutoCloseable {
     try {
       JniUtil.deserializeThrift(
           protocolFactory_, paimonJniScanParam, jni_scan_param_thrift);
-    } catch (ImpalaException ex) { LOG.error("failed to get paimon jni scan param"); }
+    } catch (ImpalaException ex) {
+      throw new RuntimeException("failed to deserialize paimon jni scan param", ex);
+    }
     // table
     table_ = SerializationUtils.deserialize(paimonJniScanParam.getPaimon_table_obj());
     // splits
@@ -188,32 +190,46 @@ public class PaimonJniScanner implements AutoCloseable {
    * */
   public long GetNextBatch(long[] address) {
     if (!writer_.empty()) { writer_.reset(); }
-    while (currentSplitIndex_ < splits_.size()) {
+    int rows = 0;
+    // Row that overflowed the previous batch must be written before new rows.
+    if (writer_.hasPending()) {
+      // Empty-batch overflow throws inside write(); false should not occur here.
+      if (!writer_.drainPending()) {
+        throw new IllegalStateException(
+            "pending Paimon row could not be written into an empty Arrow batch");
+      }
+      rows++;
+    }
+    while (rows < batchSize_) {
       if (iterator_ == null || !iterator_.hasNext()) {
         advanceToNextSplitReader();
-        if (iterator_ == null) {
-          break;
+        if (iterator_ == null) break;
+      }
+      while (rows < batchSize_ && iterator_.hasNext()) {
+        InternalRow row = iterator_.next();
+        if (!writer_.write(row)) {
+          // Overflow with rows already in the batch; pending is stashed for next call.
+          return flushBatch(address, rows);
         }
+        rows++;
       }
-      int rows = 0;
-      for (int i = 0; i < batchSize_; i++) {
-        if (iterator_.hasNext()) {
-          boolean result = writer_.write(iterator_.next());
-          if (result) { rows++; }
-        } else {
-          break;
-        }
+      if (rows > 0 && (iterator_ == null || !iterator_.hasNext())
+          && currentSplitIndex_ >= splits_.size()) {
+        break;
       }
-      if (rows > 0) {
-        totalRows_ += rows;
-        ArrowCStruct cStruct = writer_.flush();
-        address[0] = cStruct.schemaAddress();
-        address[1] = cStruct.arrayAddress();
-        address[2] = bufferAllocator_.getAllocatedMemory();
-        return rows;
-      }
+      if (rows > 0 && writer_.hasPending()) break;
     }
+    if (rows > 0) return flushBatch(address, rows);
     return 0;
+  }
+
+  private long flushBatch(long[] address, int rows) {
+    totalRows_ += rows;
+    ArrowCStruct cStruct = writer_.flush();
+    address[0] = cStruct.schemaAddress();
+    address[1] = cStruct.arrayAddress();
+    address[2] = bufferAllocator_.getAllocatedMemory();
+    return rows;
   }
 
   private void advanceToNextSplitReader() {

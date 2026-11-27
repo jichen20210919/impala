@@ -68,6 +68,10 @@ public class PaimonArrowFormatNativeWriter implements AutoCloseable {
 
   public boolean write(InternalRow currentRow) { return realWriter_.write(currentRow); }
 
+  public boolean hasPending() { return realWriter_.hasPending(); }
+
+  public boolean drainPending() { return realWriter_.drainPending(); }
+
   public ArrowCStruct flush() {
     realWriter_.flush();
     VectorSchemaRoot vectorSchemaRoot = realWriter_.getVectorSchemaRoot();
