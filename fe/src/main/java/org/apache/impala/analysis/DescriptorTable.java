@@ -32,6 +32,7 @@ import org.apache.impala.catalog.MapType;
 import org.apache.impala.catalog.StructField;
 import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.paimon.PaimonBranchTable;
 import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.IdGenerator;
@@ -288,10 +289,13 @@ public class DescriptorTable {
       return ((IcebergTimeTravelTable) table).getBase();
     }
     if (table instanceof PaimonTimeTravelTable) {
-      return ((PaimonTimeTravelTable) table).getBase();
+      return unwrapTimeTravelTable(((PaimonTimeTravelTable) table).getBase());
     }
     if (table instanceof PaimonIncrementalTable) {
-      return ((PaimonIncrementalTable) table).getBase();
+      return unwrapTimeTravelTable(((PaimonIncrementalTable) table).getBase());
+    }
+    if (table instanceof PaimonBranchTable) {
+      return ((PaimonBranchTable) table).getBase();
     }
     return table;
   }

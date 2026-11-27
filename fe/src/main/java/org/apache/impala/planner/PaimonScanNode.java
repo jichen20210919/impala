@@ -40,6 +40,7 @@ import org.apache.impala.catalog.paimon.FePaimonIncrementalSupport;
 import org.apache.impala.catalog.paimon.FePaimonMetaSupport;
 import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
 import org.apache.impala.catalog.paimon.PaimonColumn;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
@@ -786,6 +787,21 @@ public class PaimonScanNode extends ScanNode {
       useJniScan("incremental read");
       return;
     }
+    // Non-main branches may produce fallback-branch splits that native cannot open.
+    if (table_ instanceof FePaimonBranchSupport) {
+      useJniScan("branch table");
+      return;
+    }
+    // Time travel on a branch table keeps FePaimonBranchSupport on the wrapped base
+    // only when unwrapped; the scan table is PaimonTimeTravelTable. Detect via
+    // getBase() when present.
+    if (table_ instanceof PaimonTimeTravelTable) {
+      FePaimonTable travelBase = ((PaimonTimeTravelTable) table_).getBase();
+      if (travelBase instanceof FePaimonBranchSupport) {
+        useJniScan("branch table");
+        return;
+      }
+    }
     String probeReason = probeNativeCapability();
     if (probeReason != null) {
       useJniScan(probeReason);
@@ -1015,6 +1031,16 @@ public class PaimonScanNode extends ScanNode {
         }
         if (topNExplain_ != null) {
           result.append(detailPrefix + "paimon topn pushdown: " + topNExplain_ + "\n");
+        }
+        if (table_ instanceof FePaimonBranchSupport) {
+          result.append(detailPrefix + "branch: "
+              + ((FePaimonBranchSupport) table_).getBranchName() + "\n");
+        } else if (table_ instanceof PaimonTimeTravelTable) {
+          FePaimonTable travelBase = ((PaimonTimeTravelTable) table_).getBase();
+          if (travelBase instanceof FePaimonBranchSupport) {
+            result.append(detailPrefix + "branch: "
+                + ((FePaimonBranchSupport) travelBase).getBranchName() + "\n");
+          }
         }
         if (table_ instanceof FePaimonSnapshotSupport) {
           result.append(detailPrefix + "snapshot id: "

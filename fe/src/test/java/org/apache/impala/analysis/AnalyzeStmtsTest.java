@@ -5269,6 +5269,20 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void testPaimonBranchTable() throws ImpalaException {
+    TableName paimonT = new TableName("functional_parquet", "paimon_pk_mor");
+    // branches is the metadata table that lists branch names.
+    TblsAnalyzeOk("select * from $TBL.branches", paimonT);
+    TblsAnalysisError("select * from $TBL.branch_missing", paimonT,
+        "Cannot find branch 'missing' for Paimon table " +
+        "functional_parquet.paimon_pk_mor");
+    TblsAnalysisError("select * from $TBL.branch_missing "
+        + "for system_version between 0 and 1", paimonT,
+        "Cannot find branch 'missing' for Paimon table " +
+        "functional_parquet.paimon_pk_mor");
+  }
+
+  @Test
   public void testPaimonIncrementalRead() throws ImpalaException {
     TableName paimonT = new TableName("functional_parquet", "paimon_pk_changelog");
     TableName evolvedT = new TableName("functional_parquet", "paimon_schema_evolution");
