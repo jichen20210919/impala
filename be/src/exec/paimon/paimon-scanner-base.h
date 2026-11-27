@@ -78,6 +78,10 @@ class PaimonScannerBase {
   /// ROW__KIND slots. The scan node removes it from the batches.
   bool read_row_kind() const { return read_row_kind_; }
 
+  /// True when INPUT__FILE__NAME / FILE__POSITION / PARTITION__VALUE__SERIALIZED /
+  /// BUCKET_ID slots need values from TPaimonSplit metadata.
+  bool read_split_metadata() const { return read_split_metadata_; }
+
  protected:
   /// Fills 'project_field_ids_' and 'project_field_names_' with the top-level columns
   /// read by the slots of 'tuple_desc_', each once, in the order of their first slot.
@@ -99,6 +103,8 @@ class PaimonScannerBase {
   int num_table_columns_ = 0;
   /// True if the batches must keep the '_VALUE_KIND' row kind column.
   bool read_row_kind_ = false;
+  /// See read_split_metadata().
+  bool read_split_metadata_ = false;
   /// See has_extra_column().
   bool has_extra_column_ = false;
 };

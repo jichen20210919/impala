@@ -603,6 +603,16 @@ public class PaimonScanNode extends ScanNode {
           case PAIMON_ROW_KIND: continue;
           case PAIMON_ROW_ID: readRowId = true; continue;
           case PAIMON_SEQUENCE_NUMBER: readSequenceNumber = true; continue;
+          // File/partition/bucket metadata is filled by the backend on the JNI path.
+          case INPUT_FILE_NAME:
+          case FILE_POSITION:
+          case PARTITION_VALUE_SERIALIZED:
+          case BUCKET_ID:
+            if (useNativeScan_) {
+              throw new AnalysisException("Paimon native scanner does not support "
+                  + "virtual column " + sd.getVirtualColumnType() + ".");
+            }
+            continue;
           default:
             throw new AnalysisException("Paimon Scanner doesn't support virtual column "
                 + sd.getVirtualColumnType() + ".");
@@ -792,6 +802,10 @@ public class PaimonScanNode extends ScanNode {
       useJniScan("incremental read");
       return;
     }
+    if (needsFileMetadataVirtualColumns()) {
+      useJniScan("file metadata virtual columns");
+      return;
+    }
     // Non-main branches may produce fallback-branch splits that native cannot open.
     if (table_ instanceof FePaimonBranchSupport) {
       useJniScan("branch table");
@@ -819,6 +833,26 @@ public class PaimonScanNode extends ScanNode {
   private void useJniScan(String reason) {
     nativeScanFallbackReason_ = reason;
     LOG.info("Paimon scan of {} uses the JNI reader: {}", table_.getFullName(), reason);
+  }
+
+  /**
+   * True when the scan projects INPUT__FILE__NAME, FILE__POSITION,
+   * PARTITION__VALUE__SERIALIZED or BUCKET_ID, which only the JNI path fills today.
+   */
+  private boolean needsFileMetadataVirtualColumns() {
+    for (SlotDescriptor sd : desc_.getSlots()) {
+      if (!sd.isVirtualColumn()) continue;
+      switch (sd.getVirtualColumnType()) {
+        case INPUT_FILE_NAME:
+        case FILE_POSITION:
+        case PARTITION_VALUE_SERIALIZED:
+        case BUCKET_ID:
+          return true;
+        default:
+          break;
+      }
+    }
+    return false;
   }
 
   private static boolean hasMapWithNullableKey(DataType type) {

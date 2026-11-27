@@ -245,6 +245,102 @@ Status PaimonScanNode::WriteRowKindSlots(
   return Status::OK();
 }
 
+Status PaimonScanNode::InitSplitMetadataFromRanges() {
+  if (split_metadata_ready_) return Status::OK();
+  split_metadata_ready_ = true;
+  has_input_file_name_ = false;
+  has_bucket_id_ = false;
+  has_partition_bytes_ = false;
+  next_file_position_ = 0;
+  if (surviving_scan_ranges_.empty()) return Status::OK();
+  TPaimonSplit t_split;
+  RETURN_IF_ERROR(ParsePaimonSplit(surviving_scan_ranges_[0]->scan_range().paimon_split(),
+      &t_split));
+  if (t_split.__isset.input_file_name && !t_split.input_file_name.empty()) {
+    has_input_file_name_ = true;
+    input_file_name_ = t_split.input_file_name;
+  }
+  if (t_split.__isset.bucket_id) {
+    has_bucket_id_ = true;
+    bucket_id_ = t_split.bucket_id;
+  }
+  if (t_split.__isset.partition_values && !t_split.partition_values.empty()) {
+    TPaimonColumnValueList value_list;
+    value_list.values = t_split.partition_values;
+    RETURN_IF_ERROR(ThriftSerializer(false).SerializeToString(
+        &value_list, &partition_bytes_));
+    has_partition_bytes_ = true;
+  }
+  return Status::OK();
+}
+
+Status PaimonScanNode::WriteSplitMetadataSlots(int num_rows, uint8_t* tuple_mem) {
+  RETURN_IF_ERROR(InitSplitMetadataFromRanges());
+  const int tuple_size = tuple_desc_->byte_size();
+  for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
+    switch (slot_desc->virtual_column_type()) {
+      case TVirtualColumnType::INPUT_FILE_NAME: {
+        DCHECK_EQ(slot_desc->type().type, TYPE_STRING);
+        for (int i = 0; i < num_rows; ++i) {
+          Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+          if (!has_input_file_name_) {
+            tuple->SetNull(slot_desc->null_indicator_offset());
+            continue;
+          }
+          char* buf = reinterpret_cast<char*>(
+              scratch_batch_->aux_mem_pool.Allocate(input_file_name_.size()));
+          memcpy(buf, input_file_name_.data(), input_file_name_.size());
+          *reinterpret_cast<StringValue*>(tuple->GetSlot(slot_desc->tuple_offset())) =
+              StringValue(buf, input_file_name_.size());
+        }
+        break;
+      }
+      case TVirtualColumnType::FILE_POSITION: {
+        DCHECK_EQ(slot_desc->type().type, TYPE_BIGINT);
+        for (int i = 0; i < num_rows; ++i) {
+          Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+          *reinterpret_cast<int64_t*>(tuple->GetSlot(slot_desc->tuple_offset())) =
+              next_file_position_ + i;
+        }
+        break;
+      }
+      case TVirtualColumnType::BUCKET_ID: {
+        DCHECK_EQ(slot_desc->type().type, TYPE_INT);
+        for (int i = 0; i < num_rows; ++i) {
+          Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+          if (!has_bucket_id_) {
+            tuple->SetNull(slot_desc->null_indicator_offset());
+            continue;
+          }
+          *reinterpret_cast<int32_t*>(tuple->GetSlot(slot_desc->tuple_offset())) =
+              bucket_id_;
+        }
+        break;
+      }
+      case TVirtualColumnType::PARTITION_VALUE_SERIALIZED: {
+        DCHECK_EQ(slot_desc->type().type, TYPE_STRING);
+        for (int i = 0; i < num_rows; ++i) {
+          Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+          if (!has_partition_bytes_) {
+            tuple->SetNull(slot_desc->null_indicator_offset());
+            continue;
+          }
+          char* buf = reinterpret_cast<char*>(
+              scratch_batch_->aux_mem_pool.Allocate(partition_bytes_.size()));
+          memcpy(buf, partition_bytes_.data(), partition_bytes_.size());
+          *reinterpret_cast<StringValue*>(tuple->GetSlot(slot_desc->tuple_offset())) =
+              StringValue(buf, partition_bytes_.size());
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  next_file_position_ += num_rows;
+  return Status::OK();
+}
+
 Status PaimonScanNode::FillScratchBatch(RuntimeState* state, bool* eos) {
   // Fetch a new arrow batch if the current one is fully converted.
   if (paimon_arrow_record_batch_holder_ == nullptr
@@ -272,6 +368,9 @@ Status PaimonScanNode::FillScratchBatch(RuntimeState* state, bool* eos) {
   if (row_kind_array_ != nullptr) {
     RETURN_IF_ERROR(
         WriteRowKindSlots(arrow_batch_row_idx_, num_rows, scratch_batch_->tuple_mem));
+  }
+  if (scanner_->read_split_metadata()) {
+    RETURN_IF_ERROR(WriteSplitMetadataSlots(num_rows, scratch_batch_->tuple_mem));
   }
 
   arrow_batch_row_idx_ = end_row_idx;

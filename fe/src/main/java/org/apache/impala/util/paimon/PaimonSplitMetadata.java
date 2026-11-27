@@ -85,6 +85,24 @@ public final class PaimonSplitMetadata {
   }
 
   /**
+   * Absolute path of the sole data file in a DataSplit, or null when the split is not a
+   * DataSplit or has zero/multiple files.
+   */
+  public static String inputFileName(Split split) {
+    if (!(split instanceof DataSplit)) return null;
+    DataSplit dataSplit = (DataSplit) split;
+    if (dataSplit.dataFiles() == null || dataSplit.dataFiles().size() != 1) {
+      return null;
+    }
+    org.apache.paimon.io.DataFileMeta file = dataSplit.dataFiles().get(0);
+    if (file.externalPath().isPresent()) return file.externalPath().get();
+    String bucketPath = dataSplit.bucketPath();
+    if (bucketPath == null || bucketPath.isEmpty()) return file.fileName();
+    if (bucketPath.endsWith("/")) return bucketPath + file.fileName();
+    return bucketPath + "/" + file.fileName();
+  }
+
+  /**
    * Convert a Paimon literal to thrift. Supports the numeric/date/boolean family used
    * for MIN/MAX metadata plus STRING/CHAR/VARCHAR for partition keys.
    */
