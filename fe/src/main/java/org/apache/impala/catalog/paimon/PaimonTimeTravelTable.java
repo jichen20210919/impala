@@ -18,6 +18,7 @@
 package org.apache.impala.catalog.paimon;
 
 import static org.apache.paimon.CoreOptions.SCAN_SNAPSHOT_ID;
+import static org.apache.paimon.CoreOptions.SCAN_TAG_NAME;
 
 import com.google.common.base.Preconditions;
 
@@ -27,19 +28,23 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.paimon.Snapshot;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.tag.Tag;
 import org.apache.paimon.utils.SnapshotManager;
+import org.apache.paimon.utils.TagManager;
 
 import java.util.Collections;
 
 /**
  * Represents a Paimon table involved in Time Travel. The Paimon API table is copied
- * with 'scan.snapshot-id' set to the resolved snapshot, so both planning and the
- * schema reflect that snapshot. Other methods are delegated to the base table.
+ * with 'scan.snapshot-id' or 'scan.tag-name' set to the resolved snapshot/tag, so both
+ * planning and the schema reflect that snapshot. Other methods are delegated to the
+ * base table.
  */
 public class PaimonTimeTravelTable extends SchemaAwareForwardingFePaimonTable
     implements FePaimonSnapshotSupport {
   private final TimeTravelSpec timeTravelSpec_;
   private final long snapshotId_;
+  private final String tagName_;
   private final Table table_;
 
   public PaimonTimeTravelTable(FePaimonTable base, TimeTravelSpec timeTravelSpec)
@@ -52,7 +57,24 @@ public class PaimonTimeTravelTable extends SchemaAwareForwardingFePaimonTable
       throw new AnalysisException(String.format(
           "Time travel is not supported for Paimon table %s", base.getFullName()));
     }
-    snapshotId_ = resolveSnapshotId((FileStoreTable) baseApiTable);
+    FileStoreTable fileStoreTable = (FileStoreTable) baseApiTable;
+    if (timeTravelSpec.getKind() == TimeTravelSpec.Kind.VERSION_AS_OF
+        && timeTravelSpec.hasTag()) {
+      tagName_ = timeTravelSpec.getAsOfTag();
+      snapshotId_ = resolveTagSnapshotId(fileStoreTable, tagName_);
+      try {
+        table_ = baseApiTable.copy(
+            Collections.singletonMap(SCAN_TAG_NAME.key(), tagName_));
+        readSchema(table_);
+      } catch (ImpalaRuntimeException | RuntimeException e) {
+        throw new AnalysisException(String.format(
+            "Failed to load tag '%s' of Paimon table %s", tagName_,
+            base.getFullName()), e);
+      }
+      return;
+    }
+    tagName_ = null;
+    snapshotId_ = resolveSnapshotId(fileStoreTable);
     try {
       table_ = baseApiTable.copy(
           Collections.singletonMap(SCAN_SNAPSHOT_ID.key(), String.valueOf(snapshotId_)));
@@ -62,6 +84,17 @@ public class PaimonTimeTravelTable extends SchemaAwareForwardingFePaimonTable
           "Failed to load snapshot %d of Paimon table %s", snapshotId_,
           base.getFullName()), e);
     }
+  }
+
+  private long resolveTagSnapshotId(FileStoreTable table, String tagName)
+      throws AnalysisException {
+    TagManager tagManager = table.tagManager();
+    if (!tagManager.tagExists(tagName)) {
+      throw new AnalysisException(String.format(
+          "Cannot find tag '%s' for Paimon table %s", tagName, getBase().getFullName()));
+    }
+    Tag tag = tagManager.getOrThrow(tagName);
+    return tag.trimToSnapshot().id();
   }
 
   private long resolveSnapshotId(FileStoreTable table) throws AnalysisException {
@@ -87,6 +120,8 @@ public class PaimonTimeTravelTable extends SchemaAwareForwardingFePaimonTable
   }
 
   public TimeTravelSpec getTimeTravelSpec() { return timeTravelSpec_; }
+
+  public String getTagName() { return tagName_; }
 
   @Override
   public Table getPaimonApiTable() { return table_; }

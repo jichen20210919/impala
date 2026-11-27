@@ -120,6 +120,14 @@ public class ShowFilesStmt extends StatementBase implements SingleTableStmt {
         throw new AnalysisException(
             "FOR SYSTEM_VERSION BETWEEN clause is not supported in SHOW FILES.");
       }
+      if (timeTravelSpec_.getKind() == TimeTravelSpec.Kind.TIME_BETWEEN) {
+        throw new AnalysisException(
+            "FOR SYSTEM_TIME BETWEEN clause is not supported in SHOW FILES.");
+      }
+      if (timeTravelSpec_.hasTag()) {
+        throw new AnalysisException(
+            "FOR SYSTEM_VERSION AS OF <tag> is not supported in SHOW FILES.");
+      }
       if (!(table_ instanceof FeIcebergTable)) {
         throw new AnalysisException(
             "FOR SYSTEM_TIME/FOR SYSTEM_VERSION AS OF clause is only supported for " +

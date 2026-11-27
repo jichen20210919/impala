@@ -41,6 +41,7 @@ import org.apache.impala.catalog.paimon.FePaimonMetaSupport;
 import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonColumn;
+import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
@@ -1018,6 +1019,12 @@ public class PaimonScanNode extends ScanNode {
         if (table_ instanceof FePaimonSnapshotSupport) {
           result.append(detailPrefix + "snapshot id: "
               + ((FePaimonSnapshotSupport) table_).snapshotId() + "\n");
+          if (table_ instanceof PaimonTimeTravelTable) {
+            String tag = ((PaimonTimeTravelTable) table_).getTagName();
+            if (tag != null) {
+              result.append(detailPrefix + "tag: " + tag + "\n");
+            }
+          }
         }
         if (table_ instanceof FePaimonIncrementalSupport) {
           FePaimonIncrementalSupport incrementalTable =
