@@ -341,7 +341,15 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         <codeph>WHERE</codeph>, joins, and <codeph>ORDER BY</codeph> are
         evaluated by Impala. Predicates on partition columns and supported data
         predicates are pushed into the Paimon reader when possible; residual
-        predicates are applied after the scan. When a scan has a
+        predicates are applied after the scan. Safe casts on scalar columns
+        (same type family as storage) are pushed down.
+        <codeph>CHAR</codeph> comparisons and <codeph>LIKE</codeph> on
+        <codeph>CHAR</codeph> are not pushed (Paimon stores unpadded values
+        while Impala CHAR comparison pads), nor are predicates on nested
+        struct fields. Negated string predicates
+        (<codeph>NOT LIKE</codeph> / not-starts-with and similar) are not
+        applied by the native scanner; the JNI reader can still apply them.
+        When a scan has a
         <codeph>LIMIT</codeph> and no residual predicates or runtime filters,
         Impala also pushes that limit into Paimon split planning, the JNI
         reader, and the native scanner so fewer splits and rows are read.

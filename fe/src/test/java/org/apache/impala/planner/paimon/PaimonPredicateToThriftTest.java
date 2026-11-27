@@ -176,6 +176,16 @@ public class PaimonPredicateToThriftTest extends FrontendTestBase {
     Assert.assertEquals("abc", leaf.getLiterals().get(0).getString_val());
   }
 
+  @Test
+  public void testSafeIntegerCast() throws AnalysisException {
+    TPaimonLeafPredicate leaf = onlyLeaf(toThrift(
+        String.format("select * from %s where cast(int_value as bigint) = 13", TBL)));
+    Assert.assertEquals(TPaimonPredicateOp.EQ, leaf.getOp());
+    Assert.assertEquals("int_value", leaf.getField_name());
+    Assert.assertEquals(TPaimonFieldType.INT, leaf.getField_type());
+    Assert.assertEquals(13L, leaf.getLiterals().get(0).getI64_val());
+  }
+
   private TPaimonLiteral onlyLiteral(String where) throws AnalysisException {
     TPaimonLeafPredicate leaf = onlyLeaf(
         toThrift(String.format("select * from %s where %s", TBL, where)));
