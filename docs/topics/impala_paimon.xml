@@ -357,6 +357,10 @@ SELECT * FROM paimon_tbl.branch_feature;
         <codeph>EXPLAIN</codeph> prints the reason after
         <codeph>scan type: jni</codeph>. Set the option to
         <codeph>JNI</codeph> to force the JNI reader.
+        <codeph>PAIMON_SCAN_OPTIONS</codeph> accepts semicolon- or comma-separated
+        <codeph>key=value</codeph> overrides from the allow-list
+        <codeph>scan.*</codeph>, <codeph>source.split.*</codeph>,
+        <codeph>read.batch-size</codeph>, and <codeph>consumer-id</codeph>.
       </p>
       <p>
         For a primary-key table, the scan returns one merged row per key. It

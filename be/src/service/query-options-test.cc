@@ -225,6 +225,11 @@ TEST(QueryOptions, SetEnumOptions) {
   TestEnumCase(options, CASE(prefetch_mode, TPrefetchMode, (NONE, HT_BUCKET)), true);
   TestEnumCase(options, CASE(paimon_scan_type, TPaimonScanTypeMode,
       (JNI, AUTO, NATIVE)), true);
+  {
+    TQueryOptions opts;
+    EXPECT_OK(SetQueryOption("paimon_scan_options", "scan.mode=latest", &opts, nullptr));
+    EXPECT_EQ("scan.mode=latest", opts.paimon_scan_options);
+  }
   TestEnumCase(options, CASE(default_join_distribution_mode, TJoinDistributionMode,
       (BROADCAST, SHUFFLE)), true);
   TestEnumCase(options, CASE(explain_level, TExplainLevel,

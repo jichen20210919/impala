@@ -1140,6 +1140,11 @@ enum TImpalaQueryOptions {
   // eligible count(*) queries use paimon-cpp CreateCountReader instead of
   // materializing rows.
   PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION = 211
+
+  // Semicolon- or comma-separated Paimon scan option overrides as key=value pairs.
+  // Only scan.*, source.split.*, read.batch-size, and consumer-id are allowed.
+  // Applied with table.copy(options) for JNI and merged into native table_options.
+  PAIMON_SCAN_OPTIONS = 212
 }
 
 // The summary of a DML statement.
