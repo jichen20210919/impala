@@ -853,6 +853,9 @@ struct TQueryOptions {
 
   // See comment in ImpalaService.thrift
   212: optional bool paimon_disable_count_star_optimization = false;
+
+  // See comment in ImpalaService.thrift
+  213: optional string paimon_scan_options = "";
 }
 
 // Impala currently has three types of sessions: Beeswax, HiveServer2 and external

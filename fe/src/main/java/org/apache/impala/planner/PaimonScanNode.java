@@ -42,6 +42,7 @@ import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
 import org.apache.impala.catalog.paimon.PaimonColumn;
+import org.apache.impala.catalog.paimon.PaimonScanOptions;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
@@ -116,7 +117,8 @@ public class PaimonScanNode extends ScanNode {
   private final FePaimonTable table_;
 
   // paimon table object.
-  private final Table paimonApiTable_;
+  // May be replaced in init() when PAIMON_SCAN_OPTIONS overrides are applied.
+  private Table paimonApiTable_;
 
   // Indexes for the set of hosts that will be used for the query.
   // From analyzer.getHostIndex().getIndex(address)
@@ -158,6 +160,8 @@ public class PaimonScanNode extends ScanNode {
   // TopN pushed into ReadBuilder.withTopN. Null when not pushed.
   private TopN pushedTopN_ = null;
   private String topNExplain_ = null;
+  // Parsed PAIMON_SCAN_OPTIONS overrides, or null when none were applied.
+  private Map<String, String> scanOptionsExplain_ = null;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -186,6 +190,7 @@ public class PaimonScanNode extends ScanNode {
   @Override
   public void init(Analyzer analyzer) throws ImpalaException {
     super.init(analyzer);
+    applyPaimonScanOptions(analyzer);
     extractedPredicates_ = new PredicateExtractor.ExtractedPredicates();
     conjuncts_ = orderConjunctsByCost(conjuncts_);
     applyPaimonPredicatePushDownIfAvailable(analyzer);
@@ -859,6 +864,18 @@ public class PaimonScanNode extends ScanNode {
   }
 
   /**
+   * Applies allow-listed PAIMON_SCAN_OPTIONS overrides via table.copy so both JNI
+   * serialization and native table_options see the same values.
+   */
+  private void applyPaimonScanOptions(Analyzer analyzer) throws AnalysisException {
+    String raw = analyzer.getQueryOptions().getPaimon_scan_options();
+    Map<String, String> overrides = PaimonScanOptions.parse(raw);
+    if (overrides.isEmpty()) return;
+    paimonApiTable_ = paimonApiTable_.copy(overrides);
+    scanOptionsExplain_ = overrides;
+  }
+
+  /**
    * Fills schema JSON, table options and snapshot id used by the paimon-cpp reader.
    */
   private void populateNativeScanSetting(
@@ -1031,6 +1048,13 @@ public class PaimonScanNode extends ScanNode {
         }
         if (topNExplain_ != null) {
           result.append(detailPrefix + "paimon topn pushdown: " + topNExplain_ + "\n");
+        }
+        if (scanOptionsExplain_ != null && !scanOptionsExplain_.isEmpty()) {
+          result.append(detailPrefix + "paimon scan options: "
+              + scanOptionsExplain_.entrySet().stream()
+                    .map(e -> e.getKey() + "=" + e.getValue())
+                    .collect(Collectors.joining(";"))
+              + "\n");
         }
         if (table_ instanceof FePaimonBranchSupport) {
           result.append(detailPrefix + "branch: "
