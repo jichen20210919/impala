@@ -138,9 +138,22 @@ STORED AS PAIMON;
           An external Hive-catalog table must set <codeph>LOCATION</codeph>.
           Do not set <codeph>paimon.catalog_location</codeph> or
           <codeph>paimon.table_identifier</codeph> on a Hive-catalog table.
-          Any <codeph>paimon.catalog</codeph> value other than
-          <codeph>hadoop</codeph> is treated as the Hive catalog. JDBC and REST
-          catalogs are not supported.
+        </li>
+        <li>
+          <b>RESTCatalog</b>. Set <codeph>paimon.catalog</codeph> to
+          <codeph>rest</codeph>, set <codeph>paimon.rest.uri</codeph> to the
+          catalog endpoint, and set <codeph>paimon.table_identifier</codeph>
+          for an external table. Optional
+          <codeph>paimon.rest.warehouse</codeph> and other
+          <codeph>paimon.rest.*</codeph> properties are forwarded to the Paimon
+          REST client. Managed REST tables are not supported.
+          <codeblock>
+CREATE EXTERNAL TABLE paimon_rest_cat
+STORED AS PAIMON
+TBLPROPERTIES('paimon.catalog'='rest',
+'paimon.rest.uri'='http://rest-catalog:8080',
+'paimon.table_identifier'='paimondb.paimontable');
+          </codeblock>
         </li>
       </ul>
       <p>
@@ -638,8 +651,9 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           <codeph>DESCRIBE HISTORY</codeph></li>
       </ul>
       <p>
-        Impala also does not provide HDFS caching, or a JDBC or REST catalog for
-        Paimon tables.
+        Impala also does not provide HDFS caching or a JDBC catalog for Paimon
+        tables. REST catalog support is limited to external tables registered
+        in HMS with <codeph>paimon.catalog=rest</codeph>.
       </p>
     </conbody>
   </concept>

@@ -752,6 +752,7 @@ struct TSystemTable {
 enum TPaimonCatalog {
   HADOOP_CATALOG = 0
   HIVE_CATALOG = 1
+  REST_CATALOG = 2
 }
 
 // Paimon Table kind

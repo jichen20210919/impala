@@ -117,7 +117,12 @@ public class PaimonTable extends Table implements FePaimonTable {
    */
   private void verifyTable(org.apache.hadoop.hive.metastore.api.Table msTbl)
       throws TableLoadingException {
-      TPaimonCatalog catalog = PaimonUtil.getTPaimonCatalog(msTbl);
+      TPaimonCatalog catalog;
+      try {
+        catalog = PaimonUtil.getTPaimonCatalog(msTbl);
+      } catch (IllegalArgumentException e) {
+        throw new TableLoadingException(e.getMessage(), e);
+      }
       if (catalog == TPaimonCatalog.HADOOP_CATALOG) {
           if (!msTbl.getParameters()
                   .containsKey(PaimonUtil.PAIMON_HADOOP_CATALOG_LOCATION)) {
@@ -127,6 +132,14 @@ public class PaimonTable extends Table implements FePaimonTable {
                             PaimonUtil.PAIMON_HADOOP_CATALOG_LOCATION)
             );
           }
+      }
+      if (catalog == TPaimonCatalog.REST_CATALOG) {
+        String uri = msTbl.getParameters().get(PaimonUtil.PAIMON_REST_URI);
+        if (uri == null || uri.isEmpty()) {
+          throw new TableLoadingException(String.format(
+              "%s is required for paimon REST catalog table.",
+              PaimonUtil.PAIMON_REST_URI));
+        }
       }
   }
 

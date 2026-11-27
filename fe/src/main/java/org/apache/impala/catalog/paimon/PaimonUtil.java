@@ -136,10 +136,15 @@ public class PaimonUtil {
   public static final String STORAGE_HANDLER = "storage_handler";
   public static final String PAIMON_CATALOG = "paimon.catalog";
   public static final String HIVE_CATALOG = "hive";
+  public static final String REST_CATALOG = "rest";
   public static final String PAIMON_PROPERTY_PREFIX = "";
   public static final String PAIMON_HADOOP_CATALOG_LOCATION = "paimon.catalog_location";
   public static final String PAIMON_TABLE_LOCATION = "paimon_location";
   public static final String PAIMON_TABLE_IDENTIFIER = "paimon.table_identifier";
+  /** REST catalog endpoint URI (required when paimon.catalog=rest). */
+  public static final String PAIMON_REST_URI = "paimon.rest.uri";
+  /** Optional warehouse for REST catalog. */
+  public static final String PAIMON_REST_WAREHOUSE = "paimon.rest.warehouse";
 
   private static final HiveConf hiveConf_ = new HiveConf();
   public static Catalog catalog_ = null;
@@ -252,10 +257,21 @@ public class PaimonUtil {
 
   /**
    * Returns the corresponding paimon catalog implementation.
-   * TODO:
    */
   public static Catalog getPaimonCatalog(TPaimonCatalog catalog, boolean isExternal,
       String warehouse_location) throws ImpalaRuntimeException {
+    return getPaimonCatalog(catalog, isExternal, warehouse_location, null);
+  }
+
+  /**
+   * Returns the corresponding paimon catalog implementation. For
+   * {@link TPaimonCatalog#REST_CATALOG}, {@code props} must contain
+   * {@link #PAIMON_REST_URI} (and may contain {@link #PAIMON_REST_WAREHOUSE} and other
+   * {@code paimon.rest.*} options forwarded to the REST client).
+   */
+  public static Catalog getPaimonCatalog(TPaimonCatalog catalog, boolean isExternal,
+      String warehouse_location, Map<String, String> props)
+      throws ImpalaRuntimeException {
     switch (catalog) {
       case HADOOP_CATALOG: {
         Preconditions.checkNotNull(
@@ -285,8 +301,48 @@ public class PaimonUtil {
           throw new ImpalaRuntimeException("failed to create hive catalog : ", ex);
         }
       }
+      case REST_CATALOG: {
+        try {
+          return createRestCatalog(props);
+        } catch (ImpalaRuntimeException e) {
+          throw e;
+        } catch (Exception ex) {
+          throw new ImpalaRuntimeException("failed to create REST catalog: ", ex);
+        }
+      }
       default: throw new ImpalaRuntimeException("Unexpected catalog type: " + catalog);
     }
+  }
+
+  /**
+   * Opens a Paimon {@code RESTCatalog} from Impala table properties.
+   */
+  public static Catalog createRestCatalog(Map<String, String> props)
+      throws ImpalaRuntimeException {
+    if (props == null || !props.containsKey(PAIMON_REST_URI)
+        || props.get(PAIMON_REST_URI) == null
+        || props.get(PAIMON_REST_URI).isEmpty()) {
+      throw new ImpalaRuntimeException(
+          PAIMON_REST_URI + " is required when paimon.catalog=rest");
+    }
+    Options catalogOptions = new Options();
+    catalogOptions.set(CatalogOptions.METASTORE, REST_CATALOG);
+    catalogOptions.set(CatalogOptions.URI, props.get(PAIMON_REST_URI));
+    String warehouse = props.get(PAIMON_REST_WAREHOUSE);
+    if (warehouse != null && !warehouse.isEmpty()) {
+      catalogOptions.set(CatalogOptions.WAREHOUSE, warehouse);
+    }
+    // Forward remaining paimon.rest.* keys (strip prefix) for tokens / auth.
+    final String restPrefix = "paimon.rest.";
+    for (Map.Entry<String, String> e : props.entrySet()) {
+      String key = e.getKey();
+      if (key == null || !key.startsWith(restPrefix)) continue;
+      String restKey = key.substring(restPrefix.length());
+      if ("uri".equals(restKey) || "warehouse".equals(restKey)) continue;
+      if (e.getValue() != null) catalogOptions.set(restKey, e.getValue());
+    }
+    CatalogContext context = CatalogContext.create(catalogOptions);
+    return CatalogFactory.createCatalog(context);
   }
 
   /**
@@ -746,17 +802,23 @@ public class PaimonUtil {
   }
 
   /**
-   * Get Paimon table catalog type string
-   * use HiveCatalog as default
+   * Get Paimon table catalog type string. Null / {@code hive} → Hive catalog;
+   * {@code hadoop} → Hadoop catalog; {@code rest} → REST catalog. Any other
+   * value throws.
    */
   public static TPaimonCatalog getTPaimonCatalog(String catalog) {
-    if ("hadoop".equalsIgnoreCase(catalog)) {
-      return TPaimonCatalog.HADOOP_CATALOG;
-    } else if (HIVE_CATALOG.equalsIgnoreCase(catalog) || catalog == null) {
-      return TPaimonCatalog.HIVE_CATALOG;
-    } else {
+    if (catalog == null || HIVE_CATALOG.equalsIgnoreCase(catalog)) {
       return TPaimonCatalog.HIVE_CATALOG;
     }
+    if ("hadoop".equalsIgnoreCase(catalog)) {
+      return TPaimonCatalog.HADOOP_CATALOG;
+    }
+    if (REST_CATALOG.equalsIgnoreCase(catalog)) {
+      return TPaimonCatalog.REST_CATALOG;
+    }
+    throw new IllegalArgumentException(
+        "Unknown paimon.catalog value '" + catalog
+            + "'; expected hive, hadoop, or rest");
   }
 
   /**
