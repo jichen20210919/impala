@@ -226,8 +226,11 @@ public class PaimonUtil {
     int pos = 0;
     for (DataField dataField : schema.getFields()) {
       Type colType = PaimonImpalaTypeUtils.toImpalaType(dataField.type());
+      String unsupported =
+          colType.isInvalid() ? dataField.type().asSQLString() : null;
       ret.add(new PaimonColumn(dataField.name().toLowerCase(), colType,
-          dataField.description(), pos++, dataField.id(), dataField.type().isNullable()));
+          dataField.description(), pos++, dataField.id(), dataField.type().isNullable(),
+          unsupported));
     }
     return ret;
   }

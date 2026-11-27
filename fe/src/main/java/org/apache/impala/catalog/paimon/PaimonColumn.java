@@ -32,12 +32,20 @@ public class PaimonColumn extends Column {
   private final int fieldId_;
   // False for required Paimon field, true for optional Paimon field
   private final boolean isNullable_;
+  // Non-null when Impala has no mapping for the Paimon type (Type.INVALID).
+  private final String unsupportedPaimonType_;
 
   public PaimonColumn(String name, Type type, String comment, int position, int fieldId,
       boolean isNullable) {
+    this(name, type, comment, position, fieldId, isNullable, null);
+  }
+
+  public PaimonColumn(String name, Type type, String comment, int position, int fieldId,
+      boolean isNullable, String unsupportedPaimonType) {
     super(name.toLowerCase(), type, comment, position);
     fieldId_ = fieldId;
     isNullable_ = isNullable;
+    unsupportedPaimonType_ = unsupportedPaimonType;
   }
 
   public PaimonColumn(String name, Type type, String comment, int position, int fieldId) {
@@ -45,6 +53,14 @@ public class PaimonColumn extends Column {
   }
 
   public int getFieldId() { return fieldId_; }
+
+  /**
+   * True when the Paimon field type could not be mapped; the Impala type is
+   * {@link Type#INVALID} and queries must not reference this column.
+   */
+  public boolean isUnsupportedType() { return unsupportedPaimonType_ != null; }
+
+  public String getUnsupportedPaimonType() { return unsupportedPaimonType_; }
 
   @Override
   public boolean isNullable() { return isNullable_; }

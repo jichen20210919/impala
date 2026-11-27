@@ -128,7 +128,8 @@ public class PaimonScanRouterTest {
   }
 
   @Test
-  public void testTimeOnPkJni() throws Exception {
+  public void testTimeColumnJni() throws Exception {
+    // TIME maps to STRING; native TIME materialization is not wired.
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT().notNull())
         .column("t", DataTypes.TIME())
@@ -136,17 +137,35 @@ public class PaimonScanRouterTest {
         .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
         .option(CoreOptions.BUCKET.key(), "1")
         .build();
-    assertEquals("type:time-on-pk", route(schema));
+    assertEquals("type:time", route(schema));
   }
 
   @Test
-  public void testAppendTimeNative() throws Exception {
+  public void testAppendTimeJni() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("t", DataTypes.TIME())
         .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
         .build();
-    assertNull(route(schema));
+    assertEquals("type:time", route(schema));
+  }
+
+  @Test
+  public void testVariantAndBlobJni() throws Exception {
+    Schema variantSchema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.VARIANT())
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .build();
+    assertEquals("type:variant", route(variantSchema));
+    Schema blobSchema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("b", DataTypes.BLOB())
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.ROW_TRACKING_ENABLED.key(), "true")
+        .option(CoreOptions.DATA_EVOLUTION_ENABLED.key(), "true")
+        .build();
+    assertEquals("type:blob", route(blobSchema));
   }
 
   @Test

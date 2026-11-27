@@ -30,6 +30,7 @@ import org.apache.impala.catalog.Type;
 import org.apache.paimon.types.ArrayType;
 import org.apache.paimon.types.BigIntType;
 import org.apache.paimon.types.BinaryType;
+import org.apache.paimon.types.BlobType;
 import org.apache.paimon.types.BooleanType;
 import org.apache.paimon.types.CharType;
 import org.apache.paimon.types.DataType;
@@ -42,12 +43,16 @@ import org.apache.paimon.types.FloatType;
 import org.apache.paimon.types.IntType;
 import org.apache.paimon.types.LocalZonedTimestampType;
 import org.apache.paimon.types.MapType;
+import org.apache.paimon.types.MultisetType;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.types.SmallIntType;
+import org.apache.paimon.types.TimeType;
 import org.apache.paimon.types.TimestampType;
 import org.apache.paimon.types.TinyIntType;
 import org.apache.paimon.types.VarBinaryType;
 import org.apache.paimon.types.VarCharType;
+import org.apache.paimon.types.VariantType;
+import org.apache.paimon.types.VectorType;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -159,7 +164,41 @@ public class PaimonImpalaTypeUtils {
 
     @Override
     public Type visit(LocalZonedTimestampType localZonedTimestampType) {
-        return Type.TIMESTAMP;
+      return Type.TIMESTAMP;
+    }
+
+    /**
+     * Impala has no TIME type; surface as STRING (same as {@link PaimonHiveTypeUtils}).
+     */
+    @Override
+    public Type visit(TimeType timeType) {
+      return Type.STRING;
+    }
+
+    @Override
+    public Type visit(VariantType variantType) {
+      return Type.VARIANT;
+    }
+
+    @Override
+    public Type visit(BlobType blobType) {
+      return Type.BINARY;
+    }
+
+    @Override
+    public Type visit(VectorType vectorType) {
+      return new org.apache.impala.catalog.ArrayType(
+          vectorType.getElementType().accept(this));
+    }
+
+    /**
+     * Multiset&lt;T&gt; is represented as MAP&lt;T, INT&gt; (element → count), matching
+     * {@link PaimonHiveTypeUtils}.
+     */
+    @Override
+    public Type visit(MultisetType multisetType) {
+      return new org.apache.impala.catalog.MapType(
+          multisetType.getElementType().accept(this), Type.INT);
     }
 
     @Override
@@ -188,9 +227,13 @@ public class PaimonImpalaTypeUtils {
       return new StructType(structFields);
     }
 
+    /**
+     * Unknown Paimon types (e.g. GEOMETRY) become {@link Type#INVALID} so the table
+     * still loads; analysis rejects the column only when a query references it.
+     */
     @Override
     protected Type defaultMethod(org.apache.paimon.types.DataType dataType) {
-      throw new UnsupportedOperationException("Unsupported type: " + dataType);
+      return Type.INVALID;
     }
   }
 

@@ -29,6 +29,7 @@ import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.types.ArrayType;
+import org.apache.paimon.types.BlobType;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.LocalZonedTimestampType;
@@ -36,6 +37,7 @@ import org.apache.paimon.types.MapType;
 import org.apache.paimon.types.MultisetType;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.types.TimeType;
+import org.apache.paimon.types.VariantType;
 import org.apache.paimon.types.VectorType;
 
 import java.util.Collections;
@@ -181,7 +183,8 @@ public final class PaimonScanRouter {
       DataType type, boolean primaryKey, String fileFormat) {
     if (type == null) return null;
     if (type instanceof TimeType) {
-      return primaryKey ? "type:time-on-pk" : null;
+      // Mapped to STRING in Impala; native TIME materialization is not wired.
+      return "type:time";
     }
     if (type instanceof LocalZonedTimestampType) {
       // Lance is the only format called out as native for TIMESTAMP_LTZ. This
@@ -192,6 +195,8 @@ public final class PaimonScanRouter {
       return null;
     }
     if (type instanceof VectorType) return "type:vector";
+    if (type instanceof VariantType) return "type:variant";
+    if (type instanceof BlobType) return "type:blob";
     if (type instanceof ArrayType) {
       return typeReason(((ArrayType) type).getElementType(), primaryKey, fileFormat);
     }

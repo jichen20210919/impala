@@ -24,27 +24,34 @@ import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.JniUtil;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
+import org.apache.impala.planner.paimon.PaimonSearchSpec;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TPaimonJniScanParam;
 import org.apache.impala.thrift.TPaimonTopN;
 import org.apache.paimon.arrow.vector.ArrowCStruct;
+import org.apache.paimon.data.GenericRow;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.predicate.FieldRef;
 import org.apache.paimon.predicate.SortValue;
 import org.apache.paimon.predicate.TopN;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.reader.RecordReaderIterator;
+import org.apache.paimon.reader.ScoreRecordIterator;
+import org.apache.paimon.reader.ScoreRecordReader;
 import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.DataTypes;
 import org.apache.paimon.types.RowType;
+import org.apache.paimon.utils.CloseableIterator;
 import org.apache.thrift.protocol.TBinaryProtocol;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
@@ -67,12 +74,14 @@ public class PaimonJniScanner implements AutoCloseable {
   private List<PaimonSplit> splits_ = null;
   // Read filters sent once per scan fragment.
   private PaimonJniReadFilter readFilters_;
-  // Paimon schema after projection.
+  // Paimon schema after projection (includes synthetic search-score when requested).
   private RowType projectedSchema_;
+  // Schema passed to ReadBuilder.withReadType (excludes synthetic search-score).
+  private RowType readSchema_;
   // Whether the batches start with the row kind of each row.
   private boolean readRowKind_ = false;
   // Paimon data record iterator for the current split.
-  private RecordReaderIterator<InternalRow> iterator_;
+  private CloseableIterator<InternalRow> iterator_;
   // Index of the PaimonSplit that is currently being read.
   private int currentSplitIndex_ = 0;
   // batch size;
@@ -90,6 +99,13 @@ public class PaimonJniScanner implements AutoCloseable {
   private int limit_ = -1;
   // TopN from FE ORDER BY ... LIMIT pushdown. Null when unset.
   private TopN topN_ = null;
+  // True when projection includes __paimon_search_score; rows are rewritten with
+  // ScoreRecordIterator.returnedScore() before Arrow conversion.
+  private boolean emitSearchScore_ = false;
+  // Index of the search-score column in projectedSchema_, or -1.
+  private int searchScoreProjectionIndex_ = -1;
+  // Last score from a ScoringRowIterator, when emitSearchScore_ is true.
+  private float lastSearchScore_ = 0.0f;
 
   /**
    * Constructor for PaimonJniScanner, will be called in Open
@@ -115,17 +131,44 @@ public class PaimonJniScanner implements AutoCloseable {
     // projection field ids
     int[] projectionFieldIds =
         paimonJniScanParam.getProjection().stream().mapToInt(Integer::intValue).toArray();
+    emitSearchScore_ = paimonJniScanParam.isEmit_search_score()
+        || Arrays.stream(projectionFieldIds)
+               .anyMatch(id -> id == PaimonSearchSpec.SEARCH_SCORE_FIELD_ID);
     // projected fields and schema. The row tracking fields _ROW_ID and _SEQUENCE_NUMBER
-    // are not part of the table's row type.
+    // are not part of the table's row type. The search-score sentinel is synthetic.
     final RowType tableRowType = table_.rowType();
+    boolean needsRowTracking = false;
+    for (int id : projectionFieldIds) {
+      if (id == PaimonSearchSpec.SEARCH_SCORE_FIELD_ID) continue;
+      if (!tableRowType.containsField(id)) {
+        needsRowTracking = true;
+        break;
+      }
+    }
     final RowType readRowType =
-        Arrays.stream(projectionFieldIds).allMatch(tableRowType::containsField) ?
-        tableRowType : SpecialFields.rowTypeWithRowTracking(tableRowType);
-    DataField[] projectedFields =
-        Arrays.stream(projectionFieldIds)
-            .mapToObj(readRowType::getField)
-            .toArray(DataField[] ::new);
+        needsRowTracking ? SpecialFields.rowTypeWithRowTracking(tableRowType) :
+                           tableRowType;
+    DataField[] projectedFields = new DataField[projectionFieldIds.length];
+    for (int i = 0; i < projectionFieldIds.length; i++) {
+      int id = projectionFieldIds[i];
+      if (id == PaimonSearchSpec.SEARCH_SCORE_FIELD_ID) {
+        projectedFields[i] = new DataField(PaimonSearchSpec.SEARCH_SCORE_FIELD_ID,
+            PaimonSearchSpec.SEARCH_SCORE_COLUMN, DataTypes.FLOAT().notNull());
+        searchScoreProjectionIndex_ = i;
+      } else {
+        projectedFields[i] = readRowType.getField(id);
+      }
+    }
     projectedSchema_ = RowType.of(projectedFields);
+    if (searchScoreProjectionIndex_ >= 0) {
+      List<DataField> readFields = Lists.newArrayList();
+      for (int i = 0; i < projectedFields.length; i++) {
+        if (i != searchScoreProjectionIndex_) readFields.add(projectedFields[i]);
+      }
+      readSchema_ = new RowType(readFields);
+    } else {
+      readSchema_ = projectedSchema_;
+    }
     if (paimonJniScanParam.isSetPaimon_read_filters()) {
       readFilters_ = PaimonJniReadFilter.deserialize(
           paimonJniScanParam.getPaimon_read_filters());
@@ -206,7 +249,7 @@ public class PaimonJniScanner implements AutoCloseable {
         if (iterator_ == null) break;
       }
       while (rows < batchSize_ && iterator_.hasNext()) {
-        InternalRow row = iterator_.next();
+        InternalRow row = maybeAugmentWithSearchScore(iterator_.next());
         if (!writer_.write(row)) {
           // Overflow with rows already in the batch; pending is stashed for next call.
           return flushBatch(address, rows);
@@ -232,6 +275,34 @@ public class PaimonJniScanner implements AutoCloseable {
     return rows;
   }
 
+  private InternalRow maybeAugmentWithSearchScore(InternalRow row) {
+    if (!emitSearchScore_ || searchScoreProjectionIndex_ < 0) return row;
+    if (iterator_ instanceof ScoringRowIterator) {
+      lastSearchScore_ = ((ScoringRowIterator) iterator_).lastScore();
+    }
+    int arity = projectedSchema_.getFieldCount();
+    // Fast path: score is appended after the read schema fields.
+    if (searchScoreProjectionIndex_ == readSchema_.getFieldCount()
+        && arity == readSchema_.getFieldCount() + 1) {
+      return org.apache.paimon.data.JoinedRow.join(
+          row, GenericRow.of(Float.valueOf(lastSearchScore_)));
+    }
+    GenericRow out = new GenericRow(arity);
+    int src = 0;
+    for (int i = 0; i < arity; i++) {
+      if (i == searchScoreProjectionIndex_) {
+        out.setField(i, lastSearchScore_);
+      } else {
+        DataField field = readSchema_.getFields().get(src);
+        InternalRow.FieldGetter getter =
+            InternalRow.createFieldGetter(field.type(), src);
+        out.setField(i, getter.getFieldOrNull(row));
+        src++;
+      }
+    }
+    return out;
+  }
+
   private void advanceToNextSplitReader() {
     PaimonUtil.closeQuitely(iterator_);
     iterator_ = null;
@@ -244,7 +315,7 @@ public class PaimonJniScanner implements AutoCloseable {
 
   protected void initReader(int splitIndex) {
     try {
-      ReadBuilder readBuilder = table_.newReadBuilder().withReadType(projectedSchema_);
+      ReadBuilder readBuilder = table_.newReadBuilder().withReadType(readSchema_);
       // Data filters stay in logical-row index space. Paimon projects them onto
       // the read schema. Remapping them here filters the wrong column.
       readFilters_.applyTo(table_, readBuilder);
@@ -258,7 +329,13 @@ public class PaimonJniScanner implements AutoCloseable {
           splits_.get(splitIndex).getSplit().stream()
               .collect(Collectors.toList());
       RecordReader<InternalRow> reader = readBuilder.newRead().createReader(splits);
-      iterator_ = new RecordReaderIterator<>(reader);
+      if (emitSearchScore_ && reader instanceof ScoreRecordReader) {
+        @SuppressWarnings("unchecked")
+        ScoreRecordReader<InternalRow> scored = (ScoreRecordReader<InternalRow>) reader;
+        iterator_ = new ScoringRowIterator(scored);
+      } else {
+        iterator_ = new RecordReaderIterator<>(reader);
+      }
       String pushdown = topN_ != null ? " with topn " + topN_ :
           (limit_ >= 0 ? " with limit " + limit_ : "");
       LOG.info(String.format(
@@ -267,6 +344,70 @@ public class PaimonJniScanner implements AutoCloseable {
     } catch (Exception ex) {
       throw new RuntimeException(
           "failed to init reader for " + table_.fullName(), ex);
+    }
+  }
+
+  /**
+   * Iterates a {@link ScoreRecordReader}, tracking {@link ScoreRecordIterator#returnedScore()}
+   * for each row so the scanner can materialize {@code __paimon_search_score}.
+   */
+  private static final class ScoringRowIterator
+      implements CloseableIterator<InternalRow> {
+    private final ScoreRecordReader<InternalRow> reader_;
+    private ScoreRecordIterator<InternalRow> batch_;
+    private InternalRow next_;
+    private float lastScore_;
+    private boolean finished_;
+
+    ScoringRowIterator(ScoreRecordReader<InternalRow> reader) {
+      reader_ = reader;
+    }
+
+    float lastScore() { return lastScore_; }
+
+    @Override
+    public boolean hasNext() {
+      if (finished_) return false;
+      if (next_ != null) return true;
+      try {
+        while (true) {
+          if (batch_ == null) {
+            batch_ = reader_.readBatch();
+            if (batch_ == null) {
+              finished_ = true;
+              return false;
+            }
+          }
+          InternalRow row = batch_.next();
+          if (row == null) {
+            batch_.releaseBatch();
+            batch_ = null;
+            continue;
+          }
+          next_ = row;
+          lastScore_ = batch_.returnedScore();
+          return true;
+        }
+      } catch (IOException e) {
+        throw new RuntimeException("failed reading scored Paimon batch", e);
+      }
+    }
+
+    @Override
+    public InternalRow next() {
+      if (!hasNext()) throw new java.util.NoSuchElementException();
+      InternalRow row = next_;
+      next_ = null;
+      return row;
+    }
+
+    @Override
+    public void close() throws Exception {
+      if (batch_ != null) {
+        batch_.releaseBatch();
+        batch_ = null;
+      }
+      reader_.close();
     }
   }
 

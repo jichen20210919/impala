@@ -666,22 +666,31 @@ public class PaimonScanNode extends ScanNode {
   private void computeScanRangeLocations(Analyzer analyzer)
       throws ImpalaRuntimeException {
     scanRangeSpecs_ = new TScanRangeSpec();
-    ReadBuilder readBuilder = paimonApiTable_.newReadBuilder();
-    getEffectiveReadFilters().applyTo(paimonApiTable_, readBuilder);
     limitPushed_ = false;
     pushedLimit_ = -1;
-    if (pushedTopN_ != null) {
-      // withTopN prunes splits by file stats and is also applied by the JNI reader.
-      readBuilder.withTopN(pushedTopN_);
-    } else if (canPushLimitToPaimon()) {
-      // withLimit trims the split list during planning and is also applied by the
-      // JNI reader. Native scanners stop early using pushed_limit on the thrift node.
-      readBuilder.withLimit((int) getLimit());
-      limitPushed_ = true;
-      pushedLimit_ = getLimit();
+    if (table_ instanceof org.apache.impala.catalog.paimon.PaimonSearchTable) {
+      // Vector / full-text search TVF: plan scored IndexedSplits via Paimon search
+      // builders. Scored splits force the JNI path in PaimonScanRouter.
+      org.apache.impala.planner.paimon.PaimonSearchSpec searchSpec =
+          ((org.apache.impala.catalog.paimon.PaimonSearchTable) table_).getSearchSpec();
+      splits_ = org.apache.impala.planner.paimon.PaimonSearchPlanner.planSearchSplits(
+          paimonApiTable_, searchSpec);
+    } else {
+      ReadBuilder readBuilder = paimonApiTable_.newReadBuilder();
+      getEffectiveReadFilters().applyTo(paimonApiTable_, readBuilder);
+      if (pushedTopN_ != null) {
+        // withTopN prunes splits by file stats and is also applied by the JNI reader.
+        readBuilder.withTopN(pushedTopN_);
+      } else if (canPushLimitToPaimon()) {
+        // withLimit trims the split list during planning and is also applied by the
+        // JNI reader. Native scanners stop early using pushed_limit on the thrift node.
+        readBuilder.withLimit((int) getLimit());
+        limitPushed_ = true;
+        pushedLimit_ = getLimit();
+      }
+      // Plan splits in 'Coordinator'.
+      splits_ = readBuilder.newScan().plan().splits();
     }
-    // Plan splits in 'Coordinator'.
-    splits_ = readBuilder.newScan().plan().splits();
 
     if (splits_.size() <= 0) {
       LOG.info("no paimon data available");

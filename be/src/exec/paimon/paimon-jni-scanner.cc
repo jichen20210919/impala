@@ -212,6 +212,16 @@ Status PaimonJniScanner::Prepare(RuntimeState * state) {
       arrow_batch_mem_tracker_->GetLowestLimit(MemLimit::HARD));
   paimon_jni_scan_param_.__set_batch_size(state->batch_size());
   paimon_jni_scan_param_.__set_fragment_id(state->fragment_instance_id());
+  // Sentinel field id for __paimon_search_score (see PaimonSearchSpec in FE).
+  static const int32_t PAIMON_SEARCH_SCORE_FIELD_ID = -999;
+  bool emit_search_score = false;
+  for (int32_t field_id : project_field_ids_) {
+    if (field_id == PAIMON_SEARCH_SCORE_FIELD_ID) {
+      emit_search_score = true;
+      break;
+    }
+  }
+  paimon_jni_scan_param_.__set_emit_search_score(emit_search_score);
   if (paimon_scan_node.__isset.pushed_limit) {
     paimon_jni_scan_param_.__set_limit(paimon_scan_node.pushed_limit);
   }
