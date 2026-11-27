@@ -18,7 +18,6 @@
 package org.apache.impala.catalog.paimon;
 
 import com.google.common.base.Preconditions;
-import com.google.common.collect.ImmutableSet;
 
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.TableName;
@@ -33,7 +32,6 @@ import org.apache.paimon.table.system.SystemTableLoader;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -46,10 +44,10 @@ public class PaimonMetaTable extends SchemaAwareForwardingFePaimonTable
   // The row_tracking system table, which only exists for tables with row tracking
   // enabled.
   private static final String ROW_TRACKING_META_TABLE = "row_tracking";
-  // System tables that cannot be queried: 'ro' is a data view rather than metadata, and
-  // 'binlog' only has array columns.
-  private static final Set<String> UNSUPPORTED_META_TABLES =
-      ImmutableSet.of("ro", "binlog");
+  // Read-optimized data view of a primary-key table. Eligible for the native scanner.
+  public static final String RO_META_TABLE = "ro";
+  // Changelog / binlog system table. Always read with JNI; may contain ARRAY columns.
+  public static final String BINLOG_META_TABLE = "binlog";
 
   private final String metaTableName_;
   private final Table table_;
@@ -129,9 +127,14 @@ public class PaimonMetaTable extends SchemaAwareForwardingFePaimonTable
   }
 
   private static boolean isSupportedMetaTableName(String name) {
-    return SystemTableLoader.SYSTEM_TABLES.contains(name)
-        && !UNSUPPORTED_META_TABLES.contains(name);
+    return SystemTableLoader.SYSTEM_TABLES.contains(name);
   }
+
+  /** True when this metadata table is the read-optimized data view. */
+  public boolean isReadOptimized() { return RO_META_TABLE.equals(metaTableName_); }
+
+  /** True when this metadata table is the binlog / changelog view. */
+  public boolean isBinlog() { return BINLOG_META_TABLE.equals(metaTableName_); }
 
   /**
    * Returns true if the path could refer to a Paimon metadata table in a syntactically

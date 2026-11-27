@@ -5283,6 +5283,15 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void testPaimonRoAndBinlogMetaTables() throws ImpalaException {
+    TableName pk = new TableName("functional_parquet", "paimon_pk_mor");
+    // Read-optimized view is available for primary-key tables.
+    TblsAnalyzeOk("select * from $TBL.ro", pk);
+    // Binlog is listed and loadable as a metadata table path.
+    TblsAnalyzeOk("select * from $TBL.binlog", pk);
+  }
+
+  @Test
   public void testPaimonIncrementalRead() throws ImpalaException {
     TableName paimonT = new TableName("functional_parquet", "paimon_pk_changelog");
     TableName evolvedT = new TableName("functional_parquet", "paimon_schema_evolution");

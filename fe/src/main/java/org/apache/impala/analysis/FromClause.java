@@ -176,8 +176,13 @@ public class FromClause extends StmtNode implements Iterable<TableRef> {
           "clause is not supported for Iceberg Metadata tables.");
     }
     if (tblRef.getDesc().getPath().getRootTable() instanceof PaimonMetaTable) {
-      throw new AnalysisException("Querying collection types (ARRAY/MAP) in FROM " +
-          "clause is not supported for Paimon Metadata tables.");
+      PaimonMetaTable meta =
+          (PaimonMetaTable) tblRef.getDesc().getPath().getRootTable();
+      // Binlog exposes array columns that must be unnested from the FROM clause.
+      if (!meta.isBinlog()) {
+        throw new AnalysisException("Querying collection types (ARRAY/MAP) in FROM "
+            + "clause is not supported for Paimon Metadata tables.");
+      }
     }
   }
 
