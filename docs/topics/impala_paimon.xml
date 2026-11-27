@@ -363,6 +363,12 @@ DROP TABLE test_create_managed_bucket_paimon_table;
         tables without deletion vectors can be answered from file column stats
         without reading data rows (optionally together with
         <codeph>COUNT(*)</codeph>).
+        Runtime filters of type <codeph>MIN_MAX</codeph> and
+        <codeph>IN_LIST</codeph> on partition columns prune Paimon splits
+        before a reader is opened. On fixed-bucket tables,
+        <codeph>IN_LIST</codeph> filters on the single bucket-key column also
+        skip non-matching buckets. Bloom filters remain evaluated on
+        materialized rows.
       </p>
       <p>
         An existing table that has <codeph>ARRAY</codeph>, <codeph>MAP</codeph>,

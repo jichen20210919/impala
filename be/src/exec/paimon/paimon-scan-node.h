@@ -22,13 +22,17 @@
 #include "exec/scan-node.h"
 #include "exec/scratch-tuple-batch.h"
 #include "gen-cpp/PaimonObjects_types.h"
+#include "gen-cpp/control_service.pb.h"
 #include "runtime/descriptors.h"
 
 #include <arrow/record_batch.h>
 #include <memory>
+#include <unordered_set>
+#include <vector>
 
 namespace impala {
 
+class MemPool;
 class ExecNode;
 class RuntimeState;
 class Status;
@@ -97,6 +101,11 @@ class PaimonScanNode : public ScanNode {
 
   int count_star_slot_offset() const { return count_star_slot_offset_; }
 
+  /// Scan ranges that survived runtime-filter split pruning in Open().
+  const std::vector<const ScanRangeParamsPB*>& surviving_scan_ranges() const {
+    return surviving_scan_ranges_;
+  }
+
  protected:
   /// The TupleId and TupleDescriptor of the tuple that this scan node will populate.
   const TupleId tuple_id_;
@@ -127,6 +136,24 @@ class PaimonScanNode : public ScanNode {
   /// Writes a thrift column value into 'tuple' at 'slot_desc'.
   Status WriteMinMaxSlot(
       Tuple* tuple, const SlotDescriptor* slot_desc, const TColumnValue& value);
+
+  /// Writes a partition column value into 'tuple' at 'slot_desc', copying strings into
+  /// 'pool'.
+  Status WritePartitionColumnSlot(Tuple* tuple, const SlotDescriptor* slot_desc,
+      const TColumnValue& value, MemPool* pool);
+
+  /// Drops scan ranges rejected by partition- or bucket-bound runtime filters.
+  Status PruneSurvivingScanRanges(RuntimeState* state);
+
+  /// Computes the bucket ids allowed by bucket-bound IN_LIST runtime filters.
+  Status ComputeAllowedBuckets(std::unordered_set<int32_t>* allowed_buckets,
+      bool* bucket_prune_active);
+
+  /// Returns false if partition-bound runtime filters reject 'split'.
+  bool PartitionPassesRuntimeFilters(const TPaimonSplit& split, MemPool* pool);
+
+  /// Returns false if bucket pruning is active and 'bucket_id' is not allowed.
+  bool BucketPassesRuntimeFilters(int32_t bucket_id) const;
   /// Scanner that produces Arrow batches, either through JNI or paimon-cpp.
   std::shared_ptr<PaimonScannerBase> scanner_;
 
@@ -174,8 +201,17 @@ class PaimonScanNode : public ScanNode {
   /// GetNext() returns eos directly.
   bool splits_empty_;
 
+  /// Assigned ranges that survived runtime-filter split pruning.
+  std::vector<const ScanRangeParamsPB*> surviving_scan_ranges_;
+
+  /// Bucket ids allowed by bucket-key IN_LIST filters; used when bucket_prune_active_.
+  std::unordered_set<int32_t> allowed_buckets_;
+  bool bucket_prune_active_ = false;
+
   /// True after GetNextWithCountStarOptimization() has emitted its single row.
   bool count_star_done_ = false;
+
+  RuntimeProfile::Counter* splits_skipped_by_rf_counter_ = nullptr;
 
   /// Profile counter for the BIGINT returned by the count(*) optimization.
   RuntimeProfile::Counter* count_star_rows_counter_ = nullptr;

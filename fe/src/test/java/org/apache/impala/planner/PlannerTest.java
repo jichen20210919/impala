@@ -1900,6 +1900,33 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks MIN_MAX and BLOOM runtime filters on Paimon partition vs data columns.
+   */
+  @Test
+  public void testPaimonRuntimeFilters() {
+    TQueryOptions options = defaultQueryOptions();
+    options.setExplain_level(TExplainLevel.EXTENDED);
+    options.setRuntime_filter_mode(TRuntimeFilterMode.GLOBAL);
+    options.unsetEnabled_runtime_filter_types();
+    options.addToEnabled_runtime_filter_types(TRuntimeFilterType.MIN_MAX);
+    options.addToEnabled_runtime_filter_types(TRuntimeFilterType.BLOOM);
+    runPlannerTestFile("paimon-runtime-filters", "functional_parquet", options);
+  }
+
+  /**
+   * Checks IN_LIST runtime filters on Paimon partition and fixed-bucket keys.
+   */
+  @Test
+  public void testPaimonRuntimeFiltersInList() {
+    TQueryOptions options = defaultQueryOptions();
+    options.setExplain_level(TExplainLevel.EXTENDED);
+    options.setRuntime_filter_mode(TRuntimeFilterMode.GLOBAL);
+    options.unsetEnabled_runtime_filter_types();
+    options.addToEnabled_runtime_filter_types(TRuntimeFilterType.IN_LIST);
+    runPlannerTestFile("paimon-runtime-filters-in-list", "functional_parquet", options);
+  }
+
+  /**
    * Checks paimon scans of the changes between two snapshots with
    * FOR SYSTEM_VERSION BETWEEN.
    */

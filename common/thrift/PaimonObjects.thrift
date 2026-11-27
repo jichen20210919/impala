@@ -180,6 +180,19 @@ struct TPaimonScanNode {
   11: optional bool topn_pushed
   // TopN parameters for the JNI reader when topn_pushed is set.
   12: optional TPaimonTopN topn
+  // Fixed-bucket count when CoreOptions.bucket() > 0. Unset otherwise.
+  13: optional i32 fixed_bucket_count
+  // Field indexes (in the table row type) of the bucket-key columns, in order.
+  // Set together with fixed_bucket_count.
+  14: optional list<i32> bucket_key_field_indexes
+  // Java-serialized Paimon Table, set with fixed_bucket_count so the backend can
+  // map IN_LIST values to bucket ids (native path has no table object otherwise).
+  15: optional binary paimon_table_obj_for_bucket_rf
+}
+
+// Wrapper so the backend can pass IN_LIST values to the Java bucket pruner.
+struct TPaimonColumnValueList {
+  1: required list<Data.TColumnValue> values
 }
 
 // Jni scan open param thrift object.
@@ -233,4 +246,9 @@ struct TPaimonSplit {
   // Exact merged row count for this scan range when count_star_metadata is set.
   // Sum of DataSplit.mergedRowCount() for every split in this range.
   4: optional i64 merged_row_count
+  // Clustering-column values in table clustering order. Unset for non-DataSplit
+  // or unpartitioned tables. Used for runtime partition pruning.
+  5: optional list<Data.TColumnValue> partition_values
+  // DataSplit.bucket(); unset when unknown / non-DataSplit.
+  6: optional i32 bucket_id
 }

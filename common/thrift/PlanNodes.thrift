@@ -137,6 +137,10 @@ struct TRuntimeFilterTargetDesc {
   // Indicates if the column is actually stored in the data files (unlike partition
   // columns in regular Hive tables)
   11: optional bool is_column_in_data_file
+
+  // True when the target is exactly the Paimon fixed-bucket key column set. Used for
+  // IN_LIST runtime filters that prune splits by DataSplit.bucket().
+  12: optional bool is_bound_by_paimon_bucket_keys
 }
 
 enum TRuntimeFilterType {

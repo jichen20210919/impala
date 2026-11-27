@@ -1,0 +1,92 @@
+# Partition-column MIN_MAX runtime filter is assigned to the Paimon scan.
+select count(*) from functional_parquet.paimon_partitioned a
+join functional.alltypestiny b on a.userid = b.id
+where b.id between 1 and 2;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+F00:PLAN FRAGMENT [UNPARTITIONED] hosts=1 instances=1
+|  Per-Host Resources: mem-estimate=50.95MB mem-reservation=2.95MB thread-reservation=2 runtime-filters-memory=1.00MB
+PLAN-ROOT SINK
+|  output exprs: count(*)
+|  mem-estimate=0B mem-reservation=0B thread-reservation=0
+|
+03:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  mem-estimate=16.00KB mem-reservation=0B spill-buffer=2.00MB thread-reservation=0
+|  tuple-ids=2 row-size=8B cardinality=1
+|  in pipelines: 03(GETNEXT), 00(OPEN)
+|
+02:HASH JOIN [INNER JOIN]
+|  hash predicates: a.userid = b.id
+|  fk/pk conjuncts: a.userid = b.id
+|  runtime filters: RF000[bloom] <- b.id, RF001[min_max] <- b.id
+|  mem-estimate=1.94MB mem-reservation=1.94MB spill-buffer=64.00KB thread-reservation=0
+|  tuple-ids=0,1 row-size=8B cardinality=37
+|  in pipelines: 00(GETNEXT), 01(OPEN)
+|
+|--01:SCAN HDFS [functional.alltypestiny b]
+|     HDFS partitions=4/4 files=4 size=460B
+|     predicates: b.id <= CAST(2 AS INT), b.id >= CAST(1 AS INT)
+|     stored statistics:
+|       table: rows=8 size=460B
+|       partitions: 4/4 rows=8
+|       columns: all
+|     extrapolated-rows=disabled max-scan-range-rows=2
+|     mem-estimate=48.00MB mem-reservation=8.00KB thread-reservation=1
+|     tuple-ids=1 row-size=4B cardinality=1
+|     in pipelines: 01(GETNEXT)
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned a]
+   scan type: native
+   paimon predicates: a.userid <= CAST(2 AS INT), a.userid >= CAST(1 AS INT)
+   paimon partition predicates: a.userid <= CAST(2 AS INT), a.userid >= CAST(1 AS INT)
+   runtime filters: RF000[bloom] -> a.userid, RF001[min_max] -> a.userid
+   mem-estimate=16.00KB mem-reservation=0B thread-reservation=0
+   tuple-ids=0 row-size=8B cardinality=37(filtered from 182)
+   in pipelines: 00(GETNEXT)
+====
+# Non-partition data column keeps BLOOM only (no MIN_MAX).
+select count(*) from functional_parquet.paimon_partitioned a
+join functional.alltypestiny b on a.movieid = b.id;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
+---- PLAN
+F00:PLAN FRAGMENT [UNPARTITIONED] hosts=1 instances=1
+|  Per-Host Resources: mem-estimate=50.95MB mem-reservation=2.95MB thread-reservation=2 runtime-filters-memory=1.00MB
+PLAN-ROOT SINK
+|  output exprs: count(*)
+|  mem-estimate=0B mem-reservation=0B thread-reservation=0
+|
+03:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  mem-estimate=16.00KB mem-reservation=0B spill-buffer=2.00MB thread-reservation=0
+|  tuple-ids=2 row-size=8B cardinality=1
+|  in pipelines: 03(GETNEXT), 00(OPEN)
+|
+02:HASH JOIN [INNER JOIN]
+|  hash predicates: a.movieid = b.id
+|  fk/pk conjuncts: a.movieid = b.id
+|  runtime filters: RF000[bloom] <- b.id
+|  mem-estimate=1.94MB mem-reservation=1.94MB spill-buffer=64.00KB thread-reservation=0
+|  tuple-ids=0,1 row-size=8B cardinality=10
+|  in pipelines: 00(GETNEXT), 01(OPEN)
+|
+|--01:SCAN HDFS [functional.alltypestiny b]
+|     HDFS partitions=4/4 files=4 size=460B
+|     stored statistics:
+|       table: rows=8 size=460B
+|       partitions: 4/4 rows=8
+|       columns: all
+|     extrapolated-rows=disabled max-scan-range-rows=2
+|     mem-estimate=48.00MB mem-reservation=8.00KB thread-reservation=1
+|     tuple-ids=1 row-size=4B cardinality=8
+|     in pipelines: 01(GETNEXT)
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned a]
+   scan type: native
+   runtime filters: RF000[bloom] -> a.movieid
+   mem-estimate=16.00KB mem-reservation=0B thread-reservation=0
+   tuple-ids=0 row-size=8B cardinality=452
+   in pipelines: 00(GETNEXT)
+====

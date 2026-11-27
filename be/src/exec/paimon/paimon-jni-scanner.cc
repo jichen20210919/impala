@@ -219,11 +219,9 @@ Status PaimonJniScanner::Prepare(RuntimeState * state) {
     paimon_jni_scan_param_.__set_topn(paimon_scan_node.topn);
   }
   std::vector<std::string> scan_range_vector;
-  const google::protobuf::RepeatedPtrField<ScanRangeParamsPB>& scan_range_params =
-      *scan_node_.scan_range_params_;
-  for (const ScanRangeParamsPB& params : scan_range_params) {
-    DCHECK(params.scan_range().has_paimon_split());
-    const std::string& split = params.scan_range().paimon_split();
+  for (const ScanRangeParamsPB* params : scan_node_.surviving_scan_ranges()) {
+    DCHECK(params->scan_range().has_paimon_split());
+    const std::string& split = params->scan_range().paimon_split();
     scan_range_vector.push_back(split);
   }
   paimon_jni_scan_param_.__set_splits(scan_range_vector);

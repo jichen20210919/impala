@@ -692,6 +692,9 @@ public class PaimonScanNode extends ScanNode {
     paimonSplits_ = splits_.stream()
         .map(PaimonSplit::new)
         .collect(Collectors.toList());
+    for (PaimonSplit paimonSplit : paimonSplits_) {
+      paimonSplit.stampRuntimeFilterMetadata(paimonApiTable_);
+    }
 
     for (PaimonSplit paimonSplit : paimonSplits_) {
       List<TScanRangeLocation> locations = new ArrayList<>();
@@ -945,6 +948,17 @@ public class PaimonScanNode extends ScanNode {
     if (pushedTopN_ != null) {
       tPaimonScanNode.setTopn_pushed(true);
       tPaimonScanNode.setTopn(getPushedTopNThrift());
+    }
+    if (PaimonUtil.isFixedBucket(paimonApiTable_)) {
+      List<Integer> bucketKeyIndexes =
+          PaimonUtil.getBucketKeyFieldIndexes(paimonApiTable_);
+      if (!bucketKeyIndexes.isEmpty()) {
+        tPaimonScanNode.setFixed_bucket_count(
+            CoreOptions.fromMap(paimonApiTable_.options()).bucket());
+        tPaimonScanNode.setBucket_key_field_indexes(bucketKeyIndexes);
+        tPaimonScanNode.setPaimon_table_obj_for_bucket_rf(
+            ByteBuffer.wrap(SerializationUtils.serialize(paimonApiTable_)));
+      }
     }
     node.paimon_table_scan_node = tPaimonScanNode;
   }
