@@ -78,6 +78,7 @@ import org.apache.impala.catalog.VirtualTable;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.local.LocalKuduTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonBranchTable;
 import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
@@ -1244,6 +1245,9 @@ public class Analyzer {
       if (table instanceof PaimonMetaTable) {
         return new PaimonMetadataTableRef(tableRef, resolvedPath);
       }
+      if (table instanceof PaimonBranchTable) {
+        return new PaimonBranchTableRef(tableRef, resolvedPath);
+      }
       if (table instanceof FeSystemTable) {
         return new SystemTableRef(tableRef, resolvedPath);
       }
@@ -1636,6 +1640,15 @@ public class Analyzer {
                       + "table.",
                   clause, tbl.getFullName()));
             }
+            if (tbl instanceof PaimonBranchTable) {
+              String clause = timeTravelSpec.getKind()
+                      == TimeTravelSpec.Kind.TIME_BETWEEN ?
+                  "FOR SYSTEM_TIME BETWEEN" :
+                  "FOR SYSTEM_VERSION BETWEEN";
+              throw new AnalysisException(String.format(
+                  "%s clause is not supported for Paimon branch tables: %s",
+                  clause, tbl.getFullName()));
+            }
             timeTravelSpec.analyze(this);
             tbl = new PaimonIncrementalTable((FePaimonTable) tbl, timeTravelSpec);
           } else if (timeTravelSpec != null) {
@@ -1664,7 +1677,8 @@ public class Analyzer {
             }
           }
           int offset = tblNameIdx + (tbl instanceof IcebergMetadataTable
-              || tbl instanceof PaimonMetaTable ? 2 : 1);
+              || tbl instanceof PaimonMetaTable
+              || tbl instanceof PaimonBranchTable ? 2 : 1);
           candidates.add(new Path(tbl, rawPath.subList(offset, rawPath.size())));
         }
       }
@@ -3992,6 +4006,9 @@ public class Analyzer {
     if (PaimonMetaTable.isPaimonMetadataTable(tblName.toPath(), this)) {
       return getPaimonMetadataTable(tblName.toPath());
     }
+    if (PaimonBranchTable.isPaimonBranchTable(tblName.toPath(), this)) {
+      return getPaimonBranchTable(tblName.toPath());
+    }
     FeTable table = globalState_.stmtTableCache.tables.get(tblName);
     if (table == null) {
       if (!mustExist) {
@@ -4084,6 +4101,26 @@ public class Analyzer {
     Preconditions.checkState(catalogTable instanceof FePaimonTable);
     PaimonMetaTable virtualTable =
         new PaimonMetaTable((FePaimonTable) catalogTable, tblRefPath.get(2));
+    getStmtTableCache().tables.put(catalogTableName, catalogTable);
+    getStmtTableCache().tables.put(virtualTableName, virtualTable);
+    return virtualTable;
+  }
+
+  /**
+   * Same as getPaimonMetadataTable() for branch tables referenced as
+   * db.tbl.branch_NAME.
+   */
+  private FeTable getPaimonBranchTable(List<String> tblRefPath)
+      throws AnalysisException {
+    Preconditions.checkArgument(PaimonBranchTable.canBePaimonBranchTable(tblRefPath));
+    TableName catalogTableName = new TableName(tblRefPath.get(0), tblRefPath.get(1));
+    TableName virtualTableName =
+        new TableName(tblRefPath.get(0), tblRefPath.get(1), tblRefPath.get(2));
+    FeTable catalogTable = getStmtTableCache().tables.get(virtualTableName);
+    if (catalogTable instanceof PaimonBranchTable) return catalogTable;
+    Preconditions.checkState(catalogTable instanceof FePaimonTable);
+    PaimonBranchTable virtualTable =
+        new PaimonBranchTable((FePaimonTable) catalogTable, tblRefPath.get(2));
     getStmtTableCache().tables.put(catalogTableName, catalogTable);
     getStmtTableCache().tables.put(virtualTableName, virtualTable);
     return virtualTable;

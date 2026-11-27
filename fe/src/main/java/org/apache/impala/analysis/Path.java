@@ -32,7 +32,9 @@ import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.VariantType;
 import org.apache.impala.catalog.VirtualColumn;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
+import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
 import org.apache.impala.catalog.paimon.FePaimonMetaSupport;
+import org.apache.impala.catalog.paimon.PaimonBranchTable;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.thrift.TVirtualColumnType;
 import org.apache.impala.util.AcidUtils;
@@ -365,7 +367,8 @@ public class Path {
       String tblName = path.get(tblNameIdx);
       String vTblName = null;
       if (IcebergMetadataTable.canBeIcebergMetadataTable(path)
-          || PaimonMetaTable.canBePaimonMetadataTable(path)) {
+          || PaimonMetaTable.canBePaimonMetadataTable(path)
+          || PaimonBranchTable.canBePaimonBranchTable(path)) {
         vTblName = path.get(2);
       }
       result.add(new TableName(dbName, tblName, vTblName));
@@ -480,6 +483,8 @@ public class Path {
         builder.add(((IcebergMetadataTable)rootTable_).getMetadataTableName());
       } else if (rootTable_ instanceof FePaimonMetaSupport) {
         builder.add(((FePaimonMetaSupport) rootTable_).getMetaTableName());
+      } else if (rootTable_ instanceof FePaimonBranchSupport) {
+        builder.add(((PaimonBranchTable) rootTable_).getPathToken());
       }
     }
     builder.addAll(rawPath_);

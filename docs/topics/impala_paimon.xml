@@ -337,7 +337,12 @@ DROP TABLE test_create_managed_bucket_paimon_table;
 SELECT * FROM paimon_tbl FOR SYSTEM_VERSION AS OF 2;
 SELECT * FROM paimon_tbl FOR SYSTEM_VERSION AS OF 'my_tag';
 SELECT * FROM paimon_tbl FOR SYSTEM_TIME AS OF '2024-01-01 00:00:00';
+SELECT * FROM paimon_tbl.branch_feature;
         </codeblock>
+        Branch reads use the three-part name
+        <codeph>db.tbl.branch_</codeph><varname>name</varname> and always use the JNI
+        scanner. The bare name <codeph>branches</codeph> remains the metadata table that
+        lists branch names.
       </p>
       <p>
         Set <codeph>PAIMON_SCAN_TYPE</codeph> to choose the Paimon reader.
