@@ -247,6 +247,8 @@ public class PaimonImpalaExprConverterTest extends FrontendTestBase {
   @Test
   public void testStringPushdown() throws AnalysisException {
     String col = "char_value";
+    // CHAR EQ/IN/range are not pushed: Paimon stores unpadded values while Impala
+    // CHAR comparison pads to the type length.
     checkUnAcceptableExpr(String.format("select * from %s where %s = 'a'", TBL, col));
     checkUnAcceptableExpr(String.format("select * from %s where %s > 'a'", TBL, col));
     checkUnAcceptableExpr(String.format("select * from %s where %s in ('a')", TBL, col));
@@ -479,15 +481,38 @@ public class PaimonImpalaExprConverterTest extends FrontendTestBase {
         "select * from %s where int_value + 1 = 5", TBL));
     checkUnAcceptableExpr(String.format(
         "select * from %s where abs(int_value) = 1", TBL));
-    // Explicit cast on the column side is not pushed.
-    checkUnAcceptableExpr(String.format(
+    // Safe integer widening casts push against storage type.
+    checkAcceptableExpr(String.format(
         "select * from %s where cast(int_value as bigint) = 1", TBL));
-    // A constant-folded BIGINT literal does not match INT storage type.
-    checkUnAcceptableExpr(String.format(
+    checkAcceptableExpr(String.format(
         "select * from %s where int_value = cast(1 as bigint)", TBL));
+    // Cross-family cast is not pushed.
+    checkUnAcceptableExpr(String.format(
+        "select * from %s where cast(int_value as string) = '1'", TBL));
     // A literal out of range of the column type is not pushed.
     checkUnAcceptableExpr(String.format(
         "select * from %s where tiny_value = 200", TBL));
+  }
+
+  /*
+   * Nested struct fields are not pushable: Paimon PredicateBuilder only indexes
+   * top-level fields (same limit as Spark's SparkFilterConverter).
+   */
+  @Test
+  public void testNestedFieldRejection() throws AnalysisException {
+    String nestedTbl = "functional_parquet.paimon_depth5_nested_alltypes";
+    AnalyzesOk(String.format("select * from %s", nestedTbl));
+    String[] dbTable = nestedTbl.split("\\.");
+    FePaimonTable nestedFe = (FePaimonTable) frontend_.getCatalog().getTableNoThrow(
+        dbTable[0], dbTable[1]);
+    SelectStmt selectStmt = analyzeSelect(String.format(
+        "select * from %s where root_row.nested_row.row_of_all.all_primitives.int_value "
+            + "= 1",
+        nestedTbl));
+    Predicate predicate = new ImpalaExprConverter(
+        nestedFe.getPaimonSchema(), selectStmt.getAnalyzer())
+        .convertIgnoreFailure(selectStmt.getWhereClause());
+    Assert.assertNull(predicate);
   }
 
   /*
@@ -1182,8 +1207,7 @@ public class PaimonImpalaExprConverterTest extends FrontendTestBase {
         String.format("select * from %s where %s like 'email%%@domain.com'", TBL, col),
         PREDICATE_OP.STARTS_ENDS_WITH, "email", "@domain.com");
 
-    // CHAR values are space-padded by Impala but may be stored unpadded by paimon,
-    // so like/rlike/regexp predicates on CHAR columns are not pushed down.
+    // LIKE/RLIKE on CHAR stays rejected: padding vs wildcards is unsafe.
     col = "char_value";
     checkUnAcceptableExpr(
         String.format("select * from %s where %s like 'a%%'", TBL, col));

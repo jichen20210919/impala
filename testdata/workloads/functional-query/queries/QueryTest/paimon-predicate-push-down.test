@@ -638,3 +638,12 @@ order by int_value
 ---- TYPES
 INT
 ====
+---- QUERY
+# Safe cast on an INT column pushes as storage-typed equality.
+select int_value from functional_parquet.paimon_primitive_alltypes
+where cast(int_value as bigint) = 13
+---- RESULTS
+13
+---- TYPES
+INT
+====

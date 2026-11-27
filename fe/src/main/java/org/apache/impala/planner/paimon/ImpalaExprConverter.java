@@ -374,6 +374,7 @@ public class ImpalaExprConverter {
     StringLiteral literal = (StringLiteral) likePredicate.getChild(1);
     Preconditions.checkArgument(literal.isValidUtf8());
     int index = getAttributeFieldIndex(attribute);
+    // CHAR LIKE is unsafe for the same pad/unpadded mismatch as comparisons.
     if (rowType_.getTypeAt(index).getTypeRoot() == DataTypeRoot.CHAR) {
       throw new ImpalaRuntimeException(String.format(
           "%s on CHAR column is unsupported", likePredicate.toSql()));
@@ -406,34 +407,80 @@ public class ImpalaExprConverter {
 
   private void checkComparisonTypes(Expr columnExpr, LiteralExpr literal,
       SlotRef attribute) throws ImpalaRuntimeException {
-    if (!columnExpr.getType().equals(literal.getType())) {
-      Type storageType = PaimonImpalaTypeUtils.toImpalaType(
-          rowType_.getTypeAt(getAttributeFieldIndex(attribute)));
-      if (storageType.isDecimal() && literal.getType().isNumericType()) {
-        // Analyzed decimal comparisons may use integer literals.
-      } else if (columnExpr.getType().isStringType()
-          && literal.getType().isStringType()) {
-        // STRING/VARCHAR/CHAR literals and columns may differ in analyzed types.
-      } else {
-        throw new ImpalaRuntimeException(String.format(
-            "Type mismatch between column (%s) and literal (%s)",
-            columnExpr.getType().toSql(), literal.getType().toSql()));
-      }
-    }
     Type storageType = PaimonImpalaTypeUtils.toImpalaType(
         rowType_.getTypeAt(getAttributeFieldIndex(attribute)));
-    PrimitiveType columnPrimitive = storageType.getPrimitiveType();
-    PrimitiveType literalPrimitive = literal.getType().getPrimitiveType();
-    if (columnPrimitive == literalPrimitive) return;
-    if (columnPrimitive == PrimitiveType.DECIMAL && literal.getType().isNumericType()) {
-      return;
+    if (!isLiteralCompatibleWithStorage(storageType, literal)) {
+      throw new ImpalaRuntimeException(String.format(
+          "Literal type %s does not match column type %s",
+          literal.getType().toSql(), storageType.toSql()));
     }
-    if (storageType.isStringType() && literal.getType().isStringType()) return;
-    throw new ImpalaRuntimeException(String.format(
-        "Literal type %s does not match column type %s",
-        literal.getType().toSql(), storageType.toSql()));
+    // Column-side casts are checked in getColumnSlotRef; the analyzed columnExpr type
+    // may still differ from storage (e.g. cast(int_col as bigint)).
+    if (columnExpr.getType() != null
+        && !columnExpr.getType().equals(literal.getType())
+        && !isSafePushdownTypeFamily(columnExpr.getType(), storageType)
+        && !(columnExpr.getType().isStringType() && literal.getType().isStringType())
+        && !(storageType.isDecimal() && literal.getType().isNumericType())) {
+      throw new ImpalaRuntimeException(String.format(
+          "Type mismatch between column (%s) and literal (%s)",
+          columnExpr.getType().toSql(), literal.getType().toSql()));
+    }
   }
 
+  /**
+   * True when a literal can be converted to {@code storageType} for pushdown without
+   * changing comparison semantics (including integer literals that fit a narrower
+   * integer column).
+   */
+  private static boolean isLiteralCompatibleWithStorage(
+      Type storageType, LiteralExpr literal) {
+    Type litType = literal.getType();
+    if (storageType.getPrimitiveType() == litType.getPrimitiveType()) return true;
+    if (storageType.isStringType() && litType.isStringType()) return true;
+    if (storageType.isDecimal() && litType.isNumericType()) return true;
+    // FLOAT vs DOUBLE (or integer vs float) change comparison semantics; require
+    // matching floating primitives. Integer widening/narrowing is allowed when the
+    // value fits the storage type.
+    if (storageType.isIntegerType() && litType.isIntegerType()
+        && literal instanceof NumericLiteral) {
+      return integerLiteralFitsStorage(
+          storageType.getPrimitiveType(), (NumericLiteral) literal);
+    }
+    return false;
+  }
+
+  private static boolean integerLiteralFitsStorage(
+      PrimitiveType storage, NumericLiteral literal) {
+    BigDecimal value = literal.getValue();
+    switch (storage) {
+      case TINYINT: return NumericLiteral.fitsInTinyInt(value);
+      case SMALLINT: return NumericLiteral.fitsInSmallInt(value);
+      case INT: return NumericLiteral.fitsInInt(value);
+      case BIGINT: return NumericLiteral.fitsInBigInt(value);
+      default: return false;
+    }
+  }
+
+  /**
+   * Same comparison domain: integer, floating, decimal, string, timestamp, date, or
+   * boolean. Mixing integer and floating is not safe for storage-typed pushdown.
+   */
+  private static boolean isSafePushdownTypeFamily(Type a, Type b) {
+    if (a.isIntegerType() && b.isIntegerType()) return true;
+    if (a.isFloatingPointType() && b.isFloatingPointType()) return true;
+    if (a.isDecimal() && b.isDecimal()) return true;
+    if (a.isStringType() && b.isStringType()) return true;
+    if (a.isTimestamp() && b.isTimestamp()) return true;
+    if (a.isDate() && b.isDate()) return true;
+    if (a.isBoolean() && b.isBoolean()) return true;
+    return false;
+  }
+
+  /**
+   * Paimon stores CHAR as an unpadded BinaryString, while Impala CHAR comparisons
+   * pad to the type length. Pushing equality/range predicates would disagree with
+   * Impala residuals (empty results). IS [NOT] NULL is still allowed.
+   */
   private void rejectCharComparison(int index, String exprSql)
       throws ImpalaRuntimeException {
     if (rowType_.getTypeAt(index).getTypeRoot() == DataTypeRoot.CHAR) {
@@ -451,20 +498,24 @@ public class ImpalaExprConverter {
   }
 
   /**
-   * A literal, or a cast of a numeric literal to FLOAT or DOUBLE. The frontend
-   * constant folder leaves CAST(-1e-46 AS FLOAT) unfolded because the value
-   * underflows a decimal literal; narrowing it here yields -0.0.
+   * A literal, or a cast of a numeric literal. The frontend constant folder leaves
+   * CAST(-1e-46 AS FLOAT) unfolded because the value underflows a decimal literal;
+   * narrowing it here yields -0.0. Integer casts such as CAST(1 AS BIGINT) are
+   * unfolded to a NumericLiteral of the cast target type when possible.
    */
   private static LiteralExpr asComparableLiteral(Expr expr) {
     if (expr instanceof LiteralExpr) return (LiteralExpr) expr;
     if (!(expr instanceof CastExpr) || !(expr.getChild(0) instanceof NumericLiteral)
-        || expr.getType() == null || !expr.getType().isFloatingPointType()) {
+        || expr.getType() == null || !expr.getType().isNumericType()) {
       return null;
     }
     try {
-      return new NumericLiteral(
-          ((NumericLiteral) expr.getChild(0)).getDoubleValue(), expr.getType());
-    } catch (AnalysisException e) {
+      NumericLiteral child = (NumericLiteral) expr.getChild(0);
+      if (expr.getType().isFloatingPointType()) {
+        return new NumericLiteral(child.getDoubleValue(), expr.getType());
+      }
+      return new NumericLiteral(child.getValue(), expr.getType());
+    } catch (Exception e) {
       return null;
     }
   }
@@ -612,20 +663,27 @@ public class ImpalaExprConverter {
   }
 
   private SlotRef getColumnSlotRef(Expr expr) throws ImpalaRuntimeException {
-    if (expr instanceof CastExpr && !((CastExpr) expr).isImplicit()) {
-      throw new ImpalaRuntimeException(
-          String.format("Explicit cast not supported for pushdown: %s", expr.toSql()));
-    }
     if (!(expr instanceof SlotRef) && !(expr instanceof CastExpr)) {
       throw new ImpalaRuntimeException(
           String.format("Unable to create term from expression: %s", expr.toSql()));
     }
-    SlotRef slotRef = expr.unwrapSlotRef(true);
-    if (slotRef == null) {
+    // Peel every CastExpr (implicit and explicit). Cross-family explicit casts are
+    // rejected below; literals are always converted against storage type.
+    Expr peeled = expr;
+    boolean sawExplicitCast = false;
+    while (peeled instanceof CastExpr) {
+      CastExpr cast = (CastExpr) peeled;
+      if (!cast.isImplicit()) sawExplicitCast = true;
+      peeled = cast.getChild(0);
+    }
+    if (!(peeled instanceof SlotRef)) {
       throw new ImpalaRuntimeException(
           String.format("Unable to create term from expression: %s", expr.toSql()));
     }
-    // Only top-level scalar columns can be pushed down, not fields of structs.
+    SlotRef slotRef = (SlotRef) peeled;
+    // Paimon PredicateBuilder and Spark's filter converter only support top-level
+    // field indexes. Nested struct/array/map paths are not pushable until a
+    // Transform/nested FieldRef API is available.
     if (slotRef.getResolvedPath() == null
         || slotRef.getResolvedPath().destColumn() == null
         || slotRef.getType().isComplexType()) {
@@ -635,6 +693,15 @@ public class ImpalaExprConverter {
     if (slotRef.getDesc().isVirtualColumn()) {
       throw new ImpalaRuntimeException(
           "can't push down predicate on virtual column " + expr.toSql());
+    }
+    if (sawExplicitCast) {
+      Type storageType = PaimonImpalaTypeUtils.toImpalaType(
+          rowType_.getTypeAt(getAttributeFieldIndex(slotRef)));
+      Type castType = expr.getType();
+      if (castType == null || !isSafePushdownTypeFamily(castType, storageType)) {
+        throw new ImpalaRuntimeException(String.format(
+            "Explicit cast not supported for pushdown: %s", expr.toSql()));
+      }
     }
     return slotRef;
   }
@@ -803,6 +870,8 @@ public class ImpalaExprConverter {
     } else if (value instanceof DateLiteral) {
       v = LocalDate.ofEpochDay(((DateLiteral) value).getValue());
     } else if (value instanceof StringLiteral) {
+      // Paimon stores CHAR as an unpadded BinaryString (same as VARCHAR). Do not
+      // right-pad to CharType length or equality pushdown would miss rows.
       v = ((StringLiteral) value).getUnescapedValue();
     } else if (value instanceof TimestampLiteral) {
       v = getTimestampValue(columnType, value);
@@ -823,6 +892,27 @@ public class ImpalaExprConverter {
 
   private Object getNumericValue(DataType columnType, NumericLiteral literal)
       throws ImpalaRuntimeException {
+    // Prefer storage type so a wider literal (e.g. CAST(1 AS BIGINT) vs INT column)
+    // is narrowed only when it fits.
+    Type storageType = PaimonImpalaTypeUtils.toImpalaType(columnType);
+    if (storageType.isIntegerType() && literal.getType().isIntegerType()) {
+      if (!integerLiteralFitsStorage(
+              storageType.getPrimitiveType(), literal)) {
+        throw new ImpalaRuntimeException(String.format(
+            "Literal %s out of range for column type %s",
+            literal.toSql(), storageType.toSql()));
+      }
+      switch (storageType.getPrimitiveType()) {
+        case TINYINT:
+        case SMALLINT:
+        case INT:
+          return literal.getIntValue();
+        case BIGINT:
+          return literal.getLongValue();
+        default:
+          break;
+      }
+    }
     PrimitiveType literalType = literal.getType().getPrimitiveType();
     switch (literalType) {
       case TINYINT:
