@@ -5218,7 +5218,10 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
         iceT, "Invalid TIMESTAMP expression");
 
     TblsAnalysisError("select * from $TBL for system_version as of 3.14",
-        iceT, "FOR SYSTEM_VERSION AS OF <expression> must be an integer type but is");
+        iceT, "FOR SYSTEM_VERSION AS OF <expression> must be an integer or string type "
+            + "but is");
+    TblsAnalysisError("select * from $TBL for system_version as of 'my_tag'", iceT,
+        "FOR SYSTEM_VERSION AS OF <tag> is only supported for Paimon tables.");
 
     TblsAnalysisError("select * from $TBL for system_time as of now()", nonIceT,
         "FOR SYSTEM_TIME AS OF clause is only supported for Iceberg and Paimon tables.");
@@ -5258,7 +5261,11 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
     TblsAnalysisError("select * from $TBL for system_time as of 42", paimonT,
         "FOR SYSTEM_TIME AS OF <expression> must be a timestamp type");
     TblsAnalysisError("select * from $TBL for system_version as of 3.14", paimonT,
-        "FOR SYSTEM_VERSION AS OF <expression> must be an integer type but is");
+        "FOR SYSTEM_VERSION AS OF <expression> must be an integer or string type but "
+            + "is");
+    TblsAnalysisError("select * from $TBL for system_version as of 'missing_tag'",
+        paimonT, "Cannot find tag 'missing_tag' for Paimon table " +
+        "functional_parquet.paimon_pk_mor");
   }
 
   @Test
@@ -5292,7 +5299,20 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
         "Cannot find snapshot with id 7 for Paimon table " +
         "functional_parquet.paimon_pk_changelog");
     TblsAnalysisError("select * from $TBL for system_version between 1.5 and 3",
-        paimonT, "FOR SYSTEM_VERSION BETWEEN bounds must be integer literals");
+        paimonT, "FOR SYSTEM_VERSION BETWEEN bounds must be integer or string literals");
+    TblsAnalysisError("select * from $TBL for system_version between 'missing' and 3",
+        paimonT, "Cannot find tag 'missing' for Paimon table " +
+        "functional_parquet.paimon_pk_changelog");
+
+    // TIME BETWEEN resolves against snapshot commit times.
+    TblsAnalyzeOk("select * from $TBL for system_time between "
+        + "'2000-01-01 00:00:00' and now()", paimonT);
+    TblsAnalysisError("select * from $TBL for system_time between "
+        + "'2000-01-01 00:00:00' and '1999-01-01 00:00:00'", paimonT,
+        "The start time must be less than the end time in FOR SYSTEM_TIME BETWEEN");
+    TblsAnalysisError("select * from $TBL for system_time between "
+        + "'1990-01-01 00:00:00' and '1991-01-01 00:00:00'", paimonT,
+        "Cannot find a snapshot older than 1991-01-01 00:00:00");
 
     AnalysisError("select * from functional_parquet.iceberg_non_partitioned " +
         "for system_version between 1 and 2",
@@ -5301,9 +5321,16 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
     AnalysisError("select * from functional.alltypes for system_version between 1 and 2",
         "FOR SYSTEM_VERSION BETWEEN clause is only supported for Paimon tables. " +
         "functional.alltypes is not a Paimon table.");
+    AnalysisError("select * from functional_parquet.iceberg_non_partitioned "
+        + "for system_time between '2024-01-01 00:00:00' and '2024-02-01 00:00:00'",
+        "FOR SYSTEM_TIME BETWEEN clause is only supported for Paimon tables. "
+            + "functional_parquet.iceberg_non_partitioned is not a Paimon table.");
     AnalysisError("show files in functional_parquet.paimon_pk_changelog " +
         "for system_version between 1 and 2",
         "FOR SYSTEM_VERSION BETWEEN clause is not supported in SHOW FILES.");
+    AnalysisError("show files in functional_parquet.paimon_pk_changelog "
+        + "for system_time between '2024-01-01 00:00:00' and '2024-02-01 00:00:00'",
+        "FOR SYSTEM_TIME BETWEEN clause is not supported in SHOW FILES.");
   }
 
   @Test

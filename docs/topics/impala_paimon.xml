@@ -86,8 +86,8 @@ under the License.
       </li>
     </ul>
     <p>
-      Impala reads tables through the Paimon reader. It does not write rows,
-      change the schema, or select an older snapshot. See
+      Impala reads tables through the Paimon reader. It does not write rows or
+      change the schema. See
       <xref href="#impala_paimon/paimon_limitations">Limitations</xref> for the
       statements Impala rejects.
     </p>
@@ -326,9 +326,18 @@ DROP TABLE test_create_managed_bucket_paimon_table;
     <title>Querying Paimon tables</title>
     <conbody>
       <p>
-        <codeph>SELECT</codeph> reads the latest snapshot. Impala does not
-        accept <codeph>FOR SYSTEM_TIME AS OF</codeph> or
-        <codeph>FOR SYSTEM_VERSION AS OF</codeph> on a Paimon table.
+        <codeph>SELECT</codeph> reads the latest snapshot by default. To read an
+        older snapshot, use <codeph>FOR SYSTEM_VERSION AS OF
+        <varname>snapshot_id</varname></codeph>,
+        <codeph>FOR SYSTEM_VERSION AS OF '<varname>tag</varname>'</codeph>, or
+        <codeph>FOR SYSTEM_TIME AS OF <varname>timestamp</varname></codeph>.
+        Snapshot ids and tags are listed by the <codeph>snapshots</codeph> and
+        <codeph>tags</codeph> metadata tables.
+        <codeblock>
+SELECT * FROM paimon_tbl FOR SYSTEM_VERSION AS OF 2;
+SELECT * FROM paimon_tbl FOR SYSTEM_VERSION AS OF 'my_tag';
+SELECT * FROM paimon_tbl FOR SYSTEM_TIME AS OF '2024-01-01 00:00:00';
+        </codeblock>
       </p>
       <p>
         Set <codeph>PAIMON_SCAN_TYPE</codeph> to choose the Paimon reader.
@@ -453,13 +462,20 @@ FROM paimon_fulltext_search(db.txt_t, 'hello world', 10,
         The <codeph>FOR SYSTEM_VERSION BETWEEN <varname>start</varname> AND
         <varname>end</varname></codeph> clause reads the changes committed by the snapshots
         after snapshot <varname>start</varname> (exclusive) up to snapshot
-        <varname>end</varname> (inclusive). The bounds are snapshot ids, and
-        <varname>start</varname> must be less than <varname>end</varname>. The snapshot
-        ids are listed by the <codeph>snapshots</codeph> metadata table. To read the changes
-        from the first snapshot, use the id right before the earliest snapshot, e.g. 0.
-        The columns are resolved against the schema of the <varname>end</varname> snapshot.
+        <varname>end</varname> (inclusive). The bounds are snapshot ids or tag name
+        string literals, and the resolved start snapshot id must be less than the end.
+        The snapshot ids and tags are listed by the <codeph>snapshots</codeph> and
+        <codeph>tags</codeph> metadata tables. To read the changes from the first
+        snapshot, use the id right before the earliest snapshot, e.g. 0. The columns
+        are resolved against the schema of the <varname>end</varname> snapshot.
+        <codeph>FOR SYSTEM_TIME BETWEEN <varname>start</varname> AND
+        <varname>end</varname></codeph> reads the same kind of changelog between two
+        timestamps.
         <codeblock>
 SELECT ROW__KIND, * FROM paimon_tbl FOR SYSTEM_VERSION BETWEEN 2 AND 4;
+SELECT ROW__KIND, * FROM paimon_tbl FOR SYSTEM_VERSION BETWEEN 't1' AND 't2';
+SELECT ROW__KIND, * FROM paimon_tbl
+  FOR SYSTEM_TIME BETWEEN '2024-01-01 00:00:00' AND '2024-02-01 00:00:00';
 SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         </codeblock>
       </p>
@@ -646,9 +662,6 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         <li><codeph>ALTER TABLE</codeph>, including
           <codeph>ALTER TABLE RENAME</codeph></li>
         <li><codeph>COMPUTE STATS</codeph> and <codeph>DROP STATS</codeph></li>
-        <li><codeph>FOR SYSTEM_TIME AS OF</codeph>,
-          <codeph>FOR SYSTEM_VERSION AS OF</codeph>, and
-          <codeph>DESCRIBE HISTORY</codeph></li>
       </ul>
       <p>
         Impala also does not provide HDFS caching or a JDBC catalog for Paimon

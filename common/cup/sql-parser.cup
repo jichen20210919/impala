@@ -485,6 +485,7 @@ nonterminal List<View> with_view_def_list;
 nonterminal View with_view_def;
 nonterminal TableRef table_ref;
 nonterminal TimeTravelSpec opt_asof;
+nonterminal Expr version_or_tag_literal;
 nonterminal Subquery subquery;
 nonterminal JoinOperator join_operator;
 nonterminal opt_inner, opt_outer;
@@ -3732,11 +3733,23 @@ opt_asof ::=
   {: RESULT = new TimeTravelSpec(TimeTravelSpec.Kind.TIME_AS_OF, expr); :}
   | KW_FOR KW_SYSTEM_VERSION KW_AS KW_OF numeric_literal:expr
   {: RESULT = new TimeTravelSpec(TimeTravelSpec.Kind.VERSION_AS_OF, expr); :}
-  | KW_FOR KW_SYSTEM_VERSION KW_BETWEEN numeric_literal:start KW_AND
-    numeric_literal:end
+  | KW_FOR KW_SYSTEM_VERSION KW_AS KW_OF STRING_LITERAL:tag
+  {: RESULT = new TimeTravelSpec(TimeTravelSpec.Kind.VERSION_AS_OF,
+        new StringLiteral(tag)); :}
+  | KW_FOR KW_SYSTEM_VERSION KW_BETWEEN version_or_tag_literal:start KW_AND
+    version_or_tag_literal:end
   {: RESULT = new TimeTravelSpec(start, end); :}
+  | KW_FOR KW_SYSTEM_TIME KW_BETWEEN expr:start KW_AND expr:end
+  {: RESULT = new TimeTravelSpec(TimeTravelSpec.Kind.TIME_BETWEEN, start, end); :}
   | /* empty */
   {: RESULT = null; :}
+  ;
+
+version_or_tag_literal ::=
+  numeric_literal:expr
+  {: RESULT = expr; :}
+  | STRING_LITERAL:tag
+  {: RESULT = new StringLiteral(tag); :}
   ;
 
 opt_tablesample ::=

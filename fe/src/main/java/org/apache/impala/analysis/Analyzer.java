@@ -1624,11 +1624,17 @@ public class Analyzer {
         }
         if (tbl != null) {
           if (timeTravelSpec != null
-              && timeTravelSpec.getKind() == TimeTravelSpec.Kind.VERSION_BETWEEN) {
+              && (timeTravelSpec.getKind() == TimeTravelSpec.Kind.VERSION_BETWEEN
+                  || timeTravelSpec.getKind() == TimeTravelSpec.Kind.TIME_BETWEEN)) {
             if (!(tbl instanceof FePaimonTable) || tbl instanceof PaimonMetaTable) {
+              String clause = timeTravelSpec.getKind()
+                      == TimeTravelSpec.Kind.TIME_BETWEEN ?
+                  "FOR SYSTEM_TIME BETWEEN" :
+                  "FOR SYSTEM_VERSION BETWEEN";
               throw new AnalysisException(String.format(
-                  "FOR SYSTEM_VERSION BETWEEN clause is only supported for Paimon " +
-                  "tables. %s is not a Paimon table.", tbl.getFullName()));
+                  "%s clause is only supported for Paimon tables. %s is not a Paimon "
+                      + "table.",
+                  clause, tbl.getFullName()));
             }
             timeTravelSpec.analyze(this);
             tbl = new PaimonIncrementalTable((FePaimonTable) tbl, timeTravelSpec);
@@ -1646,6 +1652,12 @@ public class Analyzer {
             timeTravelSpec.analyze(this);
 
             if (tbl instanceof FeIcebergTable) {
+              if (timeTravelSpec.hasTag()) {
+                throw new AnalysisException(String.format(
+                    "FOR SYSTEM_VERSION AS OF <tag> is only supported for Paimon "
+                        + "tables. %s is not a Paimon table.",
+                    tbl.getFullName()));
+              }
               tbl = new IcebergTimeTravelTable((FeIcebergTable) tbl, timeTravelSpec);
             } else {
               tbl = new PaimonTimeTravelTable((FePaimonTable) tbl, timeTravelSpec);

@@ -670,19 +670,26 @@ public class ParserTest extends FrontendTestBase {
       ParsesOk(timeAsOf + " now()" + alias);
       ParsesOk(timeAsOf + " days_sub(now(), 12)" + alias);
       ParsesOk(timeAsOf + " now() - interval 100 days" + alias);
-      // 'system_version as of' only takes numeric literals
+      // 'system_version as of' takes numeric or string (tag) literals
       ParsesOk("select * from a for system_version as of 12345" + alias);
+      ParsesOk("select * from a for system_version as of \"12345\"" + alias);
+      ParsesOk("select * from a for system_version as of 'my_tag'" + alias);
       ParserError("select * from a for system_version as of -12345" + alias);
-      ParserError("select * from a for system_version as of \"12345\"" + alias);
       ParserError("select * from a for system_version as of 34 + 34" + alias);
       ParserError("select * from a for system_version as of b" + alias);
       ParserError("select * from a for system_version as of b + 4" + alias);
-      // 'system_version between' only takes numeric literals
+      // 'system_version between' takes numeric or string (tag) literals
       ParsesOk("select * from a for system_version between 1 and 3" + alias);
+      ParsesOk("select * from a for system_version between 1 and '3'" + alias);
+      ParsesOk("select * from a for system_version between 't1' and 't2'" + alias);
       ParserError("select * from a for system_version between -1 and 3" + alias);
-      ParserError("select * from a for system_version between 1 and '3'" + alias);
       ParserError("select * from a for system_version between 1 + 1 and 3" + alias);
       ParserError("select * from a for system_version between b and 3" + alias);
+      // 'system_time between' takes timestamp expressions
+      ParsesOk("select * from a for system_time between '2024-01-01 00:00:00' and "
+          + "'2024-02-01 00:00:00'" + alias);
+      ParsesOk("select * from a for system_time between now() - interval 1 day and now()"
+          + alias);
     }
 
     ParserError("select * from t for system_time as of");
@@ -690,7 +697,11 @@ public class ParserTest extends FrontendTestBase {
     ParserError("select * from t for system_version between");
     ParserError("select * from t for system_version between 1");
     ParserError("select * from t for system_version between 1 and");
-    ParserError("select * from t for system_time between 1 and 3");
+    ParserError("select * from t for system_time between");
+    ParserError("select * from t for system_time between 1");
+    ParserError("select * from t for system_time between 1 and");
+    // Non-timestamp bounds parse; analysis rejects the types.
+    ParsesOk("select * from t for system_time between 1 and 3");
   }
 
   @Test
@@ -2193,8 +2204,14 @@ public class ParserTest extends FrontendTestBase {
 
     // Show files time-travel parse errors
     ParserError("SHOW FILES IN tbl FOR SYSTEM_VERSION AS OF -1");
-    ParserError("SHOW FILES IN tbl FOR SYSTEM_VERSION AS OF 'string'");
     ParserError("SHOW FILES IN tbl FOR SYSTEM_VERSION AS OF 1 + 2");
+    // Tag AS OF and TIME BETWEEN parse; SHOW FILES rejects them at analysis.
+    ParsesOk("SHOW FILES IN tbl FOR SYSTEM_VERSION AS OF 'my_tag'");
+    ParsesOk("SELECT * FROM tbl FOR SYSTEM_VERSION AS OF 'my_tag'");
+    ParsesOk("SELECT * FROM tbl FOR SYSTEM_VERSION BETWEEN 't1' AND 't2'");
+    ParsesOk("SELECT * FROM tbl FOR SYSTEM_VERSION BETWEEN 1 AND 't2'");
+    ParsesOk("SELECT * FROM tbl FOR SYSTEM_TIME BETWEEN "
+        + "'2024-01-01 00:00:00' AND '2024-02-01 00:00:00'");
 
     // Missing arguments
     ParserError("SHOW");
