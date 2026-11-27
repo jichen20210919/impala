@@ -4,6 +4,7 @@ show metadata tables in functional_parquet.paimon_non_partitioned;
 ---- RESULTS
 'aggregation_fields'
 'audit_log'
+'binlog'
 'branches'
 'buckets'
 'consumers'
@@ -13,6 +14,7 @@ show metadata tables in functional_parquet.paimon_non_partitioned;
 'manifests'
 'options'
 'partitions'
+'ro'
 'schemas'
 'snapshots'
 'statistics'

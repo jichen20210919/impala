@@ -42,6 +42,7 @@ import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
 import org.apache.impala.catalog.paimon.PaimonColumn;
+import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonScanOptions;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
@@ -622,7 +623,9 @@ public class PaimonScanNode extends ScanNode {
       PaimonColumn paimonColumn = (PaimonColumn) table_.getColumns().get(
           sd.getPath().getAbsolutePath().get(0));
       if (table_ instanceof FePaimonMetaSupport
-          && paimonColumn.getType().isComplexType()) {
+          && paimonColumn.getType().isComplexType()
+          && !(table_ instanceof PaimonMetaTable
+              && ((PaimonMetaTable) table_).isBinlog())) {
         throw new AnalysisException(String.format(
             "Complex type column '%s' is not supported for Paimon metadata "
             + "table %s.", paimonColumn.getName(), table_.getFullName()));
@@ -787,8 +790,19 @@ public class PaimonScanNode extends ScanNode {
     useNativeScan_ = false;
     nativeScanFallbackReason_ = null;
     if (table_ instanceof FePaimonMetaSupport) {
-      nativeScanFallbackReason_ = "metadata table";
-      return;
+      // 'ro' is a data view: allow the native/router path. Other metadata tables and
+      // binlog stay on JNI.
+      if (table_ instanceof PaimonMetaTable
+          && ((PaimonMetaTable) table_).isReadOptimized()) {
+        // Fall through to PAIMON_SCAN_TYPE / router selection.
+      } else if (table_ instanceof PaimonMetaTable
+          && ((PaimonMetaTable) table_).isBinlog()) {
+        useJniScan("binlog metadata table");
+        return;
+      } else {
+        nativeScanFallbackReason_ = "metadata table";
+        return;
+      }
     }
     TPaimonScanTypeMode mode = analyzer.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
