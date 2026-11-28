@@ -479,6 +479,35 @@ FROM paimon_fulltext_search(db.txt_t, 'hello world', 10,
     </conbody>
   </concept>
 
+  <concept id="paimon_auto_refresh">
+    <title>Automatic metadata refresh</title>
+    <conbody>
+      <p>
+        When <codeph>catalogd</codeph> polls Hive Metastore notification events,
+        Impala reloads a cached Paimon table after an external
+        <codeph>ALTER_TABLE</codeph> event. Schema and table-property changes that
+        the Paimon Hive catalog writes to the metastore are picked up without an
+        Impala <codeph>REFRESH</codeph> or <codeph>INVALIDATE METADATA</codeph>.
+        You must enable HMS event polling on <codeph>catalogd</codeph> and use a
+        catalog that updates HMS (the Hive catalog).
+      </p>
+      <p>
+        Data-only commits that do not change HMS metadata do not produce an
+        <codeph>ALTER_TABLE</codeph> event, so Impala does not reload the catalog
+        object for those commits. Query planning still reads the latest Paimon
+        snapshot from storage when it plans splits. Run
+        <codeph>REFRESH</codeph> or <codeph>INVALIDATE METADATA</codeph> when you
+        need Impala to resync schema or statistics after a change that never
+        reaches HMS.
+      </p>
+      <p>
+        Hadoop-catalog and REST-catalog external tables that do not update HMS
+        on commits also require a manual <codeph>REFRESH</codeph> or
+        <codeph>INVALIDATE METADATA</codeph> for catalog metadata changes.
+      </p>
+    </conbody>
+  </concept>
+
   <concept id="paimon_incremental">
     <title>Incremental reads of Paimon tables</title>
     <conbody>
@@ -690,7 +719,11 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
       <p>
         Impala also does not provide HDFS caching or a JDBC catalog for Paimon
         tables. REST catalog support is limited to external tables registered
-        in HMS with <codeph>paimon.catalog=rest</codeph>.
+        in HMS with <codeph>paimon.catalog=rest</codeph>. Automatic metadata
+        refresh through HMS events applies only when the catalog updates HMS;
+        see
+        <xref href="#impala_paimon/paimon_auto_refresh">Automatic metadata
+        refresh</xref>.
       </p>
     </conbody>
   </concept>

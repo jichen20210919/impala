@@ -1125,6 +1125,41 @@ class TestEventProcessingCustomConfigs(TestEventProcessingCustomConfigsBase):
     is_event_processor_active(True)
     is_event_processor_active(False)
 
+  @SkipIfFS.hive
+  @CustomClusterTestSuite.with_args(catalogd_args="--hms_event_polling_interval_s=1")
+  def test_paimon_hive_alter_auto_refresh(self, unique_database):
+    """Hive ALTER_TABLE on a Hive-catalog Paimon table triggers catalogd reload
+    without an Impala REFRESH. A subsequent REFRESH skips schema/stats reload when
+    the Paimon snapshot and schema ids are unchanged."""
+    def get_refresh_count():
+      return EventProcessorUtils.get_int_metric('tables-refreshed', 0)
+
+    test_tbl = unique_database + ".paimon_events"
+    self.client.execute(
+        "create table {} (i int) stored as paimon".format(test_tbl))
+    EventProcessorUtils.wait_for_event_processing(self)
+    # Load the table into the catalog cache.
+    self.client.execute("describe {}".format(test_tbl))
+
+    refresh_before = get_refresh_count()
+    # Non-trivial HMS property change (not only transient_lastDdlTime).
+    self.run_stmt_in_hive(
+        "alter table {} set tblproperties('impala.test.paimon.refresh'='1')"
+        .format(test_tbl))
+    EventProcessorUtils.wait_for_event_processing(self)
+    refresh_after = get_refresh_count()
+    assert refresh_after - refresh_before == 1, (
+        "Expected one tables-refreshed after Hive ALTER on Paimon table")
+
+    # Catalog cache should see the property without a manual REFRESH.
+    desc = self.client.execute("describe formatted {}".format(test_tbl))
+    assert any("impala.test.paimon.refresh" in row and "1" in row
+               for row in desc.data), desc.data
+
+    # Snapshot/schema unchanged: REFRESH skips the expensive schema/stats path.
+    res = self.client.execute("refresh {}".format(test_tbl))
+    assert "Paimon table reload skipped as no change detected" in res.runtime_profile
+
   @CustomClusterTestSuite.with_args(catalogd_args="--hms_event_polling_interval_s=1")
   def test_iceberg_self_events(self, unique_database):
     """This test checks that Impala doesn't refresh Iceberg tables on self events."""

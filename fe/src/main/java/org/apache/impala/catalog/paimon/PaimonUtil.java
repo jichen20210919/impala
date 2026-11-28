@@ -183,6 +183,22 @@ public class PaimonUtil {
   }
 
   /**
+   * Latest Paimon snapshot id for the API table, or -1 when there is no snapshot.
+   */
+  public static long getSnapshotId(Table table) {
+    if (table == null) return -1L;
+    return table.latestSnapshot().map(Snapshot::id).orElse(-1L);
+  }
+
+  /**
+   * Paimon schema id for a FileStoreTable, or -1 when unavailable.
+   */
+  public static long getSchemaId(Table table) {
+    if (!(table instanceof FileStoreTable)) return -1L;
+    return ((FileStoreTable) table).schema().id();
+  }
+
+  /**
    * Get Thrift object for paimon table.
    */
   public static TPaimonTable getTPaimonTable(FePaimonTable paimonTable)
@@ -194,6 +210,8 @@ public class PaimonUtil {
     if (table instanceof DataTable) {
       t_.setTable_location(((DataTable) table).location().toString());
     }
+    t_.setCatalog_snapshot_id(getSnapshotId(table));
+    t_.setCatalog_schema_id(getSchemaId(table));
     return t_;
   }
 
