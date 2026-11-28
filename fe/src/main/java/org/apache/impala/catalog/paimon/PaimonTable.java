@@ -65,7 +65,14 @@ public class PaimonTable extends Table implements FePaimonTable {
   // Paimon api table.
   private org.apache.paimon.table.Table table_;
 
+  // Snapshot / schema ids of the currently loaded Paimon API table.
+  private long catalogSnapshotId_ = -1;
+  private long catalogSchemaId_ = -1;
 
+  // Snapshot / schema ids from the last full schema and stats load. Used to skip
+  // reloading when reuseMetadata is true and neither id has changed.
+  private long loadedSnapshotId_ = -1;
+  private long loadedSchemaId_ = -1;
 
   public PaimonTable(org.apache.hadoop.hive.metastore.api.Table msTable, Db db,
       String name, String owner) {
@@ -100,6 +107,12 @@ public class PaimonTable extends Table implements FePaimonTable {
     try {
       Preconditions.checkArgument(tpaimon.getKind() == TPaimonTableKind.JNI);
       table_ = PaimonUtil.deserialize(ByteBuffer.wrap(tpaimon.getJni_tbl_obj()));
+      catalogSnapshotId_ = tpaimon.isSetCatalog_snapshot_id() ?
+          tpaimon.getCatalog_snapshot_id() : PaimonUtil.getSnapshotId(table_);
+      catalogSchemaId_ = tpaimon.isSetCatalog_schema_id() ?
+          tpaimon.getCatalog_schema_id() : PaimonUtil.getSchemaId(table_);
+      loadedSnapshotId_ = catalogSnapshotId_;
+      loadedSchemaId_ = catalogSchemaId_;
     } catch (Exception e) {
         throw new TableLoadingException("Failed to load paimon table from" +
                 " thrift data.",e);
@@ -241,6 +254,12 @@ public class PaimonTable extends Table implements FePaimonTable {
    * The function also updates the table schema in HMS in order to
    * propagate alterations made to the Pqimon table to HMS.
    * </p>
+   * <p>
+   * When {@code reuseMetadata} is true and the Paimon snapshot id and schema id are
+   * unchanged since the last full load, schema and stats reloading is skipped. The
+   * Paimon API table handle is still refreshed so subsequent queries use a current
+   * object. HMS-driven ALTER_TABLE events use this path for auto-refresh.
+   * </p>
    */
   @Override
   public void load(boolean reuseMetadata, IMetaStoreClient msClient,
@@ -259,12 +278,20 @@ public class PaimonTable extends Table implements FePaimonTable {
       try {
         table_ = PaimonUtil.createFileStoreTable(msTbl);
         catalogTimeline.markEvent("Loaded Paimon API table");
-        loadSchemaFromPaimon();
-        catalogTimeline.markEvent("Loaded schema from Paimon");
-        applyPaimonTableStatsIfPresent();
-        loadAllColumnStats(msClient, catalogTimeline);
-        applyPaimonColumnStatsIfPresent();
-        catalogTimeline.markEvent("Loaded stats from Paimon");
+        catalogSnapshotId_ = PaimonUtil.getSnapshotId(table_);
+        catalogSchemaId_ = PaimonUtil.getSchemaId(table_);
+        if (reuseMetadata && canSkipDataReload()) {
+          catalogTimeline.markEvent(
+              "Paimon table reload skipped as no change detected");
+        } else {
+          loadSchemaFromPaimon();
+          catalogTimeline.markEvent("Loaded schema from Paimon");
+          applyPaimonTableStatsIfPresent();
+          loadAllColumnStats(msClient, catalogTimeline);
+          applyPaimonColumnStatsIfPresent();
+          catalogTimeline.markEvent("Loaded stats from Paimon");
+          updateLoadedState();
+        }
       } catch (Exception e) {
         throw new TableLoadingException(
             "Error loading metadata for Paimon table " + msTbl.getTableName(), e);
@@ -277,6 +304,26 @@ public class PaimonTable extends Table implements FePaimonTable {
       context.stop();
     }
   }
+
+  /**
+   * Returns true when schema and stats can be skipped because the Paimon snapshot and
+   * schema ids match the last fully loaded state.
+   */
+  private boolean canSkipDataReload() {
+    if (table_ == null) return false;
+    if (loadedSnapshotId_ == -1 && loadedSchemaId_ == -1) return false;
+    return loadedSnapshotId_ == catalogSnapshotId_
+        && loadedSchemaId_ == catalogSchemaId_;
+  }
+
+  private void updateLoadedState() {
+    loadedSnapshotId_ = catalogSnapshotId_;
+    loadedSchemaId_ = catalogSchemaId_;
+  }
+
+  public long getCatalogSnapshotId() { return catalogSnapshotId_; }
+
+  public long getCatalogSchemaId() { return catalogSchemaId_; }
 
   @Override
   public org.apache.paimon.table.Table getPaimonApiTable() {

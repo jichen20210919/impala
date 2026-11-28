@@ -770,6 +770,12 @@ struct TPaimonTable {
   2: optional binary jni_tbl_obj
   // table location, will be set when NATIVE table kind is used.
   3: optional string table_location
+  // Snapshot id of the org.apache.paimon.table.Table object cached in the CatalogD.
+  // -1 when the table has no snapshot.
+  4: optional i64 catalog_snapshot_id
+  // Schema id of the Paimon FileStoreTable cached in the CatalogD.
+  // -1 when the schema id is unavailable.
+  5: optional i64 catalog_schema_id
 }
 
 // Represents a table or view.
