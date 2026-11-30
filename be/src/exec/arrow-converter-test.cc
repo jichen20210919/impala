@@ -1365,6 +1365,105 @@ TEST_F(ArrowConverterTest, StringMemLimitExceeded) {
   limited_pool.FreeAll();
 }
 
+// Exercises the bulk StringSlotWriter path used by ArrowToTupleConverter: mix of nulls,
+// smallified short strings, long strings that share one MemPool allocation, and VARCHAR
+// byte truncation.
+TEST_F(ArrowConverterTest, StringBulkMaterialization) {
+  arrow::StringBuilder builder;
+  EXPECT_ARROW_OK(builder.AppendNull());
+  EXPECT_ARROW_OK(builder.Append("hi")); // smallified
+  EXPECT_ARROW_OK(builder.Append(std::string(64, 'a')));
+  EXPECT_ARROW_OK(builder.Append(""));
+  EXPECT_ARROW_OK(builder.Append(std::string(128, 'b')));
+  EXPECT_ARROW_OK(builder.AppendNull());
+  EXPECT_ARROW_OK(builder.Append(std::string(12, 'c'))); // just over SMALL_LIMIT
+  std::shared_ptr<arrow::Array> array;
+  ASSERT_TRUE(builder.Finish(&array).ok());
+
+  ColumnCase string_case;
+  string_case.name = "bulk_string";
+  string_case.type = ColumnType(TYPE_STRING);
+  string_case.nullable = true;
+  string_case.array = array;
+  string_case.check_value = [&](int row_idx, const void* slot) {
+    const auto* str_array = static_cast<const arrow::StringArray*>(array.get());
+    if (str_array->IsNull(row_idx)) return;
+    std::string_view expected = str_array->Value(row_idx);
+    const StringValue* sv = reinterpret_cast<const StringValue*>(slot);
+    ASSERT_EQ(expected.size(), sv->Len());
+    if (expected.size() > 0) {
+      EXPECT_EQ(0, memcmp(expected.data(), sv->Ptr(), expected.size()));
+    }
+    EXPECT_EQ(expected.size() <= SmallableString::SMALL_LIMIT, sv->IsSmall());
+  };
+  ConvertAndCheckTuples({string_case}, 0, array->length());
+
+  // Same values with no nulls exercise the non-nullable bulk specialization.
+  arrow::StringBuilder non_null_builder;
+  EXPECT_ARROW_OK(non_null_builder.Append("hi"));
+  EXPECT_ARROW_OK(non_null_builder.Append(std::string(64, 'a')));
+  EXPECT_ARROW_OK(non_null_builder.Append(""));
+  EXPECT_ARROW_OK(non_null_builder.Append(std::string(128, 'b')));
+  std::shared_ptr<arrow::Array> non_null_array;
+  ASSERT_TRUE(non_null_builder.Finish(&non_null_array).ok());
+  ColumnCase non_null_case = string_case;
+  non_null_case.name = "bulk_string_nn";
+  non_null_case.nullable = false;
+  non_null_case.array = non_null_array;
+  non_null_case.check_value = [&](int row_idx, const void* slot) {
+    const auto* str_array = static_cast<const arrow::StringArray*>(non_null_array.get());
+    std::string_view expected = str_array->Value(row_idx);
+    const StringValue* sv = reinterpret_cast<const StringValue*>(slot);
+    ASSERT_EQ(expected.size(), sv->Len());
+    if (expected.size() > 0) {
+      EXPECT_EQ(0, memcmp(expected.data(), sv->Ptr(), expected.size()));
+    }
+    EXPECT_EQ(expected.size() <= SmallableString::SMALL_LIMIT, sv->IsSmall());
+  };
+  ConvertAndCheckTuples({non_null_case}, 0, non_null_array->length());
+
+  // VARCHAR truncation to 8 bytes for a long Arrow string (result is smallified).
+  ColumnCase varchar_case = string_case;
+  varchar_case.name = "bulk_varchar";
+  varchar_case.type = ColumnType::CreateVarcharType(8);
+  varchar_case.check_value = [&](int row_idx, const void* slot) {
+    const auto* str_array = static_cast<const arrow::StringArray*>(array.get());
+    if (str_array->IsNull(row_idx)) return;
+    std::string_view expected = str_array->Value(row_idx);
+    if (expected.size() > 8) expected = expected.substr(0, 8);
+    const StringValue* sv = reinterpret_cast<const StringValue*>(slot);
+    ASSERT_EQ(expected.size(), sv->Len());
+    if (expected.size() > 0) {
+      EXPECT_EQ(0, memcmp(expected.data(), sv->Ptr(), expected.size()));
+    }
+    EXPECT_TRUE(sv->IsSmall());
+  };
+  ConvertAndCheckTuples({varchar_case}, 0, array->length());
+}
+
+// Bulk allocation for the Convert() path must fail when the MemPool limit is too small
+// for the combined long-string bytes.
+TEST_F(ArrowConverterTest, StringBulkMemLimitExceeded) {
+  arrow::StringBuilder builder;
+  for (int i = 0; i < 10; ++i) {
+    EXPECT_ARROW_OK(builder.Append(std::string(100, 'x')));
+  }
+  std::shared_ptr<arrow::Array> array;
+  ASSERT_TRUE(builder.Finish(&array).ok());
+
+  TupleDescriptor* tuple_desc = BuildTupleDesc({ColumnType(TYPE_STRING)}, {true});
+  // Tuple memory comes from the unlimited fixture pool; only string bytes use the limit.
+  uint8_t* tuple_mem = mem_pool_->Allocate(array->length() * tuple_desc->byte_size());
+  MemTracker limited_tracker(100);
+  MemPool limited_pool(&limited_tracker);
+  ArrowToTupleConverter converter(tuple_desc);
+  ASSERT_OK(converter.Init(runtime_state_));
+  Status status =
+      converter.Convert(*MakeRecordBatch({array}), tuple_mem, &limited_pool);
+  EXPECT_TRUE(status.IsMemLimitExceeded()) << status.GetDetail();
+  limited_pool.FreeAll();
+}
+
 // The Impala->Arrow tests below create Impala values by converting the arrow arrays of
 // the cases above, and compare the result of converting them back to Arrow with the
 // original arrays.
