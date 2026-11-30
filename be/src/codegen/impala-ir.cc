@@ -31,6 +31,7 @@
 #include "exec/avro/hdfs-avro-scanner-ir.cc"
 #include "exec/hdfs-columnar-scanner-ir.cc"
 #include "exec/hdfs-scanner-ir.cc"
+#include "exec/paimon-scan-node-ir.cc"
 #include "exec/kudu/kudu-util-ir.cc"
 #include "exec/cte-consumer-node-ir.cc"
 #include "exec/non-grouping-aggregator-ir.cc"

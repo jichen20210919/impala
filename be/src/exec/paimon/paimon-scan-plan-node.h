@@ -17,19 +17,33 @@
 
 #pragma once
 
+#include "codegen/codegen-fn-ptr.h"
 #include "exec/scan-node.h"
 
 namespace impala {
 
 class ExecNode;
+class FragmentState;
+class PaimonScanNode;
 class RuntimeState;
+class RowBatch;
 class ScanPlanNode;
 class Status;
 
 class PaimonScanPlanNode : public ScanPlanNode {
  public:
   Status CreateExecNode(RuntimeState* state, ExecNode** node) const override;
+  void Codegen(FragmentState* state) override;
   ~PaimonScanPlanNode() {}
+
+  /// Codegend version of PaimonScanNode::ProcessScratchBatch().
+  typedef int (*ProcessScratchBatchFn)(PaimonScanNode*, RowBatch*);
+  CodegenFnPtr<ProcessScratchBatchFn> codegend_process_scratch_batch_fn_;
+
+ private:
+  /// Codegen PaimonScanNode::ProcessScratchBatch(), replacing EvalConjuncts. Runtime
+  /// filter evaluation stays interpreted so Paimon filter stats remain correct.
+  Status CodegenProcessScratchBatch(FragmentState* state);
 };
 
 } // namespace impala
