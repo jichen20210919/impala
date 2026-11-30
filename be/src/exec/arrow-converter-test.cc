@@ -1229,6 +1229,45 @@ TEST_F(ArrowConverterTest, ColumnCountMismatch) {
   EXPECT_STR_CONTAINS(status.GetDetail(), "has 2 columns, expected 1");
 }
 
+// Two-phase ConvertSlots: filter column first, then surviving-row ranges for the rest.
+TEST_F(ArrowConverterTest, ConvertSlotsLateMaterialization) {
+  ColumnCase filter_col = MakeIntCase(false);
+  ColumnCase payload_col = MakeUtf8Case(false);
+  vector<ColumnCase> cases = {filter_col, payload_col};
+  TupleDescriptor* tuple_desc = BuildTupleDesc(cases);
+  ArrowToTupleConverter converter(tuple_desc);
+  ASSERT_OK(converter.Init(runtime_state_));
+
+  std::shared_ptr<arrow::RecordBatch> record_batch =
+      MakeRecordBatch({filter_col.array, payload_col.array});
+  const int tuple_size = tuple_desc->byte_size();
+  uint8_t* tuple_mem = mem_pool_->Allocate(NUM_ROWS * tuple_size);
+
+  // Phase 1: only the filter slot, clearing tuples.
+  ASSERT_OK(converter.ConvertSlots(*record_batch, 0, NUM_ROWS, tuple_mem,
+      mem_pool_.get(), {0}, /*clear_tuples=*/true));
+  for (int row_idx = 0; row_idx < NUM_ROWS; ++row_idx) {
+    const Tuple* tuple =
+        reinterpret_cast<const Tuple*>(tuple_mem + row_idx * tuple_size);
+    CheckSlot(filter_col, row_idx, tuple, tuple_desc->slots()[0]);
+  }
+
+  // Phase 2: payload for two non-contiguous surviving ranges (rows 0-2 and 10-12).
+  ASSERT_OK(converter.ConvertSlots(*record_batch, 0, 3, tuple_mem, mem_pool_.get(),
+      {1}, /*clear_tuples=*/false));
+  uint8_t* mid = tuple_mem + 10 * tuple_size;
+  ASSERT_OK(converter.ConvertSlots(*record_batch, 10, 13, mid, mem_pool_.get(), {1},
+      /*clear_tuples=*/false));
+
+  for (int row_idx : {0, 1, 2, 10, 11, 12}) {
+    SCOPED_TRACE(Substitute("row $0", row_idx));
+    const Tuple* tuple =
+        reinterpret_cast<const Tuple*>(tuple_mem + row_idx * tuple_size);
+    CheckSlot(filter_col, row_idx, tuple, tuple_desc->slots()[0]);
+    CheckSlot(payload_col, row_idx, tuple, tuple_desc->slots()[1]);
+  }
+}
+
 // Complex types are only supported in tuples.
 TEST_F(ArrowConverterTest, ComplexTypesNotSupported) {
   ColumnCase int_case = MakeIntCase(true);

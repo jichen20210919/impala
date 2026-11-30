@@ -188,13 +188,22 @@ class PaimonScanNode : public ScanNode {
 
   /// Converts the next rows of the current arrow batch into 'scratch_batch_', fetching
   /// a new arrow batch first if the current one is consumed. Sets *eos to true if there
-  /// are no more batches.
+  /// are no more batches. With late materialization, only filter/conjunct slots are
+  /// written here; remaining slots are filled in TransferToRowBatch() for survivors.
   Status FillScratchBatch(RuntimeState* state, bool* eos);
 
   /// Adds the rows of 'scratch_batch_' that pass the runtime filters and conjuncts to
   /// 'row_batch' until either is exhausted, the limit is reached or the row batch is
-  /// full.
-  void TransferToRowBatch(RowBatch* row_batch);
+  /// full. With late materialization, materializes non-filter slots for surviving rows
+  /// before transferring ownership.
+  Status TransferToRowBatch(RowBatch* row_batch);
+
+  /// Collects SlotIds referenced by conjuncts and runtime filter exprs, then partitions
+  /// materializable slots into filter vs non-filter for late materialization.
+  void InitLateMaterializationSlots();
+
+  /// Writes non-filter slots for selected rows in scratch indices [start_idx, end_idx).
+  Status MaterializeNonFilterSlots(int start_idx, int end_idx);
 
   /// Filters 'scratch_batch_' into 'dst_batch', setting selected_rows. Returns the number
   /// of surviving tuples. Codegen replaces EvalConjuncts; runtime filters stay
@@ -268,6 +277,19 @@ class PaimonScanNode : public ScanNode {
   /// Index of the first row in 'paimon_arrow_record_batch_holder_' that has not been
   /// converted into 'scratch_batch_' yet.
   int arrow_batch_row_idx_ = 0;
+  /// Arrow row index corresponding to scratch_batch_ tuple 0 for the current fill.
+  int scratch_arrow_start_row_ = 0;
+
+  /// Slot indices (into tuple_desc_->slots()) for late materialization. When both
+  /// vectors are non-empty, FillScratchBatch converts only filter slots and
+  /// TransferToRowBatch fills the rest for surviving rows.
+  std::vector<int> filter_slot_indices_;
+  std::vector<int> non_filter_slot_indices_;
+  bool late_materialization_enabled_ = false;
+  /// Max gap between selected rows that is still filled as one contiguous convert
+  /// (same idea as parquet_late_materialization_threshold).
+  int32_t late_materialization_threshold_ = 20;
+
   /// Paimon scan specific counters.
   RuntimeProfile::Counter* scan_open_timer_;
   RuntimeProfile::Counter* paimon_api_scan_timer_;
