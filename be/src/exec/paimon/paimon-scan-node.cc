@@ -26,6 +26,7 @@
 #include "exec/paimon/paimon-scanner-factory.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/scratch-tuple-batch.h"
+#include "exprs/scalar-expr.h"
 #include "gen-cpp/common.pb.h"
 #include "gen-cpp/PaimonObjects_types.h"
 #include "runtime/date-value.h"
@@ -40,6 +41,9 @@
 #include "util/in-list-filter.h"
 #include "util/runtime-profile-counters.h"
 #include "rpc/thrift-util.h"
+
+#include <algorithm>
+#include <unordered_set>
 
 #include <arrow/array.h>
 #include <arrow/c/bridge.h>
@@ -141,8 +145,51 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
         new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
     arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc_));
     RETURN_IF_ERROR(arrow_converter_->Init(state));
+    late_materialization_threshold_ =
+        state->query_options().parquet_late_materialization_threshold;
+    InitLateMaterializationSlots();
   }
   return Status::OK();
+}
+
+void PaimonScanNode::InitLateMaterializationSlots() {
+  filter_slot_indices_.clear();
+  non_filter_slot_indices_.clear();
+  late_materialization_enabled_ = false;
+  // Negative threshold disables late materialization (same as Parquet).
+  if (late_materialization_threshold_ < 0) return;
+
+  unordered_set<SlotId> filter_slot_ids;
+  vector<SlotId> slot_ids;
+  auto collect = [&](const vector<ScalarExpr*>& exprs) {
+    for (ScalarExpr* expr : exprs) {
+      slot_ids.clear();
+      expr->GetSlotIds(&slot_ids);
+      filter_slot_ids.insert(slot_ids.begin(), slot_ids.end());
+    }
+  };
+  collect(conjuncts_);
+  collect(filter_exprs_);
+  if (filter_slot_ids.empty()) return;
+
+  const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
+  for (int i = 0; i < slots.size(); ++i) {
+    const SlotDescriptor* slot = slots[i];
+    // Virtual slots written outside ConvertSlots (ROW__KIND, file metadata). Paimon
+    // row_id / sequence_number are converted from Arrow and participate here.
+    const bool is_row_tracking =
+        slot->virtual_column_type() == TVirtualColumnType::PAIMON_ROW_ID
+        || slot->virtual_column_type()
+            == TVirtualColumnType::PAIMON_SEQUENCE_NUMBER;
+    if (slot->IsVirtual() && !is_row_tracking) continue;
+    if (filter_slot_ids.count(slot->id()) > 0) {
+      filter_slot_indices_.push_back(i);
+    } else {
+      non_filter_slot_indices_.push_back(i);
+    }
+  }
+  late_materialization_enabled_ =
+      !filter_slot_indices_.empty() && !non_filter_slot_indices_.empty();
 }
 
 Status PaimonScanNode::Open(RuntimeState* state) {
@@ -362,10 +409,17 @@ Status PaimonScanNode::FillScratchBatch(RuntimeState* state, bool* eos) {
   int num_rows = std::min<int64_t>(scratch_batch_->capacity,
       paimon_arrow_record_batch_holder_->num_rows() - arrow_batch_row_idx_);
   int end_row_idx = arrow_batch_row_idx_ + num_rows;
+  scratch_arrow_start_row_ = arrow_batch_row_idx_;
 
-  RETURN_IF_ERROR(arrow_converter_->Convert(*paimon_arrow_record_batch_holder_,
-      arrow_batch_row_idx_, end_row_idx, scratch_batch_->tuple_mem,
-      &scratch_batch_->aux_mem_pool));
+  if (late_materialization_enabled_) {
+    RETURN_IF_ERROR(arrow_converter_->ConvertSlots(*paimon_arrow_record_batch_holder_,
+        arrow_batch_row_idx_, end_row_idx, scratch_batch_->tuple_mem,
+        &scratch_batch_->aux_mem_pool, filter_slot_indices_, /*clear_tuples=*/true));
+  } else {
+    RETURN_IF_ERROR(arrow_converter_->Convert(*paimon_arrow_record_batch_holder_,
+        arrow_batch_row_idx_, end_row_idx, scratch_batch_->tuple_mem,
+        &scratch_batch_->aux_mem_pool));
+  }
   if (row_kind_array_ != nullptr) {
     RETURN_IF_ERROR(
         WriteRowKindSlots(arrow_batch_row_idx_, num_rows, scratch_batch_->tuple_mem));
@@ -380,15 +434,76 @@ Status PaimonScanNode::FillScratchBatch(RuntimeState* state, bool* eos) {
   return Status::OK();
 }
 
-void PaimonScanNode::TransferToRowBatch(RowBatch* row_batch) {
+Status PaimonScanNode::MaterializeNonFilterSlots(int start_idx, int end_idx) {
+  DCHECK(late_materialization_enabled_);
+  DCHECK(paimon_arrow_record_batch_holder_ != nullptr);
+  DCHECK_GE(start_idx, 0);
+  DCHECK_LE(end_idx, scratch_batch_->num_tuples);
+  if (start_idx >= end_idx) return Status::OK();
+
+  const int tuple_size = scratch_batch_->tuple_byte_size;
+  const bool* selected = scratch_batch_->selected_rows.get();
+  const int threshold = late_materialization_threshold_;
+  int run_start = -1;
+  int run_last = -1;
+  auto flush_run = [&]() -> Status {
+    if (run_start < 0) return Status::OK();
+    const int arrow_start = scratch_arrow_start_row_ + run_start;
+    const int arrow_end = scratch_arrow_start_row_ + run_last + 1;
+    uint8_t* tuple_mem = scratch_batch_->tuple_mem + run_start * tuple_size;
+    RETURN_IF_ERROR(arrow_converter_->ConvertSlots(*paimon_arrow_record_batch_holder_,
+        arrow_start, arrow_end, tuple_mem, &scratch_batch_->aux_mem_pool,
+        non_filter_slot_indices_, /*clear_tuples=*/false));
+    run_start = -1;
+    run_last = -1;
+    return Status::OK();
+  };
+  for (int i = start_idx; i < end_idx; ++i) {
+    if (!selected[i]) continue;
+    if (run_start < 0) {
+      run_start = i;
+      run_last = i;
+    } else if (i - run_last <= threshold) {
+      run_last = i;
+    } else {
+      RETURN_IF_ERROR(flush_run());
+      run_start = i;
+      run_last = i;
+    }
+  }
+  return flush_run();
+}
+
+Status PaimonScanNode::TransferToRowBatch(RowBatch* row_batch) {
   // This function must not be called when the output batch is already full.
   DCHECK_LT(row_batch->num_rows(), row_batch->capacity());
   DCHECK_EQ(row_batch->row_desc()->tuple_descriptors().size(), 1);
-  const int num_rows_added = ProcessScratchBatchCodegenOrInterpret(row_batch);
-  if (scratch_batch_->tuple_byte_size != 0) {
-    scratch_batch_->FinalizeTupleTransfer(row_batch, num_rows_added);
+  // Empty projection (e.g. COUNT(*)): no tuple data and no filters/conjuncts on slots.
+  // Match HdfsColumnarScanner::FilterScratchBatch — avoid ProcessScratchBatch, which
+  // divides by tuple_byte_size.
+  if (scratch_batch_->tuple_byte_size == 0) {
+    Tuple** output_row =
+        reinterpret_cast<Tuple**>(row_batch->GetRow(row_batch->num_rows()));
+    DCHECK(filter_ctxs_.empty());
+    DCHECK(conjunct_evals_.empty());
+    int num_tuples = std::min(row_batch->capacity() - row_batch->num_rows(),
+        scratch_batch_->num_tuples - scratch_batch_->tuple_idx);
+    memset(output_row, 0, num_tuples * sizeof(Tuple*));
+    scratch_batch_->tuple_idx += num_tuples;
+    DCHECK_EQ(0, scratch_batch_->total_allocated_bytes());
+    for (int i = 0; i < num_tuples; ++i) IncrementNumRowsReturned(1);
+    row_batch->CommitRows(num_tuples);
+    return Status::OK();
   }
+  const int start_idx = scratch_batch_->tuple_idx;
+  const int num_rows_added = ProcessScratchBatchCodegenOrInterpret(row_batch);
+  if (late_materialization_enabled_ && num_rows_added > 0) {
+    // Fill remaining slots only for rows that survived filters/conjuncts.
+    RETURN_IF_ERROR(MaterializeNonFilterSlots(start_idx, scratch_batch_->tuple_idx));
+  }
+  scratch_batch_->FinalizeTupleTransfer(row_batch, num_rows_added);
   row_batch->CommitRows(num_rows_added);
+  return Status::OK();
 }
 
 int PaimonScanNode::ProcessScratchBatchCodegenOrInterpret(RowBatch* dst_batch) {
@@ -806,7 +921,7 @@ Status PaimonScanNode::GetNext(RuntimeState* state, RowBatch* row_batch, bool* e
         return Status::OK();
       }
     }
-    TransferToRowBatch(row_batch);
+    RETURN_IF_ERROR(TransferToRowBatch(row_batch));
   }
 
   UpdateFilterStats();

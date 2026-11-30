@@ -83,13 +83,22 @@ public:
   /// 'start_row_idx' is written to the beginning of tuple_mem.
   /// Caller has to ensure that there is enough memory allocated for the tuples.
   /// Var len string data and collection items are copied into memory allocated in
-  /// mem_pool.
+  /// mem_pool. Clears tuple memory before writing (null indicators start unset).
   Status Convert(const arrow::RecordBatch& record_batch, int start_row_idx,
       int end_row_idx, uint8_t* tuple_mem, MemPool* mem_pool);
 
   /// Same as above, but converts all rows of 'record_batch'.
   Status Convert(const arrow::RecordBatch& record_batch, uint8_t* tuple_mem,
       MemPool* mem_pool);
+
+  /// Converts only the slots whose indices appear in 'slot_indices' for rows
+  /// [start_row_idx, end_row_idx). Indices refer to 'tuple_desc_->slots()'.
+  /// When 'clear_tuples' is true, clears tuple memory first (same as Convert()).
+  /// When false, only the listed slots are written — used for late materialization
+  /// of non-filter columns into already-initialized scratch tuples.
+  Status ConvertSlots(const arrow::RecordBatch& record_batch, int start_row_idx,
+      int end_row_idx, uint8_t* tuple_mem, MemPool* mem_pool,
+      const std::vector<int>& slot_indices, bool clear_tuples);
 
   /// Number of top-level Arrow columns expected by Convert(), i.e. distinct top-level
   /// columns read by the slots.

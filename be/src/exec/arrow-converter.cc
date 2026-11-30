@@ -971,6 +971,18 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
 Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
     int start_row_idx, int end_row_idx, uint8_t* tuple_mem, MemPool* mem_pool) {
   DCHECK_EQ(slot_writers_.size(), tuple_desc_->slots().size()) << "Init() not called";
+  const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
+  vector<int> all_slots;
+  all_slots.reserve(slots.size());
+  for (int i = 0; i < slots.size(); ++i) all_slots.push_back(i);
+  return ConvertSlots(record_batch, start_row_idx, end_row_idx, tuple_mem, mem_pool,
+      all_slots, /*clear_tuples=*/true);
+}
+
+Status ArrowToTupleConverter::ConvertSlots(const arrow::RecordBatch& record_batch,
+    int start_row_idx, int end_row_idx, uint8_t* tuple_mem, MemPool* mem_pool,
+    const vector<int>& slot_indices, bool clear_tuples) {
+  DCHECK_EQ(slot_writers_.size(), tuple_desc_->slots().size()) << "Init() not called";
   DCHECK_LE(0, start_row_idx);
   DCHECK_LE(start_row_idx, end_row_idx);
   DCHECK_LE(end_row_idx, record_batch.num_rows());
@@ -986,8 +998,10 @@ Status ArrowToTupleConverter::Convert(const arrow::RecordBatch& record_batch,
   int num_rows = end_row_idx - start_row_idx;
   // Clear tuple memory to null. This unsets all null flags, when encountering a non-null
   // value in a slot, the flag doesn't have to be cleared.
-  memset(tuple_mem, 0, num_rows * tuple_size);
-  for (int i = 0; i < slots.size(); ++i) {
+  if (clear_tuples) memset(tuple_mem, 0, num_rows * tuple_size);
+  for (int i : slot_indices) {
+    DCHECK_GE(i, 0);
+    DCHECK_LT(i, slots.size());
     if (slots[i]->IsVirtual() && !IsPaimonRowTrackingSlot(*slots[i])) continue;
     std::shared_ptr<arrow::Array> array;
     RETURN_IF_ERROR(GetNestedArray(
