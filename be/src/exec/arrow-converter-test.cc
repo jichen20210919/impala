@@ -1464,6 +1464,42 @@ TEST_F(ArrowConverterTest, StringBulkMemLimitExceeded) {
   limited_pool.FreeAll();
 }
 
+// Exercises BaseSlotWriter's dense non-null path for bool/int/bigint, including a
+// non-zero Arrow slice offset so raw_values() indexing is covered.
+TEST_F(ArrowConverterTest, DensePrimitiveBatch) {
+  for (bool nullable : {false, true}) {
+    SCOPED_TRACE(nullable ? "nullable slots, no nulls" : "non-nullable slots");
+    ColumnCase bool_case = MakeBoolCase(false);
+    bool_case.nullable = nullable;
+    ColumnCase int_case = MakeIntCase(false);
+    int_case.nullable = nullable;
+    arrow::Int64Builder i64_builder;
+    for (int i = 0; i < NUM_ROWS; ++i) {
+      EXPECT_ARROW_OK(i64_builder.Append(GenInt<int64_t>(i)));
+    }
+    std::shared_ptr<arrow::Array> i64_array;
+    ASSERT_TRUE(i64_builder.Finish(&i64_array).ok());
+    ColumnCase bigint_case;
+    bigint_case.name = "bigint";
+    bigint_case.type = ColumnType(TYPE_BIGINT);
+    bigint_case.nullable = nullable;
+    bigint_case.array = i64_array;
+    bigint_case.check_value = [&](int row_idx, const void* slot) {
+      EXPECT_EQ(GenInt<int64_t>(row_idx), *reinterpret_cast<const int64_t*>(slot));
+    };
+
+    ConvertAndCheckTuples({bool_case, int_case, bigint_case}, 0, NUM_ROWS);
+
+    constexpr int SLICE_OFFSET = 3;
+    constexpr int SLICE_LENGTH = 64;
+    ConvertAndCheckTuples(
+        {SliceCase(bool_case, SLICE_OFFSET, SLICE_LENGTH),
+            SliceCase(int_case, SLICE_OFFSET, SLICE_LENGTH),
+            SliceCase(bigint_case, SLICE_OFFSET, SLICE_LENGTH)},
+        0, SLICE_LENGTH);
+  }
+}
+
 // The Impala->Arrow tests below create Impala values by converting the arrow arrays of
 // the cases above, and compare the result of converting them back to Arrow with the
 // original arrays.

@@ -17,6 +17,7 @@
 
 #include "exec/arrow-converter.h"
 
+#include <type_traits>
 #include <unordered_map>
 
 #include <arrow/api.h>
@@ -211,12 +212,49 @@ public:
 
   Status InitArray() { return this->CastArray(&derived_array_); }
 
+  // Non-null ranges skip per-row null checks and Value() call overhead. Numerics copy
+  // from Arrow's contiguous values buffer into strided tuple slots; bools unpack bits.
+  Status WriteSlotBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int end_row_idx, MemPool* mem_pool, RuntimeState* state) override {
+    DCHECK(this->slot_desc_ != nullptr);
+    DCHECK(this->arrow_array_ != nullptr);
+    DCHECK(derived_array_ != nullptr);
+    if (this->NullCountInRange(start_row_idx, end_row_idx) == 0) {
+      return WriteDenseNonNullBatch(tuple_mem, tuple_size, start_row_idx, end_row_idx);
+    }
+    if (UNLIKELY(!this->slot_desc_->is_nullable())) {
+      return Status("Arrow array contains null values for a non-nullable slot.");
+    }
+    return this->template WriteSlotBatchImpl<true>(
+        tuple_mem, tuple_size, start_row_idx, end_row_idx, mem_pool, state);
+  }
+
   Status WriteSlotInternal(int row_idx, void* slot, MemPool* mem_pool, bool* is_valid) {
     Type value = derived_array_->Value(row_idx);
     *reinterpret_cast<Type*>(slot) = value;
     return Status::OK();
   }
 private:
+  Status WriteDenseNonNullBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int end_row_idx) {
+    const int tuple_offset = this->slot_desc_->tuple_offset();
+    const int num_rows = end_row_idx - start_row_idx;
+    if constexpr (std::is_same_v<ArrowArrayType, arrow::BooleanArray>) {
+      for (int i = 0; i < num_rows; ++i) {
+        *reinterpret_cast<bool*>(tuple_mem + i * tuple_size + tuple_offset) =
+            derived_array_->Value(start_row_idx + i);
+      }
+    } else {
+      // PrimitiveArray::raw_values() is already adjusted for the array's offset, so
+      // index 'start_row_idx' is relative to this array (including slices).
+      const Type* src = derived_array_->raw_values() + start_row_idx;
+      for (int i = 0; i < num_rows; ++i) {
+        *reinterpret_cast<Type*>(tuple_mem + i * tuple_size + tuple_offset) = src[i];
+      }
+    }
+    return Status::OK();
+  }
+
   const ArrowArrayType* derived_array_ = nullptr;
 };
 
