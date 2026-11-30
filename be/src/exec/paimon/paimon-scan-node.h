@@ -18,17 +18,27 @@
 #pragma once
 
 #include "common/global-types.h"
-#include "exec/arrow-converter.h"
+#include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/scan-node.h"
 #include "exec/scratch-tuple-batch.h"
 #include "gen-cpp/PaimonObjects_types.h"
 #include "gen-cpp/control_service.pb.h"
 #include "runtime/descriptors.h"
 
-#include <arrow/record_batch.h>
 #include <memory>
 #include <unordered_set>
 #include <vector>
+
+// Arrow headers are not available when cross-compiling to IR (see common/hdfs.h).
+#ifndef IR_COMPILE
+#include "exec/arrow-converter.h"
+#include <arrow/record_batch.h>
+#else
+namespace arrow {
+class Array;
+class RecordBatch;
+}
+#endif
 
 namespace impala {
 
@@ -36,7 +46,11 @@ class MemPool;
 class ExecNode;
 class RuntimeState;
 class Status;
-class PaimonScanPlanNode;
+#ifndef IR_COMPILE
+// ArrowToTupleConverter comes from arrow-converter.h above.
+#else
+class ArrowToTupleConverter;
+#endif
 class PaimonScannerBase;
 class PaimonJniScanner;
 class PaimonNativeScanner;
@@ -164,6 +178,10 @@ class PaimonScanNode : public ScanNode {
   /// Converts the arrow record batches into the tuples of 'scratch_batch_'.
   std::unique_ptr<ArrowToTupleConverter> arrow_converter_;
 
+  /// Reference to the codegened ProcessScratchBatch owned by the PaimonScanPlanNode.
+  const CodegenFnPtr<PaimonScanPlanNode::ProcessScratchBatchFn>&
+      codegend_process_scratch_batch_fn_;
+
   /// Fetch the next arrow record batch from the scanner when needed.
   /// Sets *is_empty_batch to true when no more batches are available.
   Status GetNextBatch(RuntimeState* state, bool* is_empty_batch);
@@ -177,6 +195,14 @@ class PaimonScanNode : public ScanNode {
   /// 'row_batch' until either is exhausted, the limit is reached or the row batch is
   /// full.
   void TransferToRowBatch(RowBatch* row_batch);
+
+  /// Filters 'scratch_batch_' into 'dst_batch', setting selected_rows. Returns the number
+  /// of surviving tuples. Codegen replaces EvalConjuncts; runtime filters stay
+  /// interpreted.
+  int ProcessScratchBatch(RowBatch* dst_batch);
+
+  /// Calls the codegen'd ProcessScratchBatch when available, else the interpreted path.
+  int ProcessScratchBatchCodegenOrInterpret(RowBatch* dst_batch);
 
   /// Moves the leading '_VALUE_KIND' column of the current arrow batch to
   /// 'row_kind_array_' if the scanner reads the row kind.

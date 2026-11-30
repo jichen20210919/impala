@@ -95,6 +95,7 @@ PaimonScanNode::PaimonScanNode(
         pnode.tnode_->paimon_table_scan_node.__isset.minmax_values ?
             pnode.tnode_->paimon_table_scan_node.minmax_values :
             std::vector<TColumnValue>()),
+    codegend_process_scratch_batch_fn_(pnode.codegend_process_scratch_batch_fn_),
     splits_empty_(false) {
   DCHECK_EQ(minmax_slot_offsets_.size(), minmax_values_.size());
 }
@@ -380,28 +381,21 @@ Status PaimonScanNode::FillScratchBatch(RuntimeState* state, bool* eos) {
 }
 
 void PaimonScanNode::TransferToRowBatch(RowBatch* row_batch) {
-  int num_rows_added = 0;
-  while (!scratch_batch_->AtEnd()) {
-    int row_batch_row_idx = row_batch->num_rows() + num_rows_added;
-
-    if (ReachedLimit() || row_batch_row_idx >= row_batch->capacity()) break;
-
-    Tuple* tuple = scratch_batch_->GetTuple(scratch_batch_->tuple_idx);
-    scratch_batch_->tuple_idx++;
-
-    TupleRow* tuple_row = row_batch->GetRow(row_batch_row_idx);
-    tuple_row->SetTuple(0, tuple);
-
-    if (EvalRuntimeFilters(tuple_row)
-        && ExecNode::EvalConjuncts(
-            conjunct_evals().data(), conjunct_evals().size(), tuple_row)) {
-      IncrementNumRowsReturned(1);
-      num_rows_added++;
-    }
+  // This function must not be called when the output batch is already full.
+  DCHECK_LT(row_batch->num_rows(), row_batch->capacity());
+  DCHECK_EQ(row_batch->row_desc()->tuple_descriptors().size(), 1);
+  const int num_rows_added = ProcessScratchBatchCodegenOrInterpret(row_batch);
+  if (scratch_batch_->tuple_byte_size != 0) {
+    scratch_batch_->FinalizeTupleTransfer(row_batch, num_rows_added);
   }
-
-  scratch_batch_->FinalizeTupleTransfer(row_batch, num_rows_added);
   row_batch->CommitRows(num_rows_added);
+}
+
+int PaimonScanNode::ProcessScratchBatchCodegenOrInterpret(RowBatch* dst_batch) {
+  PaimonScanPlanNode::ProcessScratchBatchFn fn =
+      codegend_process_scratch_batch_fn_.load();
+  if (fn != nullptr) return fn(this, dst_batch);
+  return ProcessScratchBatch(dst_batch);
 }
 
 Status PaimonScanNode::SumMergedRowCountsFromRanges(int64_t* row_count) {

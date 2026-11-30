@@ -42,6 +42,7 @@ add_library(ExecIr
   non-grouping-aggregator-ir.cc
   partitioned-hash-join-builder-ir.cc
   partitioned-hash-join-node-ir.cc
+  paimon-scan-node-ir.cc
   select-node-ir.cc
   topn-node-ir.cc
   union-node-ir.cc
