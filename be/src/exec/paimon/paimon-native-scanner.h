@@ -118,17 +118,16 @@ class PaimonNativeScanner : public PaimonScannerBase {
   /// Copies the paimon-cpp reader metrics of 'batch_reader_' into a child profile.
   void UpdateReaderMetrics();
 
-  /// Opens a BatchReader for the split at 'current_split_idx_'.
-  Status OpenReaderForCurrentSplit();
-
-  /// Closes 'batch_reader_' and advances to the next split index.
-  void CloseCurrentSplitReader();
+  /// Opens 'batch_reader_' over 'data_splits_'. Retries without the pushed predicate
+  /// if CreateReader rejects it.
+  Status OpenBatchReader(RuntimeState* state);
 
   /// Truncates 'array' (and its children) to 'length' rows from the start. Used when
   /// a pushed LIMIT would be exceeded by the current batch.
   static void TruncateArrowArray(struct ArrowArray* array, int64_t length);
 
-  /// Time spent deserializing splits and creating the paimon-cpp reader.
+  /// Time spent deserializing splits and creating the paimon-cpp TableRead and
+  /// BatchReader (Prepare path).
   RuntimeProfile::Counter* create_reader_timer_ = nullptr;
   /// Time spent in paimon-cpp BatchReader::NextBatch() or CountReader::CountRows().
   RuntimeProfile::Counter* read_timer_ = nullptr;
@@ -153,9 +152,8 @@ class PaimonNativeScanner : public PaimonScannerBase {
   std::unique_ptr<ArrowArray, ArrowStructDeleter<ArrowArray>> arrow_array_;
   std::unique_ptr<ArrowSchema, ArrowStructDeleter<ArrowSchema>> arrow_schema_;
 
-  /// Deserialized splits from surviving scan ranges, read one at a time.
+  /// Deserialized splits from surviving scan ranges, read by a single BatchReader.
   std::vector<std::shared_ptr<paimon::Split>> data_splits_;
-  size_t current_split_idx_ = 0;
   TPaimonNativeScanSetting native_setting_;
   std::shared_ptr<paimon::Predicate> scan_predicate_;
 };

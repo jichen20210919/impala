@@ -210,15 +210,7 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
     }
   }
 
-  Status status = CreateTableRead(state, native_setting_, scan_predicate_);
-  if (!status.ok() && scan_predicate_ != nullptr) {
-    LOG(WARNING) << "Paimon rejected pushed predicate for table " << table_name_
-                 << ", retrying without it: " << status.GetDetail();
-    table_read_.reset();
-    scan_predicate_.reset();
-    status = CreateTableRead(state, native_setting_, nullptr);
-  }
-  RETURN_IF_ERROR(status);
+  RETURN_IF_ERROR(OpenBatchReader(state));
   return CheckMemLimit(state);
 }
 
@@ -240,22 +232,19 @@ Status PaimonNativeScanner::CreateCountReader(RuntimeState* state,
   return Status::OK();
 }
 
-Status PaimonNativeScanner::OpenReaderForCurrentSplit() {
-  if (current_split_idx_ >= data_splits_.size()) return Status::OK();
-  batch_reader_.reset();
-  std::vector<std::shared_ptr<paimon::Split>> one_split;
-  one_split.push_back(data_splits_[current_split_idx_]);
-  IMPALA_PAIMON_ASSIGN_OR_RETURN(batch_reader_,
-      table_read_->CreateReader(one_split));
-  return Status::OK();
-}
-
-void PaimonNativeScanner::CloseCurrentSplitReader() {
-  if (batch_reader_ != nullptr) {
-    batch_reader_->Close();
+Status PaimonNativeScanner::OpenBatchReader(RuntimeState* state) {
+  // paimon-cpp may reject a predicate when building the read context or when creating
+  // the BatchReader; retry both steps without the predicate.
+  Status status = CreateReader(state, native_setting_, scan_predicate_, data_splits_);
+  if (!status.ok() && scan_predicate_ != nullptr) {
+    LOG(WARNING) << "Paimon rejected pushed predicate for table " << table_name_
+                 << ", retrying without it: " << status.GetDetail();
     batch_reader_.reset();
+    table_read_.reset();
+    scan_predicate_.reset();
+    status = CreateReader(state, native_setting_, nullptr, data_splits_);
   }
-  ++current_split_idx_;
+  return status;
 }
 
 Status PaimonNativeScanner::DeserializeSplits(
@@ -326,40 +315,32 @@ Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
     *rows = 0;
     return Status::OK();
   }
-  while (true) {
-    if (batch_reader_ == nullptr) {
-      if (current_split_idx_ >= data_splits_.size()) {
-        *rows = 0;
-        return Status::OK();
-      }
-      RETURN_IF_ERROR(OpenReaderForCurrentSplit());
-    }
-    paimon::BatchReader::ReadBatch batch;
-    {
-      SCOPED_TIMER(read_timer_);
-      IMPALA_PAIMON_ASSIGN_OR_RETURN(batch, batch_reader_->NextBatch());
-    }
-    if (paimon::BatchReader::IsEofBatch(batch)) {
-      CloseCurrentSplitReader();
-      continue;
-    }
-    COUNTER_ADD(num_batches_counter_, 1);
-    // Close() releases these if the batch is not imported.
-    arrow_array_.reset(batch.first.release());
-    arrow_schema_.reset(batch.second.release());
-    RETURN_IF_ERROR(CheckMemLimit(state));
-    if (pushed_limit_ >= 0) {
-      const int64_t remaining = pushed_limit_ - rows_returned_;
-      if (arrow_array_->length > remaining) {
-        TruncateArrowArray(arrow_array_.get(), remaining);
-      }
-      rows_returned_ += arrow_array_->length;
-    }
-    *array = arrow_array_.get();
-    *schema = arrow_schema_.get();
-    *rows = arrow_array_->length;
+  DCHECK(batch_reader_ != nullptr);
+  paimon::BatchReader::ReadBatch batch;
+  {
+    SCOPED_TIMER(read_timer_);
+    IMPALA_PAIMON_ASSIGN_OR_RETURN(batch, batch_reader_->NextBatch());
+  }
+  if (paimon::BatchReader::IsEofBatch(batch)) {
+    *rows = 0;
     return Status::OK();
   }
+  COUNTER_ADD(num_batches_counter_, 1);
+  // Close() releases these if the batch is not imported.
+  arrow_array_.reset(batch.first.release());
+  arrow_schema_.reset(batch.second.release());
+  RETURN_IF_ERROR(CheckMemLimit(state));
+  if (pushed_limit_ >= 0) {
+    const int64_t remaining = pushed_limit_ - rows_returned_;
+    if (arrow_array_->length > remaining) {
+      TruncateArrowArray(arrow_array_.get(), remaining);
+    }
+    rows_returned_ += arrow_array_->length;
+  }
+  *array = arrow_array_.get();
+  *schema = arrow_schema_.get();
+  *rows = arrow_array_->length;
+  return Status::OK();
 }
 
 Status PaimonNativeScanner::CountRows(RuntimeState* state, int64_t* row_count) {
@@ -462,7 +443,6 @@ void PaimonNativeScanner::ReleaseResources() {
   table_read_.reset();
   // Splits were deserialized into 'pool_'; drop them before Detach().
   data_splits_.clear();
-  current_split_idx_ = 0;
   file_system_.reset();
   if (reader_context_ != nullptr) {
     ExecEnv::GetInstance()->disk_io_mgr()->UnregisterContext(reader_context_.get());
