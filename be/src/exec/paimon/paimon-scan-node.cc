@@ -144,6 +144,8 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
     scratch_batch_.reset(
         new ScratchTupleBatch(*tuple_desc_, state->batch_size(), mem_tracker()));
     arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc_));
+    // Long strings borrow Arrow buffers until TransferToRowBatch materializes survivors.
+    arrow_converter_->set_zero_copy_strings(true);
     RETURN_IF_ERROR(arrow_converter_->Init(state));
     late_materialization_threshold_ =
         state->query_options().parquet_late_materialization_threshold;
@@ -500,6 +502,14 @@ Status PaimonScanNode::TransferToRowBatch(RowBatch* row_batch) {
   if (late_materialization_enabled_ && num_rows_added > 0) {
     // Fill remaining slots only for rows that survived filters/conjuncts.
     RETURN_IF_ERROR(MaterializeNonFilterSlots(start_idx, scratch_batch_->tuple_idx));
+  }
+  if (arrow_converter_->zero_copy_strings() && num_rows_added > 0) {
+    // Deep-copy surviving long strings into aux_mem_pool before they leave the
+    // Arrow batch lifetime. Filtered rows keep Arrow pointers and are never copied.
+    RETURN_IF_ERROR(arrow_converter_->MaterializeExternalStringSlots(
+        scratch_batch_->tuple_mem, scratch_batch_->tuple_byte_size, start_idx,
+        scratch_batch_->tuple_idx, scratch_batch_->selected_rows.get(),
+        &scratch_batch_->aux_mem_pool));
   }
   scratch_batch_->FinalizeTupleTransfer(row_batch, num_rows_added);
   row_batch->CommitRows(num_rows_added);

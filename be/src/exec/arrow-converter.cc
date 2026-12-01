@@ -390,16 +390,21 @@ class StringSlotWriter :
     public SlotWriterImpl<StringSlotWriter<ArrowArrayType>> {
 public:
   // 'max_len' is the VARCHAR length, or -1 if values are not truncated.
-  StringSlotWriter(const SlotDescriptor* slot_desc, int max_len, RuntimeState* state) :
+  // When 'zero_copy' is true, long strings Assign into Arrow buffers; the caller must
+  // deep-copy survivors before releasing the batch.
+  StringSlotWriter(const SlotDescriptor* slot_desc, int max_len, RuntimeState* state,
+      bool zero_copy) :
       SlotWriterImpl<StringSlotWriter<ArrowArrayType>>(slot_desc),
       max_len_(max_len),
-      state_(state) {
+      state_(state),
+      zero_copy_(zero_copy) {
   }
 
   Status InitArray() { return this->CastArray(&string_array_); }
 
   // Bulk-allocate bytes for all non-smallified strings in the batch, then memcpy once
-  // per value into that buffer. Avoids a MemPool round-trip per long string.
+  // per value into that buffer. Avoids a MemPool round-trip per long string. With
+  // zero_copy_, long strings point into Arrow instead.
   Status WriteSlotBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
       int end_row_idx, MemPool* mem_pool, RuntimeState* state) override {
     DCHECK(this->slot_desc_ != nullptr);
@@ -423,6 +428,7 @@ public:
     if (string_value->Smallify()) {
       return Status::OK();
     }
+    if (zero_copy_) return Status::OK();
 
     uint32_t buffer_size = v.size();
     char* buffer = reinterpret_cast<char*>(mem_pool->TryAllocateUnaligned(buffer_size));
@@ -452,6 +458,32 @@ private:
       int end_row_idx, MemPool* mem_pool) {
     NullIndicatorOffset null_indicator_offset = this->slot_desc_->null_indicator_offset();
     int tuple_offset = this->slot_desc_->tuple_offset();
+
+    if (zero_copy_) {
+      for (int row_idx = start_row_idx; row_idx < end_row_idx; ++row_idx) {
+        Tuple* tuple = reinterpret_cast<Tuple*>(
+            tuple_mem + (row_idx - start_row_idx) * tuple_size);
+        if constexpr (NULLABLE_SLOT) {
+          if (string_array_->IsNull(row_idx)) {
+            tuple->SetNull(null_indicator_offset);
+            continue;
+          }
+        } else {
+          DCHECK(!string_array_->IsNull(row_idx));
+        }
+        std::string_view v = GetTruncatedValue(row_idx);
+        StringValue* string_value =
+            reinterpret_cast<StringValue*>(tuple->GetSlot(tuple_offset));
+        string_value->Assign(const_cast<char*>(v.data()), v.size());
+        // Always call Smallify(); DCHECK alone is a no-op in NDEBUG builds.
+        if (v.size() <= SmallableString::SMALL_LIMIT) {
+          bool smallified = string_value->Smallify();
+          DCHECK(smallified);
+          (void)smallified;
+        }
+      }
+      return Status::OK();
+    }
 
     // Pass 1: total bytes needed for strings that do not fit in SmallableString.
     int64_t bulk_bytes = 0;
@@ -494,7 +526,10 @@ private:
           reinterpret_cast<StringValue*>(tuple->GetSlot(tuple_offset));
       if (v.size() <= SmallableString::SMALL_LIMIT) {
         string_value->Assign(const_cast<char*>(v.data()), v.size());
-        DCHECK(string_value->Smallify());
+        // Always call Smallify(); DCHECK alone is a no-op in NDEBUG builds.
+        bool smallified = string_value->Smallify();
+        DCHECK(smallified);
+        (void)smallified;
       } else {
         DCHECK(bulk_ptr != nullptr);
         memcpy(bulk_ptr, v.data(), v.size());
@@ -514,6 +549,7 @@ private:
   const ArrowArrayType* string_array_ = nullptr;
   const int max_len_;
   RuntimeState* state_;
+  const bool zero_copy_;
 };
 
 class CharSlotWriter : public SlotWriterImpl<CharSlotWriter> {
@@ -725,8 +761,10 @@ private:
 };
 
 // Creates the writer for 'type' in 'writer'. SetArray() must be called before use.
+// 'zero_copy_strings' only affects top-level STRING/VARCHAR/BINARY writers.
 Status CreateSlotWriter(const SlotDescriptor* slot_desc, const ColumnType& type,
-    RuntimeState* state, std::unique_ptr<SlotWriter>* writer) {
+    RuntimeState* state, std::unique_ptr<SlotWriter>* writer,
+    bool zero_copy_strings = false) {
   switch (type.type) {
     case TYPE_CHAR: {
       writer->reset(new CharSlotWriter(slot_desc, type.len));
@@ -736,11 +774,11 @@ Status CreateSlotWriter(const SlotDescriptor* slot_desc, const ColumnType& type,
     case TYPE_VARCHAR: {
       int max_len = type.type == TYPE_VARCHAR ? type.len : -1;
       if (type.IsBinaryType()) { // byte[]
-        writer->reset(
-            new StringSlotWriter<arrow::BinaryArray>(slot_desc, max_len, state));
+        writer->reset(new StringSlotWriter<arrow::BinaryArray>(
+            slot_desc, max_len, state, zero_copy_strings));
       } else {
-        writer->reset(
-            new StringSlotWriter<arrow::StringArray>(slot_desc, max_len, state));
+        writer->reset(new StringSlotWriter<arrow::StringArray>(
+            slot_desc, max_len, state, zero_copy_strings));
       }
       break;
     }
@@ -957,8 +995,44 @@ Status ArrowToTupleConverter::Init(RuntimeState* state) {
       continue;
     }
     std::unique_ptr<SlotWriter> writer;
-    RETURN_IF_ERROR(CreateSlotWriter(slot_desc, slot_desc->type(), state, &writer));
+    RETURN_IF_ERROR(CreateSlotWriter(
+        slot_desc, slot_desc->type(), state, &writer, zero_copy_strings_));
     slot_writers_.push_back(std::move(writer));
+  }
+  return Status::OK();
+}
+
+Status ArrowToTupleConverter::MaterializeExternalStringSlots(uint8_t* tuple_mem,
+    int tuple_size, int start_tuple_idx, int end_tuple_idx, const bool* selected,
+    MemPool* mem_pool) {
+  if (!zero_copy_strings_ || start_tuple_idx >= end_tuple_idx) return Status::OK();
+  DCHECK(tuple_mem != nullptr);
+  DCHECK(mem_pool != nullptr);
+  DCHECK_GT(tuple_size, 0);
+  DCHECK_GE(start_tuple_idx, 0);
+  const vector<SlotDescriptor*>& slots = tuple_desc_->slots();
+  for (int i = start_tuple_idx; i < end_tuple_idx; ++i) {
+    if (selected != nullptr && !selected[i]) continue;
+    Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_size);
+    for (const SlotDescriptor* slot_desc : slots) {
+      if (!slot_desc->type().IsVarLenStringType()) continue;
+      if (slot_desc->type().type == TYPE_CHAR) continue;
+      if (slot_desc->is_nullable() && tuple->IsNull(slot_desc->null_indicator_offset())) {
+        continue;
+      }
+      StringValue* sv =
+          reinterpret_cast<StringValue*>(tuple->GetSlot(slot_desc->tuple_offset()));
+      if (sv->IsSmall()) continue;
+      const int len = sv->Len();
+      char* buffer = reinterpret_cast<char*>(mem_pool->TryAllocateUnaligned(len));
+      if (UNLIKELY(buffer == nullptr)) {
+        string details = Substitute(
+            "Failed to allocate $0 bytes for Arrow string materialization.", len);
+        return mem_pool->mem_tracker()->MemLimitExceeded(state_, details, len);
+      }
+      memcpy(buffer, sv->Ptr(), len);
+      sv->Assign(buffer, len);
+    }
   }
   return Status::OK();
 }

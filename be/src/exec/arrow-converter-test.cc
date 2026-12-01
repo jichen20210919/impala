@@ -1480,6 +1480,82 @@ TEST_F(ArrowConverterTest, StringBulkMaterialization) {
   ConvertAndCheckTuples({varchar_case}, 0, array->length());
 }
 
+// Zero-copy long strings borrow Arrow buffers until MaterializeExternalStringSlots
+// copies survivors into the MemPool. Filtered rows are never copied.
+TEST_F(ArrowConverterTest, StringZeroCopyMaterializeSurvivors) {
+  arrow::StringBuilder builder;
+  EXPECT_ARROW_OK(builder.AppendNull());
+  EXPECT_ARROW_OK(builder.Append("hi"));
+  EXPECT_ARROW_OK(builder.Append(std::string(64, 'a')));
+  EXPECT_ARROW_OK(builder.Append(std::string(128, 'b')));
+  EXPECT_ARROW_OK(builder.Append(std::string(12, 'c')));
+  std::shared_ptr<arrow::Array> array;
+  ASSERT_TRUE(builder.Finish(&array).ok());
+  const int num_rows = array->length();
+
+  TupleDescriptor* tuple_desc = BuildTupleDesc({ColumnType(TYPE_STRING)}, {true});
+  uint8_t* tuple_mem = mem_pool_->Allocate(num_rows * tuple_desc->byte_size());
+  MemPool string_pool(&tracker_);
+
+  ArrowToTupleConverter converter(tuple_desc);
+  converter.set_zero_copy_strings(true);
+  ASSERT_OK(converter.Init(runtime_state_));
+
+  ASSERT_OK(converter.Convert(
+      *MakeRecordBatch({array}), 0, num_rows, tuple_mem, &string_pool));
+  // Zero-copy convert should not allocate long-string bytes into the pool.
+  EXPECT_EQ(0, string_pool.total_allocated_bytes());
+
+  const auto* str_array = static_cast<const arrow::StringArray*>(array.get());
+  for (int i = 0; i < num_rows; ++i) {
+    Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_desc->byte_size());
+    if (str_array->IsNull(i)) {
+      EXPECT_TRUE(tuple->IsNull(tuple_desc->slots()[0]->null_indicator_offset()));
+      continue;
+    }
+    std::string_view expected = str_array->Value(i);
+    StringValue* sv = reinterpret_cast<StringValue*>(
+        tuple->GetSlot(tuple_desc->slots()[0]->tuple_offset()));
+    ASSERT_EQ(expected.size(), sv->Len());
+    EXPECT_EQ(0, memcmp(expected.data(), sv->Ptr(), expected.size()));
+    EXPECT_EQ(expected.size() <= SmallableString::SMALL_LIMIT, sv->IsSmall());
+    if (!sv->IsSmall()) {
+      // Still points into the Arrow buffer.
+      EXPECT_EQ(expected.data(), sv->Ptr());
+    }
+  }
+
+  // Only rows 2 and 4 survive (both long).
+  std::unique_ptr<bool[]> selected(new bool[num_rows]);
+  selected[0] = false;
+  selected[1] = false;
+  selected[2] = true;
+  selected[3] = false;
+  selected[4] = true;
+  ASSERT_OK(converter.MaterializeExternalStringSlots(
+      tuple_mem, tuple_desc->byte_size(), 0, num_rows, selected.get(), &string_pool));
+  EXPECT_EQ(64 + 12, string_pool.total_allocated_bytes());
+
+  for (int i : {2, 4}) {
+    Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + i * tuple_desc->byte_size());
+    std::string_view expected = str_array->Value(i);
+    StringValue* sv = reinterpret_cast<StringValue*>(
+        tuple->GetSlot(tuple_desc->slots()[0]->tuple_offset()));
+    ASSERT_EQ(expected.size(), sv->Len());
+    EXPECT_EQ(0, memcmp(expected.data(), sv->Ptr(), expected.size()));
+    EXPECT_NE(expected.data(), sv->Ptr());
+  }
+  // Filtered long row still points at Arrow (never copied).
+  {
+    Tuple* tuple = reinterpret_cast<Tuple*>(tuple_mem + 3 * tuple_desc->byte_size());
+    std::string_view expected = str_array->Value(3);
+    StringValue* sv = reinterpret_cast<StringValue*>(
+        tuple->GetSlot(tuple_desc->slots()[0]->tuple_offset()));
+    EXPECT_EQ(expected.data(), sv->Ptr());
+  }
+  string_pool.FreeAll();
+}
+
 // Bulk allocation for the Convert() path must fail when the MemPool limit is too small
 // for the combined long-string bytes.
 TEST_F(ArrowConverterTest, StringBulkMemLimitExceeded) {

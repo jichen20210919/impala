@@ -71,10 +71,21 @@ public:
 ///
 /// STRUCT slots are written inline in their tuple. ARRAY and MAP slots point to item
 /// tuples allocated from the pool passed to Convert().
+///
+/// By default, long STRING/VARCHAR/BINARY values are copied into 'mem_pool'. When
+/// zero-copy strings are enabled (see set_zero_copy_strings()), long values may point
+/// into the Arrow batch until MaterializeExternalStringSlots() copies survivors into
+/// 'mem_pool'.
 class ArrowToTupleConverter {
 public:
   explicit ArrowToTupleConverter(const TupleDescriptor* tuple_desc);
   ~ArrowToTupleConverter();
+
+  /// When true, long top-level string slots Assign into Arrow buffers instead of
+  /// copying into the MemPool. Must be set before Init(). Callers must run
+  /// MaterializeExternalStringSlots() for surviving tuples before releasing the batch.
+  void set_zero_copy_strings(bool v) { zero_copy_strings_ = v; }
+  bool zero_copy_strings() const { return zero_copy_strings_; }
 
   /// Creates the slot writers. Returns an error if a scalar slot type is not supported.
   Status Init(RuntimeState* state);
@@ -83,7 +94,8 @@ public:
   /// 'start_row_idx' is written to the beginning of tuple_mem.
   /// Caller has to ensure that there is enough memory allocated for the tuples.
   /// Var len string data and collection items are copied into memory allocated in
-  /// mem_pool. Clears tuple memory before writing (null indicators start unset).
+  /// mem_pool unless zero-copy strings are enabled. Clears tuple memory before writing
+  /// (null indicators start unset).
   Status Convert(const arrow::RecordBatch& record_batch, int start_row_idx,
       int end_row_idx, uint8_t* tuple_mem, MemPool* mem_pool);
 
@@ -99,6 +111,12 @@ public:
   Status ConvertSlots(const arrow::RecordBatch& record_batch, int start_row_idx,
       int end_row_idx, uint8_t* tuple_mem, MemPool* mem_pool,
       const std::vector<int>& slot_indices, bool clear_tuples);
+
+  /// Deep-copies non-smallified top-level string slots of selected tuples in
+  /// [start_tuple_idx, end_tuple_idx) into 'mem_pool'. 'selected' may be null to
+  /// materialize every tuple in the range. No-op when zero-copy strings are disabled.
+  Status MaterializeExternalStringSlots(uint8_t* tuple_mem, int tuple_size,
+      int start_tuple_idx, int end_tuple_idx, const bool* selected, MemPool* mem_pool);
 
   /// Number of top-level Arrow columns expected by Convert(), i.e. distinct top-level
   /// columns read by the slots.
@@ -133,6 +151,8 @@ private:
   std::vector<int> slot_columns_;
   /// Number of batch columns, i.e. distinct top-level columns read by the slots.
   int num_columns_ = 0;
+  /// See set_zero_copy_strings().
+  bool zero_copy_strings_ = false;
 };
 
 } // namespace impala
