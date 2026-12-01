@@ -30,6 +30,8 @@
 
 namespace impala {
 
+class PaimonAsyncReadCompleter;
+
 namespace io {
 class RequestContext;
 }
@@ -38,12 +40,15 @@ class RequestContext;
 /// through the Impala IoMgr (and its data cache) on 'reader_context'. File metadata
 /// comes from libhdfs and is cached per path. Write operations are not supported.
 ///
-/// Thread-safe. 'reader_context' must outlive this object and every stream it opens.
+/// Thread-safe. 'reader_context' and 'async_completer' must outlive this object and
+/// every stream it opens. Drain 'async_completer' before destroying those streams.
 class ImpalaPaimonFileSystem : public paimon::FileSystem {
  public:
   /// 'cache_options' is a combination of io::BufferOpts caching flags applied to every
   /// read. It must not include USE_HDFS_CACHE, since reads use client buffers.
-  ImpalaPaimonFileSystem(io::RequestContext* reader_context, int cache_options);
+  /// 'async_completer' completes ReadAsync() without blocking the caller.
+  ImpalaPaimonFileSystem(io::RequestContext* reader_context, int cache_options,
+      PaimonAsyncReadCompleter* async_completer);
 
   paimon::Result<std::unique_ptr<paimon::InputStream>> Open(
       const std::string& path) const override;
@@ -90,6 +95,7 @@ class ImpalaPaimonFileSystem : public paimon::FileSystem {
 
   io::RequestContext* const reader_context_;
   const int cache_options_;
+  PaimonAsyncReadCompleter* const async_completer_;
   mutable PathInfoCache path_cache_;
 };
 

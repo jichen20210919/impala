@@ -19,13 +19,13 @@
 
 #include <algorithm>
 
+#include "exec/paimon/paimon-async-read-completer.h"
 #include "exec/paimon/paimon-native-util.h"
 #include "runtime/io/request-context.h"
 #include "runtime/io/request-ranges.h"
 
 #include "common/names.h"
 
-using impala::io::BufferDescriptor;
 using impala::io::BufferOpts;
 using impala::io::RequestContext;
 using impala::io::ScanRange;
@@ -33,13 +33,15 @@ using impala::io::ScanRange;
 namespace impala {
 
 ImpalaPaimonInputStream::ImpalaPaimonInputStream(RequestContext* reader_context,
-    string path, hdfsFS fs, int64_t length, int64_t mtime_ms, int cache_options)
+    string path, hdfsFS fs, int64_t length, int64_t mtime_ms, int cache_options,
+    PaimonAsyncReadCompleter* async_completer)
   : reader_context_(reader_context),
     path_(std::move(path)),
     fs_(fs),
     length_(length),
     mtime_ms_(mtime_ms),
-    cache_options_(cache_options) {}
+    cache_options_(cache_options),
+    async_completer_(async_completer) {}
 
 ImpalaPaimonInputStream::~ImpalaPaimonInputStream() { range_pool_.Clear(); }
 
@@ -73,16 +75,30 @@ paimon::Result<int64_t> ImpalaPaimonInputStream::Read(
 
 void ImpalaPaimonInputStream::ReadAsync(char* buffer, int64_t size, int64_t offset,
     std::function<void(paimon::Status)>&& callback) {
-  // TODO: issue the scan range without blocking once paimon-cpp runs on an Impala
-  // executor.
-  paimon::Result<int64_t> bytes_read = ReadAt(buffer, size, offset);
-  if (!bytes_read.ok()) {
-    callback(bytes_read.status());
-  } else if (bytes_read.value() != size) {
-    callback(paimon::Status::IOError("Short read of ", bytes_read.value(), " bytes, ",
-        size, " requested, at offset ", offset, " of ", path_));
-  } else {
+  DCHECK(async_completer_ != nullptr);
+  paimon::Result<int64_t> len = ValidateRead(size, offset);
+  if (!len.ok()) {
+    callback(len.status());
+    return;
+  }
+  if (len.value() == 0) {
     callback(paimon::Status::OK());
+    return;
+  }
+  paimon::Result<ScanRange*> range = StartRead(buffer, len.value(), offset);
+  if (!range.ok()) {
+    callback(range.status());
+    return;
+  }
+  PaimonAsyncReadCompleter::Request request;
+  request.range = range.value();
+  request.expected_len = len.value();
+  request.path = path_;
+  request.callback = std::move(callback);
+  if (!async_completer_->Offer(request)) {
+    // The scanner is closing and the pool is shut down. Finish on this thread so the
+    // range is not left in flight without a GetNext() consumer.
+    PaimonAsyncReadCompleter::Complete(request);
   }
 }
 
@@ -95,7 +111,7 @@ paimon::Result<int64_t> ImpalaPaimonInputStream::ValidateRead(
   return std::min(size, length_ - offset);
 }
 
-paimon::Status ImpalaPaimonInputStream::IssueRead(
+paimon::Result<ScanRange*> ImpalaPaimonInputStream::StartRead(
     char* buffer, int64_t len, int64_t offset) {
   ScanRange* range = ScanRange::AllocateScanRange(&range_pool_,
       ScanRange::FileInfo{path_.c_str(), fs_, mtime_ms_}, len, offset, {}, nullptr,
@@ -104,19 +120,22 @@ paimon::Status ImpalaPaimonInputStream::IssueRead(
   bool needs_buffers;
   Status status = reader_context_->StartScanRange(range, &needs_buffers);
   DCHECK(!status.ok() || !needs_buffers) << "Already provided a buffer";
-  unique_ptr<BufferDescriptor> io_buffer;
-  if (status.ok()) status = range->GetNext(&io_buffer);
-  int64_t bytes_read = 0;
-  if (io_buffer != nullptr) {
-    bytes_read = io_buffer->len();
-    range->ReturnBuffer(std::move(io_buffer));
-  }
   if (!status.ok()) return ToPaimonStatus(status);
-  if (bytes_read != len) {
-    return paimon::Status::IOError("Short read of ", bytes_read, " bytes, ", len,
-        " expected, at offset ", offset, " of ", path_);
-  }
-  return paimon::Status::OK();
+  return range;
+}
+
+paimon::Status ImpalaPaimonInputStream::IssueRead(
+    char* buffer, int64_t len, int64_t offset) {
+  paimon::Result<ScanRange*> range = StartRead(buffer, len, offset);
+  if (!range.ok()) return range.status();
+  PaimonAsyncReadCompleter::Request request;
+  request.range = range.value();
+  request.expected_len = len;
+  request.path = path_;
+  paimon::Status result = paimon::Status::OK();
+  request.callback = [&result](paimon::Status status) { result = std::move(status); };
+  PaimonAsyncReadCompleter::Complete(request);
+  return result;
 }
 
 paimon::Result<int64_t> ImpalaPaimonInputStream::ReadAt(

@@ -22,6 +22,7 @@
 
 #include "common/status.h"
 #include "exec/paimon/impala-paimon-input-stream.h"
+#include "exec/paimon/paimon-async-read-completer.h"
 #include "exec/paimon/paimon-native-util.h"
 #include "runtime/hdfs-fs-cache.h"
 #include "runtime/io/request-context.h"
@@ -51,10 +52,13 @@ paimon::FileStatus ToFileStatus(const string& path, const hdfsFileInfo& info) {
 
 } // namespace
 
-ImpalaPaimonFileSystem::ImpalaPaimonFileSystem(
-    RequestContext* reader_context, int cache_options)
-  : reader_context_(reader_context), cache_options_(cache_options) {
+ImpalaPaimonFileSystem::ImpalaPaimonFileSystem(RequestContext* reader_context,
+    int cache_options, PaimonAsyncReadCompleter* async_completer)
+  : reader_context_(reader_context),
+    cache_options_(cache_options),
+    async_completer_(async_completer) {
   DCHECK(reader_context_ != nullptr);
+  DCHECK(async_completer_ != nullptr);
   DCHECK_EQ(cache_options_ & BufferOpts::USE_HDFS_CACHE, 0);
 }
 
@@ -105,8 +109,9 @@ paimon::Result<unique_ptr<paimon::InputStream>> ImpalaPaimonFileSystem::Open(
   PathInfo info;
   PAIMON_RETURN_NOT_OK(GetPathInfo(path, &info));
   if (info.is_dir) return paimon::Status::Invalid("Cannot open directory ", path);
-  return unique_ptr<paimon::InputStream>(new ImpalaPaimonInputStream(
-      reader_context_, path, info.fs, info.length, info.mtime_ms, cache_options_));
+  return unique_ptr<paimon::InputStream>(
+      new ImpalaPaimonInputStream(reader_context_, path, info.fs, info.length,
+          info.mtime_ms, cache_options_, async_completer_));
 }
 
 paimon::Result<unique_ptr<paimon::OutputStream>> ImpalaPaimonFileSystem::Create(
