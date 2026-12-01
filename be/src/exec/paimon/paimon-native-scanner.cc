@@ -32,6 +32,7 @@
 #include "gutil/strings/substitute.h"
 #include "exec/paimon/impala-paimon-file-system.h"
 #include "exec/paimon/impala-paimon-memory-pool.h"
+#include "exec/paimon/paimon-async-read-completer.h"
 #include "exec/paimon/paimon-native-util.h"
 #include "exec/paimon/paimon-predicate-converter.h"
 #include "exec/paimon/paimon-scan-node.h"
@@ -62,6 +63,14 @@ DEFINE_int32(paimon_native_scan_row_to_batch_threads, 4,
     "Number of threads a native Paimon scan node uses to convert merged rows to "
     "batches when reading primary key tables. 1 disables multi-threaded conversion.");
 DEFINE_validator(paimon_native_scan_row_to_batch_threads, ge_one);
+DEFINE_int32(paimon_native_scan_async_read_threads, 4,
+    "Number of threads that wait on IoMgr ScanRange::GetNext() to complete "
+    "ImpalaPaimonInputStream::ReadAsync() callbacks for a native Paimon scan.");
+DEFINE_validator(paimon_native_scan_async_read_threads, ge_one);
+DEFINE_int32(paimon_native_scan_async_read_queue_size, 256,
+    "Maximum number of outstanding ReadAsync completions queued per native Paimon "
+    "scan. Offer() blocks when the queue is full.");
+DEFINE_validator(paimon_native_scan_async_read_queue_size, ge_one);
 
 DECLARE_bool(always_use_data_cache);
 
@@ -87,7 +96,7 @@ int PaimonNativeScanner::ChooseCacheOptions(
   return io::BufferOpts::NO_CACHING;
 }
 
-void PaimonNativeScanner::SetupFileSystem(
+Status PaimonNativeScanner::SetupFileSystem(
     RuntimeState* state, const std::string& table_location) {
   reader_context_ = ExecEnv::GetInstance()->disk_io_mgr()->RegisterContext();
   RuntimeProfile* profile = scan_node_.runtime_profile();
@@ -105,8 +114,13 @@ void PaimonNativeScanner::SetupFileSystem(
   reader_context_->set_data_cache_miss_bytes_counter(
       ADD_COUNTER(profile, "DataCacheMissBytes", TUnit::BYTES));
 
-  file_system_ = std::make_shared<ImpalaPaimonFileSystem>(
-      reader_context_.get(), ChooseCacheOptions(state, table_location));
+  async_read_completer_.reset(new PaimonAsyncReadCompleter());
+  RETURN_IF_ERROR(async_read_completer_->Init(FLAGS_paimon_native_scan_async_read_threads,
+      FLAGS_paimon_native_scan_async_read_queue_size));
+
+  file_system_ = std::make_shared<ImpalaPaimonFileSystem>(reader_context_.get(),
+      ChooseCacheOptions(state, table_location), async_read_completer_.get());
+  return Status::OK();
 }
 
 Status PaimonNativeScanner::CheckMemLimit(RuntimeState* state) {
@@ -186,7 +200,7 @@ Status PaimonNativeScanner::Prepare(RuntimeState* state) {
   mem_tracker_ = state->obj_pool()->Add(
       new MemTracker(-1, "Paimon Native Reader", scan_node_.mem_tracker()));
   pool_ = std::make_shared<ImpalaPaimonMemoryPool>(mem_tracker_);
-  SetupFileSystem(state, setting.table_location);
+  RETURN_IF_ERROR(SetupFileSystem(state, setting.table_location));
 
   RETURN_IF_ERROR(DeserializeSplits(&data_splits_));
 
@@ -428,7 +442,8 @@ void PaimonNativeScanner::Close(RuntimeState* state) { ReleaseResources(); }
 
 void PaimonNativeScanner::ReleaseResources() {
   if (reader_context_ != nullptr) {
-    // Unblock any read in flight before tearing down the paimon-cpp reader.
+    // Unblock any GetNext() waiting in the async completer before tearing down
+    // the paimon-cpp reader.
     reader_context_->Cancel();
     UpdateIoCounters();
   }
@@ -444,7 +459,13 @@ void PaimonNativeScanner::ReleaseResources() {
   table_read_.reset();
   // Splits were deserialized into 'pool_'; drop them before Detach().
   data_splits_.clear();
+  // Stop issuing new ReadAsync work, then drain in-flight GetNext/callback work
+  // before destroying streams owned by 'file_system_'.
+  if (async_read_completer_ != nullptr) {
+    async_read_completer_->DrainAndShutdown();
+  }
   file_system_.reset();
+  async_read_completer_.reset();
   if (reader_context_ != nullptr) {
     ExecEnv::GetInstance()->disk_io_mgr()->UnregisterContext(reader_context_.get());
     reader_context_.reset();

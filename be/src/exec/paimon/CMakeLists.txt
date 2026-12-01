@@ -25,6 +25,7 @@ add_library(ExecPaimon
  impala-paimon-file-system.cc
  impala-paimon-input-stream.cc
  impala-paimon-memory-pool.cc
+ paimon-async-read-completer.cc
  paimon-scan-node.cc
  paimon-scanner-base.cc
  paimon-jni-scanner.cc
@@ -119,10 +120,12 @@ if (BUILD_WITH_NO_TESTS)
 endif()
 
 add_library(ExecPaimonTests STATIC
+  impala-paimon-input-stream-test.cc
   impala-paimon-memory-pool-test.cc
   paimon-predicate-converter-test.cc
 )
 add_dependencies(ExecPaimonTests gen-deps)
 
+ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-input-stream-test ImpalaPaimonInputStreamTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-memory-pool-test ImpalaPaimonMemoryPoolTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-predicate-converter-test PaimonPredicateConverterTest.*)

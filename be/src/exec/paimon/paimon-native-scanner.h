@@ -31,6 +31,7 @@ namespace impala {
 class ImpalaPaimonFileSystem;
 class ImpalaPaimonMemoryPool;
 class MemTracker;
+class PaimonAsyncReadCompleter;
 class TPaimonNativeScanSetting;
 
 namespace io {
@@ -74,8 +75,9 @@ class PaimonNativeScanner : public PaimonScannerBase {
   void Close(RuntimeState* state) override;
 
  private:
-  /// Registers the IoMgr reader context and creates 'file_system_' on top of it.
-  void SetupFileSystem(RuntimeState* state, const std::string& table_location);
+  /// Registers the IoMgr reader context, creates the ReadAsync completion pool, and
+  /// creates 'file_system_' on top of them.
+  Status SetupFileSystem(RuntimeState* state, const std::string& table_location);
 
   /// Returns the io::BufferOpts caching flags for reads of a table at 'table_location'.
   static int ChooseCacheOptions(RuntimeState* state, const std::string& table_location);
@@ -144,6 +146,8 @@ class PaimonNativeScanner : public PaimonScannerBase {
   MemTracker* mem_tracker_ = nullptr;
   /// IoMgr context for all reads issued by 'file_system_'. Unregistered in Close().
   std::unique_ptr<io::RequestContext> reader_context_;
+  /// Completes ReadAsync GetNext() waits for streams opened by 'file_system_'.
+  std::unique_ptr<PaimonAsyncReadCompleter> async_read_completer_;
   std::shared_ptr<ImpalaPaimonFileSystem> file_system_;
   std::shared_ptr<ImpalaPaimonMemoryPool> pool_;
   std::unique_ptr<paimon::TableRead> table_read_;

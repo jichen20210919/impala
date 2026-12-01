@@ -29,19 +29,28 @@
 
 namespace impala {
 
+class PaimonAsyncReadCompleter;
+
 namespace io {
 class RequestContext;
+class ScanRange;
 }
 
 /// paimon::InputStream that reads each requested byte range with an IoMgr scan range
 /// that reads directly into the caller's buffer, so reads benefit from the data cache.
 ///
-/// 'reader_context' must outlive the stream.
+/// Sync Read() / Read(offset) block in ScanRange::GetNext(). ReadAsync() starts the
+/// range without blocking and completes via 'async_completer'.
+///
+/// 'reader_context' and 'async_completer' must outlive the stream. Drain
+/// 'async_completer' before destroying the stream so in-flight GetNext() calls finish.
 class ImpalaPaimonInputStream : public paimon::InputStream {
  public:
   /// 'cache_options' is a combination of io::BufferOpts caching flags.
+  /// 'async_completer' may be null only when ReadAsync() is never called.
   ImpalaPaimonInputStream(io::RequestContext* reader_context, std::string path,
-      hdfsFS fs, int64_t length, int64_t mtime_ms, int cache_options);
+      hdfsFS fs, int64_t length, int64_t mtime_ms, int cache_options,
+      PaimonAsyncReadCompleter* async_completer);
   ~ImpalaPaimonInputStream() override;
 
   paimon::Status Seek(int64_t offset, paimon::SeekOrigin origin) override;
@@ -60,6 +69,11 @@ class ImpalaPaimonInputStream : public paimon::InputStream {
   /// request is invalid.
   paimon::Result<int64_t> ValidateRead(int64_t size, int64_t offset) const;
 
+  /// Allocates and starts a scan range that reads 'len' bytes at 'offset' into
+  /// 'buffer'. On success returns the range; the caller must GetNext() it.
+  paimon::Result<io::ScanRange*> StartRead(
+      char* buffer, int64_t len, int64_t offset);
+
   /// Reads exactly 'len' bytes at 'offset' into 'buffer' through the IoMgr.
   paimon::Status IssueRead(char* buffer, int64_t len, int64_t offset);
 
@@ -72,6 +86,7 @@ class ImpalaPaimonInputStream : public paimon::InputStream {
   const int64_t length_;
   const int64_t mtime_ms_;
   const int cache_options_;
+  PaimonAsyncReadCompleter* const async_completer_;
   int64_t pos_ = 0;
   /// Owns the scan ranges issued by this stream. Released when the stream is destroyed.
   ObjectPool range_pool_;
