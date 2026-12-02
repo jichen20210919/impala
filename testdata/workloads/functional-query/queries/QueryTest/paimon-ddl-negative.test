@@ -1,5 +1,19 @@
 ====
 ---- QUERY
+CREATE TABLE paimon_transactional(i INT)
+STORED AS PAIMON
+TBLPROPERTIES('transactional'='true');
+---- CATCH
+Paimon tables cannot have Hive ACID table properties.
+====
+---- QUERY
+CREATE TABLE paimon_insert_only(i INT)
+STORED AS PAIMON
+TBLPROPERTIES('transactional'='true', 'transactional_properties'='insert_only');
+---- CATCH
+Paimon tables cannot have Hive ACID table properties.
+====
+---- QUERY
 CREATE TABLE impala_paimon_complex_types_array (
     col_array_string ARRAY<STRING>
 )
