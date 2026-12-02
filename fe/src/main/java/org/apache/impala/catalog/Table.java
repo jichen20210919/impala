@@ -866,6 +866,13 @@ public abstract class Table extends CatalogObjectImpl implements FeTable {
     }
     if (getMetaStoreTable() != null &&
         AcidUtils.isTransactionalTable(getMetaStoreTable().getParameters())) {
+      // BUG: Managed Paimon tables may have been stamped with transactional=true
+      // via DEFAULT_TRANSACTIONAL_TYPE even though they are not Hive ACID and
+      // never populate ValidWriteIdList. Skip the write-id requirement for them
+      // so DESCRIBE/SELECT still work for already-created tables.
+      if (this instanceof PaimonTable) {
+        return resp;
+      }
       Preconditions.checkState(getValidWriteIds() != null);
       resp.table_info.setValid_write_ids(
           MetastoreShim.convertToTValidWriteIdList(getValidWriteIds()));

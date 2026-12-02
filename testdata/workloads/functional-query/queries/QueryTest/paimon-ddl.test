@@ -181,6 +181,41 @@ DROP TABLE IF EXISTS test_create_managed_bucket_paimon_table;
 'Table has been dropped.'
 ====
 ---- QUERY
+# DEFAULT_TRANSACTIONAL_TYPE must not stamp Hive ACID props onto Paimon tables.
+SET DEFAULT_TRANSACTIONAL_TYPE=INSERT_ONLY;
+CREATE TABLE test_create_managed_paimon_no_acid (
+    user_id BIGINT,
+    item_id BIGINT
+)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+DESCRIBE test_create_managed_paimon_no_acid;
+---- RESULTS
+'user_id','bigint',''
+'item_id','bigint',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+SELECT COUNT(*) FROM test_create_managed_paimon_no_acid;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+DROP TABLE IF EXISTS test_create_managed_paimon_no_acid;
+---- RESULTS
+'Table has been dropped.'
+====
+---- QUERY
+SET DEFAULT_TRANSACTIONAL_TYPE=NONE;
+---- RESULTS
+====
+---- QUERY
 DROP TABLE IF EXISTS test_create_managed_location_paimon_table;
 ---- RESULTS
 'Table has been dropped.'

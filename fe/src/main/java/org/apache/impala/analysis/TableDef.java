@@ -970,6 +970,18 @@ class TableDef {
       return;
     }
 
+    // BUG: DEFAULT_TRANSACTIONAL_TYPE=INSERT_ONLY must not stamp Hive ACID
+    // properties onto Paimon tables. Paimon is not Hive ACID and does not
+    // expose ValidWriteIdList; Local Catalog then fails DESCRIBE/SELECT with
+    // IllegalStateException in Table.getPartialInfo().
+    if (options_.fileFormat == THdfsFileFormat.PAIMON) {
+      if (AcidUtils.isTransactionalTable(options_.tblProperties)) {
+        throw new AnalysisException(
+            "Paimon tables cannot have Hive ACID table properties.");
+      }
+      return;
+    }
+
     AcidUtils.setTransactionalProperties(options_.tblProperties,
           analyzer.getQueryOptions().getDefault_transactional_type());
   }
