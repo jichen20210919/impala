@@ -677,6 +677,19 @@ Status DescriptorTbl::CreateTblDescriptorInternal(const TTableDescriptor& tdesc,
       RETURN_IF_ERROR(CreatePartKeyExprs(*hdfs_tbl, pool));
       break;
     }
+    case TTableType::PAIMON_TABLE: {
+      // Layer 2 append-only Parquet scans ship an embedded hdfsTable and reuse
+      // HdfsParquetScanner. Legacy PaimonScanNode paths omit hdfsTable.
+      if (tdesc.__isset.hdfsTable) {
+        HdfsTableDescriptor* hdfs_tbl = pool->Add(new HdfsTableDescriptor(tdesc, pool));
+        RETURN_IF_ERROR(hdfs_tbl->Init());
+        *desc = hdfs_tbl;
+        RETURN_IF_ERROR(CreatePartKeyExprs(*hdfs_tbl, pool));
+      } else {
+        *desc = pool->Add(new PaimonTableDescriptor(tdesc));
+      }
+      break;
+    }
     case TTableType::HBASE_TABLE:
       *desc = pool->Add(new HBaseTableDescriptor(tdesc));
       break;
@@ -688,9 +701,6 @@ Status DescriptorTbl::CreateTblDescriptorInternal(const TTableDescriptor& tdesc,
       break;
     case TTableType::SYSTEM_TABLE:
       *desc = pool->Add(new SystemTableDescriptor(tdesc));
-      break;
-    case TTableType::PAIMON_TABLE:
-      *desc = pool->Add(new PaimonTableDescriptor(tdesc));
       break;
     default:
       DCHECK(false) << "invalid table type: " << tdesc.tableType;
@@ -750,10 +760,16 @@ Status DescriptorTbl::CreateInternal(ObjectPool* pool, const TDescriptorTable& t
 }
 
 void DescriptorTbl::ReleaseResources() {
-  // close partition exprs of hdfs tables
+  // Close partition exprs of tables described by HdfsTableDescriptor.
   for (auto entry: tbl_desc_map_) {
-    if (entry.second->type() != TTableType::HDFS_TABLE) continue;
-    static_cast<HdfsTableDescriptor*>(entry.second)->ReleaseResources();
+    TTableType::type type = entry.second->type();
+    if (type != TTableType::HDFS_TABLE && type != TTableType::ICEBERG_TABLE
+        && type != TTableType::PAIMON_TABLE) {
+      continue;
+    }
+    auto* hdfs_desc = dynamic_cast<HdfsTableDescriptor*>(entry.second);
+    if (hdfs_desc == nullptr) continue;
+    hdfs_desc->ReleaseResources();
   }
 }
 
@@ -762,7 +778,15 @@ void DescriptorTbl::GetHdfsTableDescs(vector<const HdfsTableDescriptor*>* descs)
   for (const auto& entry : tbl_desc_map_) {
     // See CreateTblDescriptorInternal() for the types described by HdfsTableDescriptor.
     TTableType::type type = entry.second->type();
-    if (type != TTableType::HDFS_TABLE && type != TTableType::ICEBERG_TABLE) continue;
+    if (type != TTableType::HDFS_TABLE && type != TTableType::ICEBERG_TABLE
+        && type != TTableType::PAIMON_TABLE) {
+      continue;
+    }
+    // Legacy Paimon scans use PaimonTableDescriptor (no HdfsTableDescriptor).
+    if (type == TTableType::PAIMON_TABLE
+        && dynamic_cast<const HdfsTableDescriptor*>(entry.second) == nullptr) {
+      continue;
+    }
     descs->push_back(static_cast<const HdfsTableDescriptor*>(entry.second));
   }
 }

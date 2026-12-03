@@ -1,5 +1,8 @@
-# Default AUTO: eligible DataTable scans use the native scanner.
+# Eligible DataTable scans use the native scanner when forced.
+# (AUTO uses Layer 2 HDFS Parquet scan; covered by paimon-parquet-hdfs-scan.test.)
 select * from functional_parquet.paimon_partitioned where userid=1;
+---- QUERYOPTIONS
+PAIMON_SCAN_TYPE=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -39,7 +42,7 @@ PLAN-ROOT SINK
 select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
 where float_value = 0 and varchar_value is not NULL;
 ---- QUERYOPTIONS
-PAIMON_SCAN_TYPE=auto
+PAIMON_SCAN_TYPE=native
 ---- PLAN
 PLAN-ROOT SINK
 |

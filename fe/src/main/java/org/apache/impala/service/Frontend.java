@@ -267,6 +267,7 @@ import org.apache.impala.util.PatternMatcher;
 import org.apache.impala.util.RequestPoolService;
 import org.apache.impala.util.TResultRowBuilder;
 import org.apache.impala.util.TSessionStateUtil;
+import org.apache.impala.util.paimon.PaimonHdfsScanSupport;
 import static org.apache.impala.yarn.server.resourcemanager.scheduler.fair.
     AllocationFileLoaderService.ROOT_POOL_NAME;
 import org.apache.kudu.client.KuduClient;
@@ -1849,7 +1850,10 @@ public class Frontend {
       List<Long> filteredPartitionIds, @Nullable TResultSet filteredIcebergPartitionStats)
       throws ImpalaException {
     FeTable table = getCatalog().getTable(dbName, tableName);
-    if (table instanceof FeFsTable) {
+    // FePaimonTable extends FeFsTable for Layer 2 scans; keep Paimon stats path first.
+    if (table instanceof FePaimonTable) {
+      return ((FePaimonTable) table).getTableStats(op);
+    } else if (table instanceof FeFsTable) {
       if (table instanceof FeIcebergTable && op == TShowStatsOp.PARTITIONS) {
         // For Iceberg tables with WHERE clause, use the pre-computed filtered stats.
         // Following the IMPALA-12243 pattern, we compute results during analysis
@@ -1872,8 +1876,6 @@ public class Frontend {
       return ((FeHBaseTable) table).getTableStats();
     } else if (table instanceof FeDataSourceTable) {
       return ((FeDataSourceTable) table).getTableStats();
-    } else if (table instanceof FePaimonTable) {
-      return ((FePaimonTable) table).getTableStats(op);
     } else if (table instanceof FeKuduTable) {
       if (op == TShowStatsOp.RANGE_PARTITIONS) {
         return FeKuduTable.Utils.getRangePartitions((FeKuduTable) table, false);
@@ -2158,59 +2160,65 @@ public class Frontend {
    */
   private TQueryExecRequest createExecRequest(
       Planner planner, PlanCtx planCtx) throws ImpalaException {
-    TQueryExecRequest result = new TQueryExecRequest();
-    TQueryCtx queryCtx = planner.getQueryCtx();
-    List<PlanFragment> planRoots = planner.createPlans(result);
-    if (planCtx.planCaptureRequested()) {
-      planCtx.plan_ = planRoots;
+    // Fresh plan-time partition stash for Layer 2 Paimon → HDFS scans (per query).
+    PaimonHdfsScanSupport.clearPlannedPartitions();
+    try {
+      TQueryExecRequest result = new TQueryExecRequest();
+      TQueryCtx queryCtx = planner.getQueryCtx();
+      List<PlanFragment> planRoots = planner.createPlans(result);
+      if (planCtx.planCaptureRequested()) {
+        planCtx.plan_ = planRoots;
+      }
+
+      // The plan is final here, so the descriptor table can stop describing scans that
+      // planning built and then replaced.
+      Planner.retainPartitionsOfFinalPlan(
+          planRoots, planner.getAnalysisResult().getAnalyzer().getDescTbl());
+
+      // Compute resource requirements of the final plans.
+      Planner.computeResourceReqs(planRoots, queryCtx, result,
+          planner.getPlannerCtx(), planner.getAnalysisResult().isQueryStmt());
+
+      // create per-plan exec info;
+      // also assemble list of names of tables with missing or corrupt stats for
+      // assembling a warning message
+      for (PlanFragment planRoot: planRoots) {
+        result.addToPlan_exec_info(
+            createPlanExecInfo(planRoot, queryCtx));
+      }
+
+      // Optionally disable spilling in the backend. Allow spilling if there are plan
+      // hints or if all tables have stats.
+      boolean disableSpilling =
+          queryCtx.client_request.query_options.isDisable_unsafe_spills()
+            && queryCtx.isSetTables_missing_stats()
+            && !queryCtx.tables_missing_stats.isEmpty()
+            && !planner.getAnalysisResult().getAnalyzer().hasPlanHints();
+      queryCtx.setDisable_spilling(disableSpilling);
+
+      if (planner.getAnalysisResult().getAnalyzer().includeAllCoordinatorsInScheduling()) {
+        result.setInclude_all_coordinators(true);
+      }
+
+      // assign fragment idx
+      int idx = 0;
+      for (TPlanExecInfo planExecInfo: result.plan_exec_info) {
+        for (TPlanFragment fragment: planExecInfo.fragments) fragment.setIdx(idx++);
+      }
+
+      // create EXPLAIN output after setting everything else
+      result.setQuery_ctx(queryCtx);  // needed by getExplainString()
+      List<PlanFragment> allFragments = planRoots.get(0).getNodesPreOrder();
+      planCtx.explainBuf_.append(planner.getExplainString(allFragments, result));
+      result.setQuery_plan(planCtx.getExplainString());
+
+      // copy estimated memory per host and core requirements to planCtx for auto-scaling.
+      planCtx.compilationState_.copyTQueryExecRequestFieldsForExplain(result);
+
+      return result;
+    } finally {
+      PaimonHdfsScanSupport.clearPlannedPartitions();
     }
-
-    // The plan is final here, so the descriptor table can stop describing scans that
-    // planning built and then replaced.
-    Planner.retainPartitionsOfFinalPlan(
-        planRoots, planner.getAnalysisResult().getAnalyzer().getDescTbl());
-
-    // Compute resource requirements of the final plans.
-    Planner.computeResourceReqs(planRoots, queryCtx, result,
-        planner.getPlannerCtx(), planner.getAnalysisResult().isQueryStmt());
-
-    // create per-plan exec info;
-    // also assemble list of names of tables with missing or corrupt stats for
-    // assembling a warning message
-    for (PlanFragment planRoot: planRoots) {
-      result.addToPlan_exec_info(
-          createPlanExecInfo(planRoot, queryCtx));
-    }
-
-    // Optionally disable spilling in the backend. Allow spilling if there are plan hints
-    // or if all tables have stats.
-    boolean disableSpilling =
-        queryCtx.client_request.query_options.isDisable_unsafe_spills()
-          && queryCtx.isSetTables_missing_stats()
-          && !queryCtx.tables_missing_stats.isEmpty()
-          && !planner.getAnalysisResult().getAnalyzer().hasPlanHints();
-    queryCtx.setDisable_spilling(disableSpilling);
-
-    if (planner.getAnalysisResult().getAnalyzer().includeAllCoordinatorsInScheduling()) {
-      result.setInclude_all_coordinators(true);
-    }
-
-    // assign fragment idx
-    int idx = 0;
-    for (TPlanExecInfo planExecInfo: result.plan_exec_info) {
-      for (TPlanFragment fragment: planExecInfo.fragments) fragment.setIdx(idx++);
-    }
-
-    // create EXPLAIN output after setting everything else
-    result.setQuery_ctx(queryCtx);  // needed by getExplainString()
-    List<PlanFragment> allFragments = planRoots.get(0).getNodesPreOrder();
-    planCtx.explainBuf_.append(planner.getExplainString(allFragments, result));
-    result.setQuery_plan(planCtx.getExplainString());
-
-    // copy estimated memory per host and core requirements to planCtx for auto-scaling.
-    planCtx.compilationState_.copyTQueryExecRequestFieldsForExplain(result);
-
-    return result;
   }
 
   /**

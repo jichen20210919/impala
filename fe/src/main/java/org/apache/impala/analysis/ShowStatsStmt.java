@@ -127,7 +127,10 @@ public class ShowStatsStmt extends StatementBase implements SingleTableStmt {
       throw new AnalysisException(String.format(
           "%s not applicable to a view: %s", getSqlPrefix(), table_.getFullName()));
     }
-    if (table_ instanceof FeFsTable) {
+    if (table_ instanceof FePaimonTable) {
+      // FePaimonTable extends FeFsTable; keep Paimon show-stats analysis first.
+      PaimonAnalyzer.analyzeShowStatStmt(this, (FePaimonTable) table_, analyzer);
+    } else if (table_ instanceof FeFsTable) {
       // There two cases here: Non-partitioned hdfs table and non-partitioned
       // iceberg table
       boolean partitioned = true;
@@ -152,8 +155,6 @@ public class ShowStatsStmt extends StatementBase implements SingleTableStmt {
         throw new AnalysisException(getSqlPrefix() + " must target a Kudu table: " +
             table_.getFullName());
       }
-    } else if (table_ instanceof FePaimonTable) {
-      PaimonAnalyzer.analyzeShowStatStmt(this, (FePaimonTable) table_, analyzer);
     } else if (table_ instanceof FeKuduTable) {
       FeKuduTable kuduTable = (FeKuduTable) table_;
       if ((op_ == TShowStatsOp.RANGE_PARTITIONS || op_ == TShowStatsOp.HASH_SCHEMA) &&

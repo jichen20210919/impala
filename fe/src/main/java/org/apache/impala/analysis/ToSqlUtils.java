@@ -553,32 +553,8 @@ public class ToSqlUtils {
         // managed and not external.purge table)
         colsSql = null;
       }
-    } else if (table instanceof FeFsTable) {
-      if (table instanceof FeIcebergTable) {
-        storageHandlerClassName = null;
-
-        FeIcebergTable feIcebergTable = (FeIcebergTable)table;
-        // Fill "PARTITIONED BY SPEC" part if the Iceberg table is partitioned.
-        if (!feIcebergTable.getPartitionSpecs().isEmpty()) {
-          IcebergPartitionSpec latestPartitionSpec =
-              feIcebergTable.getDefaultPartitionSpec();
-          if (latestPartitionSpec.hasPartitionFields()) {
-            icebergPartitions = latestPartitionSpec.toSql();
-          }
-        }
-      }
-
-      String inputFormat = msTable.getSd().getInputFormat();
-      String serDeLib = msTable.getSd().getSerdeInfo().getSerializationLib();
-      format = HdfsFileFormat.fromHdfsInputFormatClass(inputFormat, serDeLib);
-      compression = HdfsCompression.fromHdfsInputFormatClass(inputFormat);
-      try {
-        primaryKeySql = ((FeFsTable) table).getPrimaryKeyColumnNames();
-        foreignKeySql = ((FeFsTable) table).getForeignKeysSql();
-      } catch (Exception e) {
-        throw new CatalogException("Could not get primary key/foreign keys sql.", e);
-      }
     } else if (table instanceof FePaimonTable) {
+      // FePaimonTable extends FeFsTable; keep Paimon SHOW CREATE TABLE path first.
       // format
       String inputFormat = msTable.getSd().getInputFormat();
       String serDeLib = msTable.getSd().getSerdeInfo().getSerializationLib();
@@ -613,6 +589,31 @@ public class ToSqlUtils {
           Column col = table.getColumns().get(i);
           colsSql.add(columnToSql(col));
         }
+      } catch (Exception e) {
+        throw new CatalogException("Could not get primary key/foreign keys sql.", e);
+      }
+    } else if (table instanceof FeFsTable) {
+      if (table instanceof FeIcebergTable) {
+        storageHandlerClassName = null;
+
+        FeIcebergTable feIcebergTable = (FeIcebergTable)table;
+        // Fill "PARTITIONED BY SPEC" part if the Iceberg table is partitioned.
+        if (!feIcebergTable.getPartitionSpecs().isEmpty()) {
+          IcebergPartitionSpec latestPartitionSpec =
+              feIcebergTable.getDefaultPartitionSpec();
+          if (latestPartitionSpec.hasPartitionFields()) {
+            icebergPartitions = latestPartitionSpec.toSql();
+          }
+        }
+      }
+
+      String inputFormat = msTable.getSd().getInputFormat();
+      String serDeLib = msTable.getSd().getSerdeInfo().getSerializationLib();
+      format = HdfsFileFormat.fromHdfsInputFormatClass(inputFormat, serDeLib);
+      compression = HdfsCompression.fromHdfsInputFormatClass(inputFormat);
+      try {
+        primaryKeySql = ((FeFsTable) table).getPrimaryKeyColumnNames();
+        foreignKeySql = ((FeFsTable) table).getForeignKeysSql();
       } catch (Exception e) {
         throw new CatalogException("Could not get primary key/foreign keys sql.", e);
       }

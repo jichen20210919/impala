@@ -26,8 +26,12 @@ import com.google.common.collect.Sets;
 
 import org.apache.hadoop.hive.metastore.IMetaStoreClient;
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
+import org.apache.impala.catalog.CatalogObject.ThriftObjectType;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.Db;
+import org.apache.impala.catalog.FeFsTable;
+import org.apache.impala.catalog.HdfsTable;
+import org.apache.impala.catalog.HdfsTableThriftSupport;
 import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.Table;
 import org.apache.impala.catalog.TableLoadingException;
@@ -41,11 +45,13 @@ import org.apache.impala.thrift.TTable;
 import org.apache.impala.thrift.TTableDescriptor;
 import org.apache.impala.thrift.TTableType;
 import org.apache.impala.util.EventSequence;
+import org.apache.impala.util.paimon.PaimonHdfsScanSupport;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.types.DataField;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +71,9 @@ public class PaimonTable extends Table implements FePaimonTable {
   // Paimon api table.
   private org.apache.paimon.table.Table table_;
 
+  // Synthetic HDFS table for Layer 2 Parquet scans (Iceberg-style embed).
+  private HdfsTable hdfsTable_;
+
   // Snapshot / schema ids of the currently loaded Paimon API table.
   private long catalogSnapshotId_ = -1;
   private long catalogSchemaId_ = -1;
@@ -77,6 +86,12 @@ public class PaimonTable extends Table implements FePaimonTable {
   public PaimonTable(org.apache.hadoop.hive.metastore.api.Table msTable, Db db,
       String name, String owner) {
     super(msTable, db, name, owner);
+    hdfsTable_ = new HdfsTable(msTable, db, name, owner);
+  }
+
+  @Override
+  public FeFsTable getFeFsTable() {
+    return hdfsTable_;
   }
 
   @Override
@@ -88,6 +103,13 @@ public class PaimonTable extends Table implements FePaimonTable {
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
+    // Only ship hdfsTable for Layer 2 Parquet scans. Legacy PaimonScanNode needs
+    // PaimonTableDescriptor on the backend (no hdfsTable).
+    if (hdfsTable_ != null
+        && PaimonHdfsScanSupport.getPlannedPartitions(getFullName()) != null) {
+      tableDescriptor.setHdfsTable(
+          PaimonHdfsScanSupport.toTHdfsTable(this, hdfsTable_, referencedPartitions));
+    }
     return tableDescriptor;
   }
 
@@ -97,6 +119,10 @@ public class PaimonTable extends Table implements FePaimonTable {
     try {
       tTable.setPaimon_table(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
+    if (hdfsTable_ != null) {
+      // Catalogd -> coordinator full metadata; include HDFS bridge for Layer 2.
+      tTable.setHdfs_table(hdfsTable_.getTHdfsTable(ThriftObjectType.FULL, null));
+    }
     return tTable;
   }
 
@@ -113,6 +139,9 @@ public class PaimonTable extends Table implements FePaimonTable {
           tpaimon.getCatalog_schema_id() : PaimonUtil.getSchemaId(table_);
       loadedSnapshotId_ = catalogSnapshotId_;
       loadedSchemaId_ = catalogSchemaId_;
+      if (thriftTable.isSetHdfs_table()) {
+        HdfsTableThriftSupport.loadFromThrift(hdfsTable_, thriftTable);
+      }
     } catch (Exception e) {
         throw new TableLoadingException("Failed to load paimon table from" +
                 " thrift data.",e);
@@ -292,6 +321,9 @@ public class PaimonTable extends Table implements FePaimonTable {
           catalogTimeline.markEvent("Loaded stats from Paimon");
           updateLoadedState();
         }
+        // Iceberg-style synthetic HDFS surface for Layer 2 Parquet scans. Skip
+        // normal HDFS file listing; files come from Paimon split planning.
+        loadHdfsTableBridge(reuseMetadata, msClient, reason, catalogTimeline);
       } catch (Exception e) {
         throw new TableLoadingException(
             "Error loading metadata for Paimon table " + msTbl.getTableName(), e);
@@ -303,6 +335,21 @@ public class PaimonTable extends Table implements FePaimonTable {
     } finally {
       context.stop();
     }
+  }
+
+  /**
+   * Load the embedded {@link HdfsTable} without listing data files. Uses a Parquet
+   * storage descriptor and clears HMS partition keys so the bridge stays a single
+   * synthetic partition (Paimon partition values are applied plan-time).
+   */
+  private void loadHdfsTableBridge(boolean reuseMetadata, IMetaStoreClient msClient,
+      String reason, EventSequence catalogTimeline) throws TableLoadingException {
+    org.apache.hadoop.hive.metastore.api.Table hdfsMsTbl = msTable_.deepCopy();
+    PaimonHdfsScanSupport.forceParquetStorageDescriptor(hdfsMsTbl.getSd());
+    hdfsMsTbl.setPartitionKeys(Collections.emptyList());
+    hdfsTable_.setSkipIcebergFileMetadataLoading(true);
+    hdfsTable_.load(reuseMetadata, msClient, hdfsMsTbl, reason, catalogTimeline);
+    catalogTimeline.markEvent("Loaded Paimon HDFS table bridge");
   }
 
   /**

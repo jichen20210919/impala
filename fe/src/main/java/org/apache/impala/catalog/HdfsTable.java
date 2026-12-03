@@ -333,6 +333,22 @@ public class HdfsTable extends Table implements FeFsTable {
     skipIcebergFileMetadataLoading_ = skipIcebergFileMetadataLoading;
   }
 
+  /**
+   * Lightweight init for Paimon Layer 2 scans under LocalCatalog: Parquet prototype
+   * partition and base dir without HMS partition/file listing.
+   */
+  public void initAsPaimonParquetBridge(
+      org.apache.hadoop.hive.metastore.api.Table msTbl) throws CatalogException {
+    Preconditions.checkNotNull(msTbl);
+    Preconditions.checkNotNull(msTbl.getSd());
+    msTable_ = msTbl;
+    hdfsBaseDir_ = msTbl.getSd().getLocation();
+    nullPartitionKeyValue_ = FeFsTable.DEFAULT_NULL_COLUMN_VALUE;
+    loadSchema(msTbl);
+    setPrototypePartition(msTbl.getSd());
+    skipIcebergFileMetadataLoading_ = true;
+  }
+
   // Table level storage-related statistics. Depending on whether the table is stored in
   // the catalog server or the impalad catalog cache, these statistics serve different
   // purposes and, hence, are managed differently.

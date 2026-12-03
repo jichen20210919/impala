@@ -1935,16 +1935,18 @@ public class SingleNodePlanner implements SingleNodePlannerIntf {
             new ScanNodeHelperImpl(aggInfo, tblRef.getTimeTravelSpec()));
         return icebergPlanner.createIcebergScanPlan();
       }
+      // FePaimonTable extends FeFsTable for Layer 2 HdfsParquetScanner reuse.
+      if (table instanceof FePaimonTable) {
+        PaimonScanPlanner paimonScanPlanner =
+            new PaimonScanPlanner(analyzer, ctx_, tblRef, conjuncts, aggInfo);
+        return paimonScanPlanner.createPaimonScanPlan();
+      }
       return createHdfsScanPlan(tblRef, aggInfo, conjuncts, analyzer);
     } else if (table instanceof FeDataSourceTable) {
       scanNode = new DataSourceScanNode(ctx_.getNextNodeId(), tblRef.getDesc(),
           conjuncts);
       scanNode.init(analyzer);
       return scanNode;
-    } else if (table instanceof FePaimonTable) {
-      PaimonScanPlanner paimonScanPlanner =
-          new PaimonScanPlanner(analyzer, ctx_, tblRef, conjuncts, aggInfo);
-      return paimonScanPlanner.createPaimonScanPlan();
     } else if (table instanceof FeHBaseTable) {
       // HBase table
       scanNode = new HBaseScanNode(ctx_.getNextNodeId(), tblRef.getDesc());
@@ -1963,9 +1965,6 @@ public class SingleNodePlanner implements SingleNodePlannerIntf {
       scanNode.addConjuncts(conjuncts);
       scanNode.init(analyzer);
       return scanNode;
-    }  else if (tblRef.getTable() instanceof FePaimonTable) {
-      // This function will be supported in the future
-      throw new NotImplementedException("Query is not supported for PAIMON table now");
     } else {
       throw new NotImplementedException(
           "Planning not implemented for table class: " + table.getClass());

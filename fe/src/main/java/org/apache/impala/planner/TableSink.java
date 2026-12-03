@@ -25,6 +25,7 @@ import org.apache.impala.catalog.FeHBaseTable;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.Pair;
 import org.apache.impala.thrift.TSinkAction;
 import org.apache.impala.thrift.TSortingOrder;
@@ -137,6 +138,11 @@ public abstract class TableSink extends DataSink {
         // Other SINK actions are either not supported or created directly.
         Preconditions.checkState(false);
       }
+    }
+    // FePaimonTable extends FeFsTable but does not use HdfsTableSink.
+    if (table instanceof FePaimonTable) {
+      throw new UnsupportedOperationException(
+          "Table sink not implemented for Paimon tables.");
     }
     if (table instanceof FeFsTable) {
       // Hdfs only supports inserts.

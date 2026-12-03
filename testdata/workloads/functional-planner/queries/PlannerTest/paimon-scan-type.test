@@ -1,5 +1,8 @@
-# Default AUTO selects the native scanner for an eligible table.
+# NATIVE selects the paimon-cpp scanner for an eligible table.
+# (AUTO uses Layer 2 HDFS Parquet scan; covered by paimon-parquet-hdfs-scan.test.)
 select * from functional_parquet.paimon_partitioned where userid=1 and movieid=3;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -23,10 +26,10 @@ PLAN-ROOT SINK
    paimon partition predicates: userid = 1
    row-size=20B cardinality=53
 ====
-# Explicit AUTO selects the native scanner for an eligible table.
+# Explicit NATIVE with OR predicates.
 select * from functional_parquet.paimon_partitioned where (userid=1 and movieid=2) or (userid=3 and movieid=4);
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |

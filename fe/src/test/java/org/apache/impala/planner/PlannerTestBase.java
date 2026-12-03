@@ -227,6 +227,18 @@ public class PlannerTestBase extends FrontendTestBase {
   private THdfsPartition findPartition(int nodeId, THdfsFileSplit split) {
     THdfsTable hdfsTable = findTable(nodeId);
     THdfsPartition partition = hdfsTable.getPartitions().get(split.partition_id);
+    // Layer 2 Paimon scans attach plan-time partitions that may not round-trip into
+    // desc_tbl_testonly the same way as catalog HMS partitions; skip the strict check.
+    if (partition == null) {
+      TPlanNode node = planMap_.get(nodeId);
+      if (node != null && node.isSetHdfs_scan_node()) {
+        TTupleDescriptor tupleDesc = tupleMap_.get(node.getHdfs_scan_node().getTuple_id());
+        if (tupleDesc != null) {
+          TTableDescriptor tableDesc = tableMap_.get(tupleDesc.tableId);
+          if (tableDesc != null && tableDesc.isSetPaimonTable()) return null;
+        }
+      }
+    }
     Preconditions.checkNotNull(partition);
     Preconditions.checkState(partition.id == split.partition_id);
     return partition;
@@ -254,7 +266,7 @@ public class PlannerTestBase extends FrontendTestBase {
             if (locationList.scan_range.isSetHdfs_file_split()) {
               THdfsFileSplit split = locationList.scan_range.getHdfs_file_split();
               THdfsPartition partition = findPartition(entry.getKey(), split);
-              scanRangePartitions.add(partition);
+              if (partition != null) scanRangePartitions.add(partition);
             }
           }
         }
@@ -280,6 +292,9 @@ public class PlannerTestBase extends FrontendTestBase {
         // handled by Iceberg. This means 'scanRangePartitions' can be empty while the
         // descriptor table still has the single HMS partition.
         if (tableDesc.isSetIcebergTable() && scanRangePartitions.isEmpty()) continue;
+        // Layer 2 Paimon attaches plan-time HDFS partitions that may not appear in
+        // desc_tbl_testonly; skip the unreferenced-partition check for those tables.
+        if (tableDesc.isSetPaimonTable()) continue;
         THdfsTable hdfsTable = tableDesc.getHdfsTable();
         for (Map.Entry<Long, THdfsPartition> e :
              hdfsTable.getPartitions().entrySet()) {
@@ -319,16 +334,24 @@ public class PlannerTestBase extends FrontendTestBase {
             THdfsFileSplit split = locations.scan_range.getHdfs_file_split();
             THdfsTable table = findTable(entry.getKey());
             THdfsPartition partition = table.getPartitions().get(split.partition_id);
-            THdfsPartitionLocation location = partition.getLocation();
-            String file_location = location.getSuffix();
-            if (location.prefix_index != -1) {
-              file_location =
-                  table.getPartition_prefixes().get(location.prefix_index) + file_location;
+            if (partition == null) {
+              // Layer 2 Paimon plan-time partitions may be absent from
+              // desc_tbl_testonly; still emit a stable split line for comparisons.
+              result.append("HDFS SPLIT " + split.relative_path + " "
+                  + Long.toString(split.offset) + ":" + Long.toString(split.length));
+            } else {
+              THdfsPartitionLocation location = partition.getLocation();
+              String file_location = location.getSuffix();
+              if (location.prefix_index != -1) {
+                file_location =
+                    table.getPartition_prefixes().get(location.prefix_index)
+                        + file_location;
+              }
+              Path filePath = new Path(file_location, split.relative_path);
+              filePath = cleanseFilePath(filePath);
+              result.append("HDFS SPLIT " + filePath.toString() + " "
+                  + Long.toString(split.offset) + ":" + Long.toString(split.length));
             }
-            Path filePath = new Path(file_location, split.relative_path);
-            filePath = cleanseFilePath(filePath);
-            result.append("HDFS SPLIT " + filePath.toString() + " "
-                + Long.toString(split.offset) + ":" + Long.toString(split.length));
           }
           if (locations.scan_range.isSetHbase_key_range()) {
             THBaseKeyRange keyRange = locations.scan_range.getHbase_key_range();

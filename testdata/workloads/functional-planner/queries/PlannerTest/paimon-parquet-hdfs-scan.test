@@ -1,0 +1,53 @@
+# Layer 2: AUTO routes append-only Parquet Paimon through HdfsParquetScanner.
+select * from functional_parquet.paimon_non_partitioned where userid = 1;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=1 size=0B
+   predicates: userid = 1
+   paimon parquet hdfs scan: true
+   row-size=20B cardinality=11
+====
+# Partitioned append-only Parquet also uses the HDFS scan path.
+# userid=1 prunes to a single Paimon partition / file.
+select * from functional_parquet.paimon_partitioned where userid = 1;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN HDFS [functional_parquet.paimon_partitioned]
+   HDFS partitions=1/1 files=1 size=0B
+   predicates: userid = 1
+   paimon parquet hdfs scan: true
+   row-size=20B cardinality=11
+====
+# Explicit NATIVE keeps SCAN PAIMON (fallback path).
+select * from functional_parquet.paimon_non_partitioned where userid = 1;
+---- QUERYOPTIONS
+paimon_scan_type=native
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   predicates: userid = 1
+   paimon predicates: userid = 1
+   row-size=24B cardinality=11
+====
+# Primary-key tables stay on SCAN PAIMON even under AUTO.
+select id, val from functional_parquet.qm_02_pk_fixed_bucket where id = 1;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.qm_02_pk_fixed_bucket]
+   scan type: native
+   predicates: id = 1
+   paimon predicates: id = 1
+   row-size=16B cardinality=4
+====

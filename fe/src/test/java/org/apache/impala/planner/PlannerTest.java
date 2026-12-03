@@ -47,6 +47,7 @@ import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TStmtType;
 import org.apache.impala.thrift.TJoinDistributionMode;
 import org.apache.impala.thrift.TKuduReplicaSelection;
+import org.apache.impala.thrift.TPaimonScanTypeMode;
 import org.apache.impala.thrift.TQueryCtx;
 import org.apache.impala.thrift.TQueryOptions;
 import org.apache.impala.thrift.TRuntimeFilterMode;
@@ -1836,17 +1837,30 @@ public class PlannerTest extends PlannerTestBase {
     Assert.assertEquals(expectedMethodNumber, publicMethods);
   }
   /**
+   * Existing PaimonScanNode planner goldens. Use NATIVE so Layer 2 HDFS Parquet
+   * routing (AUTO) does not rewrite append-only plans to SCAN HDFS.
+   */
+  private TQueryOptions paimonNativeScanOptions() {
+    TQueryOptions options = defaultQueryOptions();
+    options.setPaimon_scan_type(TPaimonScanTypeMode.NATIVE);
+    return options;
+  }
+
+  /**
    * Checks predicate pushdown for paimon table.
    */
   @Test
   public void testPaimonPredicates() {
     runPlannerTestFile("paimon-predicates", "functional_parquet",
+        paimonNativeScanOptions(),
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
 
   /**
    * Checks PAIMON_SCAN_TYPE. AUTO and NATIVE select the native scanner when the
    * capability router passes. JNI selects the JNI scanner.
+   * Sections that set paimon_scan_type=auto exercise Layer 2 when eligible; those
+   * that force native/jni keep SCAN PAIMON.
    */
   @Test
   public void testPaimonScanType() {
@@ -1865,11 +1879,21 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Layer 2: append-only Parquet Paimon tables under AUTO use HdfsParquetScanner.
+   */
+  @Test
+  public void testPaimonParquetHdfsScan() {
+    runPlannerTestFile("paimon-parquet-hdfs-scan", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks count(*) optimization for native Paimon scans (sum_init_zero + CountReader).
    */
   @Test
   public void testPaimonCountStar() {
     runPlannerTestFile("paimon-count-star", "functional_parquet",
+        paimonNativeScanOptions(),
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
 
@@ -1880,6 +1904,7 @@ public class PlannerTest extends PlannerTestBase {
   @Test
   public void testPaimonLimit() {
     runPlannerTestFile("paimon-limit", "functional_parquet",
+        paimonNativeScanOptions(),
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
 
@@ -1888,7 +1913,8 @@ public class PlannerTest extends PlannerTestBase {
    */
   @Test
   public void testPaimonMinMax() {
-    runPlannerTestFile("paimon-minmax", "functional_parquet");
+    runPlannerTestFile("paimon-minmax", "functional_parquet",
+        paimonNativeScanOptions());
   }
 
   /**
@@ -1896,7 +1922,8 @@ public class PlannerTest extends PlannerTestBase {
    */
   @Test
   public void testPaimonTopN() {
-    runPlannerTestFile("paimon-topn", "functional_parquet");
+    runPlannerTestFile("paimon-topn", "functional_parquet",
+        paimonNativeScanOptions());
   }
 
   /**
@@ -1904,7 +1931,7 @@ public class PlannerTest extends PlannerTestBase {
    */
   @Test
   public void testPaimonRuntimeFilters() {
-    TQueryOptions options = defaultQueryOptions();
+    TQueryOptions options = paimonNativeScanOptions();
     options.setExplain_level(TExplainLevel.EXTENDED);
     options.setRuntime_filter_mode(TRuntimeFilterMode.GLOBAL);
     options.unsetEnabled_runtime_filter_types();
@@ -1918,7 +1945,7 @@ public class PlannerTest extends PlannerTestBase {
    */
   @Test
   public void testPaimonRuntimeFiltersInList() {
-    TQueryOptions options = defaultQueryOptions();
+    TQueryOptions options = paimonNativeScanOptions();
     options.setExplain_level(TExplainLevel.EXTENDED);
     options.setRuntime_filter_mode(TRuntimeFilterMode.GLOBAL);
     options.unsetEnabled_runtime_filter_types();
@@ -1938,11 +1965,12 @@ public class PlannerTest extends PlannerTestBase {
 
   /**
    * Checks that the routing-matrix tables (qm_*) get the expected native or JNI
-   * scan type under the default PAIMON_SCAN_TYPE=AUTO.
+   * scan type under PAIMON_SCAN_TYPE=NATIVE (Layer 2 is covered separately).
    */
   @Test
   public void testPaimonRoutingMatrixScanType() {
     runPlannerTestFile("paimon-routing-matrix-scan-type", "functional_parquet",
+        paimonNativeScanOptions(),
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
 
@@ -1952,6 +1980,7 @@ public class PlannerTest extends PlannerTestBase {
   @Test
   public void testPaimonComplexTypes() {
     runPlannerTestFile("paimon-complex-types", "functional_parquet",
+        paimonNativeScanOptions(),
         ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
   }
 

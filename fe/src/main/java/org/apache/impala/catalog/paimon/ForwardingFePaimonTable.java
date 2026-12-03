@@ -23,6 +23,7 @@ import org.apache.impala.analysis.TableName;
 import org.apache.impala.catalog.ArrayType;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeDb;
+import org.apache.impala.catalog.FeFsTable;
 import org.apache.impala.catalog.SqlConstraints;
 import org.apache.impala.catalog.VirtualColumn;
 import org.apache.impala.thrift.TCatalogObjectType;
@@ -48,6 +49,11 @@ abstract class ForwardingFePaimonTable implements FePaimonTable {
   @Override
   public org.apache.paimon.table.Table getPaimonApiTable() {
     return base_.getPaimonApiTable();
+  }
+
+  @Override
+  public FeFsTable getFeFsTable() {
+    return base_.getFeFsTable();
   }
 
   @Override
