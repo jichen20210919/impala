@@ -366,6 +366,25 @@ SELECT * FROM paimon_tbl.branch_feature;
         <codeph>read.batch-size</codeph>, and <codeph>consumer-id</codeph>.
       </p>
       <p>
+        Set <codeph>PAIMON_WRITE_TYPE</codeph> to choose the Paimon INSERT writer.
+        The default is <codeph>AUTO</codeph>. <codeph>AUTO</codeph> and
+        <codeph>NATIVE</codeph> use the native paimon-cpp
+        <codeph>FileStoreWrite</codeph> path for append unaware/fixed-bucket tables
+        and primary-key fixed-bucket tables (including deletion-vector and lookup
+        changelog tables that keep compaction via <codeph>write-only=false</codeph>).
+        Impala falls back to the JNI <codeph>BatchTableWrite</codeph> writer for
+        dynamic-bucket or postpone-bucket tables, cross-partition upserts,
+        metastore-partitioned tables, unsupported converter types or file formats,
+        and filesystems Impala cannot open. <codeph>EXPLAIN</codeph> prints
+        <codeph>write-type=</codeph> and, for AUTO fallbacks,
+        <codeph>write-fallback=</codeph> with a short reason code.
+        Set the option to <codeph>JNI</codeph> to force the JNI writer, or to
+        <codeph>NATIVE</codeph> to fail analysis when the table is not
+        native-eligible. Commit always runs in catalogd through Java
+        <codeph>TableCommitImpl</codeph> using versioned CommitMessages from either
+        writer.
+      </p>
+      <p>
         For a primary-key table, the scan returns one merged row per key. It
         does not return the raw changelog. Deletion vectors that belong to the
         snapshot are applied by the Paimon reader. Impala projects the scalar

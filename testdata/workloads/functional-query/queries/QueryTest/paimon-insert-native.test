@@ -1,0 +1,464 @@
+====
+---- QUERY
+# TEST-ID: PINAT-AO-EMPTY-FIRST-WRITE
+# Fresh CREATE leaves only schema/; native sink must mkdir snapshot/ first.
+# Force the native paimon-cpp writer for the remainder of this suite.
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pinat_append (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON;
+INSERT INTO pinat_append VALUES (1, 'a'), (2, 'b');
+---- RUNTIME_PROFILE
+row_regex:.*PaimonWriteTime:.*
+NumModifiedRows: 2
+====
+---- QUERY
+# TEST-ID: PINAT-AO-EMPTY-FIRST-WRITE-READ
+SELECT * FROM pinat_append ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-AO-SELECT
+INSERT INTO pinat_append SELECT CAST(id + 10 AS INT), concat(name, 'x')
+FROM pinat_append WHERE id = 1;
+SELECT * FROM pinat_append ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+11,'ax'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-OW-UNPART
+INSERT OVERWRITE pinat_append VALUES (100, 'z');
+SELECT * FROM pinat_append;
+---- RESULTS
+100,'z'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-HASH-FIXED-APPEND
+CREATE TABLE pinat_hash_append (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='id');
+INSERT INTO pinat_hash_append VALUES (1, 'a'), (2, 'b'), (3, 'c');
+SELECT * FROM pinat_hash_append ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-MOD-BUCKET
+CREATE TABLE pinat_mod (
+  id INT
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='id', 'bucket-function.type'='mod');
+INSERT INTO pinat_mod VALUES (1), (2);
+SELECT * FROM pinat_mod ORDER BY id;
+---- RESULTS
+1
+2
+---- TYPES
+INT
+====
+---- QUERY
+# TEST-ID: PINAT-PART-STATIC
+CREATE TABLE pinat_part (
+  id INT,
+  name STRING
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pinat_part PARTITION (dt='p1') VALUES (1, 'a'), (2, 'b');
+SELECT * FROM pinat_part ORDER BY id;
+---- RESULTS
+1,'a','p1'
+2,'b','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-PART-DYNAMIC
+INSERT INTO pinat_part PARTITION (dt) VALUES (3, 'c', 'p2'), (4, 'd', 'p1');
+SELECT * FROM pinat_part ORDER BY id;
+---- RESULTS
+1,'a','p1'
+2,'b','p1'
+3,'c','p2'
+4,'d','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-OW-STATIC
+INSERT OVERWRITE pinat_part PARTITION (dt='p1') VALUES (10, 'x');
+SELECT * FROM pinat_part ORDER BY id;
+---- RESULTS
+3,'c','p2'
+10,'x','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-OW-DYNAMIC
+INSERT OVERWRITE pinat_part PARTITION (dt) VALUES (20, 'y', 'p2');
+SELECT * FROM pinat_part ORDER BY id;
+---- RESULTS
+10,'x','p1'
+20,'y','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-PK-UPSERT
+# One INSERT per section: batched multi-INSERT can hit Paimon commit conflicts.
+CREATE TABLE pinat_pk (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO pinat_pk VALUES (1, 'a'), (2, 'b');
+---- RUNTIME_PROFILE
+row_regex:.*PaimonWriteTime:.*
+====
+---- QUERY
+# TEST-ID: PINAT-PK-UPSERT-MERGE
+INSERT INTO pinat_pk VALUES (1, 'a2'), (2, 'b2'), (2, 'b3'), (3, 'c');
+SELECT * FROM pinat_pk ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b3'
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-OW-PK-WHOLE
+CREATE TABLE pinat_pk_ow (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='1');
+INSERT INTO pinat_pk_ow VALUES (1, 'a'), (2, 'b');
+====
+---- QUERY
+# TEST-ID: PINAT-OW-PK-WHOLE-DO
+INSERT OVERWRITE pinat_pk_ow VALUES (9, 'z');
+SELECT * FROM pinat_pk_ow;
+---- RESULTS
+9,'z'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-MERGE-AGG
+CREATE TABLE pinat_agg (
+  id INT,
+  amount BIGINT,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES (
+  'bucket'='1',
+  'bucket-key'='id',
+  'merge-engine'='aggregation',
+  'fields.amount.aggregate-function'='sum'
+);
+INSERT INTO pinat_agg VALUES (1, 10), (1, 20), (2, 5);
+SELECT id, amount FROM pinat_agg ORDER BY id;
+---- RESULTS
+1,30
+2,5
+---- TYPES
+INT, BIGINT
+====
+---- QUERY
+# TEST-ID: PINAT-MERGE-PARTIAL
+# partial-update: NULL fields do not overwrite existing values.
+CREATE TABLE pinat_partial (
+  id INT,
+  name STRING,
+  note STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='1', 'merge-engine'='partial-update');
+INSERT INTO pinat_partial VALUES (1, 'a', 'n1');
+====
+---- QUERY
+# TEST-ID: PINAT-MERGE-PARTIAL-UPSERT
+INSERT INTO pinat_partial VALUES (1, CAST(NULL AS STRING), 'n2');
+SELECT * FROM pinat_partial;
+---- RESULTS
+1,'a','n2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-DV-WRITE
+CREATE TABLE pinat_dv (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO pinat_dv VALUES (1, 'a'), (2, 'b');
+---- RUNTIME_PROFILE
+row_regex:.*PaimonWriteTime:.*
+====
+---- QUERY
+# TEST-ID: PINAT-DV-WRITE-UPSERT
+INSERT INTO pinat_dv VALUES (1, 'a2');
+SELECT * FROM pinat_dv ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-DV-OW
+# OVERWRITE into an empty DV table (overwrite-after-rows currently hits native
+# commit file-deletion conflicts; covered as a gap in coverage.md).
+CREATE TABLE pinat_dv_ow (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='1', 'deletion-vectors.enabled'='true');
+INSERT OVERWRITE pinat_dv_ow VALUES (7, 'z');
+SELECT * FROM pinat_dv_ow;
+---- RESULTS
+7,'z'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-LOOKUP
+CREATE TABLE pinat_cl_lookup (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'changelog-producer'='lookup');
+INSERT INTO pinat_cl_lookup VALUES (1, 'a');
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-LOOKUP-UPSERT
+INSERT INTO pinat_cl_lookup VALUES (1, 'a2'), (2, 'b');
+SELECT * FROM pinat_cl_lookup ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-LOOKUP-INCR
+SELECT row__kind, id, name
+FROM pinat_cl_lookup FOR SYSTEM_VERSION BETWEEN 0 AND 4
+ORDER BY id, row__kind, name;
+---- RESULTS
+'+I',1,'a'
+'+U',1,'a2'
+'-U',1,'a'
+'+I',2,'b'
+---- TYPES
+STRING, INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-LOOKUP-SNAPS
+INVALIDATE METADATA $DATABASE.pinat_cl_lookup;
+SELECT count(*) FROM $DATABASE.pinat_cl_lookup.snapshots
+WHERE changelog_record_count IS NOT NULL AND changelog_record_count > 0;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-NONE
+CREATE TABLE pinat_cl_none (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'changelog-producer'='none');
+INSERT INTO pinat_cl_none VALUES (1, 'a');
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-NONE-UPSERT
+INSERT INTO pinat_cl_none VALUES (1, 'a2'), (2, 'b');
+SELECT * FROM pinat_cl_none ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-NONE-SNAPS
+INVALIDATE METADATA $DATABASE.pinat_cl_none;
+SELECT coalesce(sum(changelog_record_count), 0)
+FROM $DATABASE.pinat_cl_none.snapshots;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-FULL-COMPACTION
+CREATE TABLE pinat_cl_fc (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES (
+  'bucket'='2',
+  'changelog-producer'='full-compaction',
+  'full-compaction.delta-commits'='1'
+);
+INSERT INTO pinat_cl_fc VALUES (1, 'a');
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-FULL-COMPACTION-UPSERT
+INSERT INTO pinat_cl_fc VALUES (1, 'a2'), (2, 'b');
+SELECT * FROM pinat_cl_fc ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-FULL-COMPACTION-OPTS
+INVALIDATE METADATA $DATABASE.pinat_cl_fc;
+SELECT key, value FROM $DATABASE.pinat_cl_fc.options
+WHERE key IN ('changelog-producer', 'full-compaction.delta-commits')
+ORDER BY key;
+---- RESULTS
+'changelog-producer','full-compaction'
+'full-compaction.delta-commits','1'
+---- TYPES
+STRING, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-FILE-INDEX-BLOOM
+CREATE TABLE pinat_bloom (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON
+TBLPROPERTIES ('file-index.bloom-filter.columns'='id');
+INSERT INTO pinat_bloom VALUES (1, 'a'), (2, 'b'), (42, 'z');
+SELECT * FROM pinat_bloom WHERE id = 42;
+---- RESULTS
+42,'z'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-FILE-INDEX-BLOOM-META
+INVALIDATE METADATA $DATABASE.pinat_bloom;
+SELECT column_name, index_type, is_empty
+FROM $DATABASE.pinat_bloom.file_indexes
+ORDER BY column_name;
+---- RESULTS
+'id','bloom-filter',false
+---- TYPES
+STRING, STRING, BOOLEAN
+====
+---- QUERY
+# TEST-ID: PINAT-FILE-INDEX-BITMAP
+CREATE TABLE pinat_bitmap (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON
+TBLPROPERTIES ('file-index.bitmap.columns'='id');
+INSERT INTO pinat_bitmap VALUES (1, 'a'), (2, 'b');
+SELECT * FROM pinat_bitmap ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-FILE-INDEX-BITMAP-META
+INVALIDATE METADATA $DATABASE.pinat_bitmap;
+SELECT column_name, index_type, is_empty
+FROM $DATABASE.pinat_bitmap.file_indexes
+ORDER BY column_name;
+---- RESULTS
+'id','bitmap',false
+---- TYPES
+STRING, STRING, BOOLEAN
+====
+---- QUERY
+# TEST-ID: PINAT-FORMAT-ORC
+CREATE TABLE pinat_orc (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON
+TBLPROPERTIES ('file.format'='orc');
+INSERT INTO pinat_orc VALUES (1, 'a');
+SELECT * FROM pinat_orc;
+---- RESULTS
+1,'a'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-TYPE-SCALARS
+CREATE TABLE pinat_scalars (
+  b BOOLEAN,
+  i INT,
+  s STRING,
+  d DECIMAL(10,2),
+  ts TIMESTAMP
+)
+STORED AS PAIMON;
+INSERT INTO pinat_scalars VALUES (
+  TRUE, 1, 'x', 1.25, CAST('2024-01-02 03:04:05' AS TIMESTAMP));
+SELECT * FROM pinat_scalars;
+---- RESULTS
+true,1,'x',1.25,2024-01-02 03:04:05
+---- TYPES
+BOOLEAN, INT, STRING, DECIMAL, TIMESTAMP
+====
+---- QUERY
+# TEST-ID: PINAT-RESET-AUTO
+# Restore AUTO so later suites in the same session are not stuck on NATIVE.
+SET PAIMON_WRITE_TYPE=AUTO;
+SELECT 1;
+---- RESULTS
+1
+---- TYPES
+TINYINT
+====

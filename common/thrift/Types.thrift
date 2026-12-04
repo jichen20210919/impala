@@ -171,6 +171,16 @@ enum TPaimonScanTypeMode {
   NATIVE = 2
 }
 
+// Query option controlling which Paimon writer Impala selects for INSERT.
+enum TPaimonWriteTypeMode {
+  // Force the JNI BatchTableWrite path.
+  JNI = 0
+  // Prefer native FileStoreWrite when PaimonWriteRouter allows; else JNI.
+  AUTO = 1
+  // Force the native paimon-cpp writer (fails if gated).
+  NATIVE = 2
+}
+
 // A TNetworkAddress is the standard host, port representation of a
 // network address. The hostname field must be resolvable to an IPv4
 // address.

@@ -35,6 +35,8 @@
 #include "exec/multi-table-sink.h"
 #include "exec/nested-loop-join-builder.h"
 #include "exec/paimon/paimon-jni-table-sink.h"
+#include "exec/paimon/paimon-native-table-sink.h"
+#include "gen-cpp/PaimonObjects_types.h"
 #include "exec/partitioned-hash-join-builder.h"
 #include "exec/plan-root-sink.h"
 #include "exprs/scalar-expr-evaluator.h"
@@ -103,9 +105,16 @@ Status DataSinkConfig::CreateConfig(const TDataSink& thrift_sink,
         case TTableSinkType::HBASE:
           *data_sink = pool->Add(new HBaseTableSinkConfig());
           break;
-        case TTableSinkType::PAIMON:
-          *data_sink = pool->Add(new PaimonJniTableSinkConfig());
+        case TTableSinkType::PAIMON: {
+          DCHECK(thrift_sink.table_sink.__isset.paimon_table_sink);
+          if (thrift_sink.table_sink.paimon_table_sink.write_type
+              == TPaimonWriteType::PAIMON_WRITE_NATIVE) {
+            *data_sink = pool->Add(new PaimonNativeTableSinkConfig());
+          } else {
+            *data_sink = pool->Add(new PaimonJniTableSinkConfig());
+          }
           break;
+        }
         default:
           stringstream error_msg;
           map<int, const char*>::const_iterator i =

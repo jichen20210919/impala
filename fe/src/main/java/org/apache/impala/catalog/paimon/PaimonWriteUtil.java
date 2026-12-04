@@ -38,8 +38,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Helpers describing how Impala writes into a Paimon table with the JNI table sink.
- * Native (paimon-cpp) writer gates will be added in a follow-up commit.
+ * Helpers describing how Impala writes into a Paimon table (JNI and native sinks).
+ * Native eligibility is decided by {@code PaimonWriteRouter}; this class holds shared
+ * converter/type gates and write-only / single-writer policy.
  */
 public class PaimonWriteUtil {
   // Column types the Impala Arrow row-batch converter can produce for the JNI writer.
@@ -93,7 +94,11 @@ public class PaimonWriteUtil {
     return getUnsupportedConverterColumnReason(table);
   }
 
-  private static String getUnsupportedConverterColumnReason(FileStoreTable table) {
+  /**
+   * Returns null if the Impala Arrow row-batch converter can materialize every
+   * column of {@code table}, otherwise a short reason string.
+   */
+  public static String getUnsupportedConverterColumnReason(FileStoreTable table) {
     for (DataField field : table.rowType().getFields()) {
       DataTypeRoot root = field.type().getTypeRoot();
       if (!CONVERTER_COLUMN_TYPES.contains(root)) {

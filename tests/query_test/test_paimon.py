@@ -65,6 +65,15 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
   def test_paimon_insert_negative(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-insert-negative', vector, unique_database)
 
+  def test_paimon_insert_native(self, vector, unique_database):
+    """PINAT-*: force PAIMON_WRITE_TYPE=NATIVE feature matrix."""
+    self.run_test_case('QueryTest/paimon-insert-native', vector, unique_database)
+
+  def test_paimon_insert_native_negative(self, vector, unique_database):
+    """PINATNEG-*: NATIVE mustRejectNative reason codes."""
+    self.run_test_case(
+        'QueryTest/paimon-insert-native-negative', vector, unique_database)
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):

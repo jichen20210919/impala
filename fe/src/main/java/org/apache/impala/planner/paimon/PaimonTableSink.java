@@ -34,6 +34,7 @@ import org.apache.impala.thrift.TDataSinkType;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TPaimonTableSink;
 import org.apache.impala.thrift.TPaimonWriteType;
+import org.apache.impala.thrift.TPaimonWriteTypeMode;
 import org.apache.impala.thrift.TQueryOptions;
 import org.apache.impala.thrift.TTableSink;
 import org.apache.impala.thrift.TTableSinkType;
@@ -49,9 +50,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Sink that writes rows into a Paimon table through the JNI BatchTableWrite path.
- * Every writer produces Paimon commit messages that are committed by catalogd once
- * all writers finished.
+ * Sink that writes rows into a Paimon table through the JNI BatchTableWrite path or the
+ * native paimon-cpp FileStoreWrite path. {@link PaimonWriteRouter} selects the path from
+ * {@code PAIMON_WRITE_TYPE}. Every writer produces Paimon commit messages that catalogd
+ * commits once all writers finished.
  *
  * The output exprs sent to the backend are the exprs of the non-partition columns
  * (in Impala column order) followed by the partition key exprs (in Paimon partition
@@ -65,6 +67,10 @@ public class PaimonTableSink extends TableSink {
   private final boolean overwrite_;
   private final boolean inputIsClustered_;
   private final FileStoreTable paimonTable_;
+
+  private TPaimonWriteType writeType_ = null;
+  private String writeFallbackReason_ = null;
+  private String commitUser_ = null;
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
       List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered) {
@@ -89,6 +95,33 @@ public class PaimonTableSink extends TableSink {
   }
 
   /**
+   * Resolves JNI vs native from {@code PAIMON_WRITE_TYPE}. Idempotent.
+   */
+  private void resolveWriteRouting(TQueryOptions queryOptions) {
+    if (writeType_ != null) return;
+    TPaimonWriteTypeMode mode = TPaimonWriteTypeMode.AUTO;
+    if (queryOptions != null && queryOptions.isSetPaimon_write_type()) {
+      mode = queryOptions.getPaimon_write_type();
+    }
+    writeFallbackReason_ = PaimonWriteRouter.nativeFallbackReason(mode, paimonTable_);
+    if (writeFallbackReason_ == null) {
+      writeType_ = TPaimonWriteType.PAIMON_WRITE_NATIVE;
+    } else {
+      writeType_ = TPaimonWriteType.PAIMON_WRITE_JNI;
+    }
+  }
+
+  /** Sets the commit user shared with catalogd finalize params. */
+  public void setCommitUser(String commitUser) {
+    commitUser_ = commitUser;
+  }
+
+  public TPaimonWriteType getWriteType(TQueryOptions queryOptions) {
+    resolveWriteRouting(queryOptions);
+    return writeType_;
+  }
+
+  /**
    * Returns the index of the output expr producing the value of 'field'.
    */
   private int getOutputExprIdx(DataField field) {
@@ -105,6 +138,7 @@ public class PaimonTableSink extends TableSink {
   @Override
   public void appendSinkExplainString(String prefix, String detailPrefix,
       TQueryOptions queryOptions, TExplainLevel explainLevel, StringBuilder output) {
+    resolveWriteRouting(queryOptions);
     StringBuilder detail = new StringBuilder();
     detail.append(", OVERWRITE=").append(overwrite_);
     if (!partitionKeyExprs_.isEmpty()) {
@@ -115,10 +149,17 @@ public class PaimonTableSink extends TableSink {
     output.append(String.format("%sWRITE TO PAIMON [%s%s]\n", prefix,
         targetTable_.getFullName(), detail));
     if (explainLevel.ordinal() > TExplainLevel.MINIMAL.ordinal()) {
-      output.append(detailPrefix).append("write-type=jni")
+      String writeTypeStr =
+          writeType_ == TPaimonWriteType.PAIMON_WRITE_NATIVE ? "native" : "jni";
+      output.append(detailPrefix).append("write-type=").append(writeTypeStr)
           .append(" bucket-mode=").append(paimonTable_.bucketMode())
-          .append(" write-only=").append(PaimonWriteUtil.useWriteOnly(paimonTable_))
-          .append("\n");
+          .append(" write-only=").append(PaimonWriteUtil.useWriteOnly(paimonTable_));
+      if (writeType_ == TPaimonWriteType.PAIMON_WRITE_JNI
+          && writeFallbackReason_ != null
+          && !PaimonWriteRouter.JNI_OVERRIDE_REASON.equals(writeFallbackReason_)) {
+        output.append(" write-fallback=").append(writeFallbackReason_);
+      }
+      output.append("\n");
     }
     if (explainLevel.ordinal() >= TExplainLevel.EXTENDED.ordinal()) {
       output.append(detailPrefix + "output exprs: ")
@@ -133,11 +174,13 @@ public class PaimonTableSink extends TableSink {
 
   @Override
   public void computeProcessingCost(TQueryOptions queryOptions) {
+    resolveWriteRouting(queryOptions);
     processingCost_ = computeDefaultProcessingCost();
   }
 
   @Override
   public void computeResourceProfile(TQueryOptions queryOptions) {
+    resolveWriteRouting(queryOptions);
     CoreOptions options = paimonTable_.coreOptions();
     long perWriterMem = paimonTable_.primaryKeys().isEmpty()
         ? options.targetFileSize(false) : options.writeBufferSize();
@@ -165,6 +208,8 @@ public class PaimonTableSink extends TableSink {
 
   @Override
   protected void toThriftImpl(TDataSink tsink) {
+    // Planning always runs computeResourceProfile / explain before thrift; default AUTO.
+    if (writeType_ == null) resolveWriteRouting(null);
     TPaimonTableSink paimonSink = new TPaimonTableSink();
     paimonSink.setTable_location(paimonTable_.location().toString());
     paimonSink.setWrite_options(PaimonWriteUtil.getWriteOptions(paimonTable_));
@@ -195,9 +240,15 @@ public class PaimonTableSink extends TableSink {
     paimonSink.setIs_pk_table(!paimonTable_.primaryKeys().isEmpty());
     paimonSink.setPartition_default_name(
         paimonTable_.coreOptions().partitionDefaultName());
-    paimonSink.setWrite_type(TPaimonWriteType.PAIMON_WRITE_JNI);
-    paimonSink.setJni_tbl_obj(
-        ByteBuffer.wrap(SerializationUtils.serialize(paimonTable_)));
+    paimonSink.setWrite_type(writeType_);
+    if (writeType_ == TPaimonWriteType.PAIMON_WRITE_JNI) {
+      paimonSink.setJni_tbl_obj(
+          ByteBuffer.wrap(SerializationUtils.serialize(paimonTable_)));
+      if (writeFallbackReason_ != null) {
+        paimonSink.setWrite_fallback_reason(writeFallbackReason_);
+      }
+    }
+    if (commitUser_ != null) paimonSink.setCommit_user(commitUser_);
     TTableSink tTableSink = new TTableSink(DescriptorTable.TABLE_SINK_ID,
         TTableSinkType.PAIMON, sinkOp_.toThrift());
     tTableSink.setPaimon_table_sink(paimonSink);

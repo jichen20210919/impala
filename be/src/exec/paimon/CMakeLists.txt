@@ -25,11 +25,13 @@ add_library(ExecPaimon
  impala-paimon-file-system.cc
  impala-paimon-input-stream.cc
  impala-paimon-memory-pool.cc
+ impala-paimon-output-stream.cc
  paimon-async-read-completer.cc
  paimon-scan-node.cc
  paimon-scanner-base.cc
  paimon-jni-scanner.cc
  paimon-jni-table-sink.cc
+ paimon-native-table-sink.cc
  paimon-row-batch-converter.cc
  paimon-bucket-pruner.cc
  paimon-scanner-factory.cc

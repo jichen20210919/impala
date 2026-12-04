@@ -857,6 +857,10 @@ struct TQueryOptions {
 
   // See comment in ImpalaService.thrift
   213: optional string paimon_scan_options = "";
+
+  // See comment in ImpalaService.thrift
+  214: optional Types.TPaimonWriteTypeMode paimon_write_type =
+      Types.TPaimonWriteTypeMode.AUTO;
 }
 
 // Impala currently has three types of sessions: Beeswax, HiveServer2 and external

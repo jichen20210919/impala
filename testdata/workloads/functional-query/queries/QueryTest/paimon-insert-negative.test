@@ -166,6 +166,21 @@ TBLPROPERTIES ('bucket'='2');
 PRIMARY KEY column 'dt' does not exist in the table
 ====
 ---- QUERY
+# TEST-ID: PIN-NATIVE-DYNAMIC
+# PAIMON_WRITE_TYPE=NATIVE rejects tables gated to JNI (WM5 dynamic bucket).
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pin_native_dynamic (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='-1');
+INSERT INTO pin_native_dynamic VALUES (1, 'a');
+---- CATCH
+Impala cannot use native INSERT into Paimon table
+====
+---- QUERY
 # TEST-ID: PIN-DELETE-UNSUPPORTED
 DELETE FROM pin_append WHERE id = 1;
 ---- CATCH

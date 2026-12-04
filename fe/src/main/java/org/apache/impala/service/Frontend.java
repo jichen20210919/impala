@@ -3598,7 +3598,8 @@ public class Frontend {
 
     TPaimonDmlFinalizeParams paimonParams = new TPaimonDmlFinalizeParams();
     paimonParams.setOperation(TPaimonOperation.INSERT);
-    paimonParams.setCommit_user(PrintId(queryCtx.getQuery_id()));
+    String commitUser = PrintId(queryCtx.getQuery_id());
+    paimonParams.setCommit_user(commitUser);
     if (insertStmt.isOverwrite()) {
       Map<String, String> staticPartition =
           getPaimonStaticOverwritePartition(insertStmt, paimonTable);
@@ -3608,6 +3609,19 @@ public class Frontend {
     }
     finalizeParams.setPaimon_params(paimonParams);
     queryExecRequest.setFinalize_params(finalizeParams);
+    // Share the same commit user with every Paimon table sink (native WriteContext).
+    if (queryExecRequest.isSetPlan_exec_info()) {
+      for (TPlanExecInfo planExecInfo : queryExecRequest.plan_exec_info) {
+        if (planExecInfo.fragments == null) continue;
+        for (TPlanFragment fragment : planExecInfo.fragments) {
+          if (fragment.output_sink == null || fragment.output_sink.table_sink == null) {
+            continue;
+          }
+          if (!fragment.output_sink.table_sink.isSetPaimon_table_sink()) continue;
+          fragment.output_sink.table_sink.paimon_table_sink.setCommit_user(commitUser);
+        }
+      }
+    }
   }
 
   /**
