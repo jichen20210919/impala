@@ -32,6 +32,8 @@ import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.analysis.QueryStmt;
 import org.apache.impala.catalog.FeFsTable;
 import org.apache.impala.catalog.FeKuduTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.InternalException;
 import org.apache.impala.planner.JoinNode.DistributionMode;
@@ -244,6 +246,15 @@ public class DistributedPlanner {
       PlanFragment inputFragment, DmlStatementBase dmlStmt, Analyzer analyzer,
       List<PlanFragment> fragments)
       throws ImpalaException {
+    if (dmlStmt.getTargetTable() instanceof FePaimonTable
+        && PaimonWriteUtil.requiresSingleWriter(PaimonWriteUtil.getFileStoreTable(
+            (FePaimonTable) dmlStmt.getTargetTable()))) {
+      if (!inputFragment.isPartitioned()) return inputFragment;
+      PlanFragment fragment = createMergeFragment(inputFragment);
+      fragments.add(fragment);
+      return fragment;
+    }
+
     boolean isComputeCost = analyzer.getQueryOptions().isCompute_processing_cost();
     boolean enforceHdfsWriterLimit = dmlStmt.getTargetTable() instanceof FeFsTable
         && (analyzer.getQueryOptions().getMax_fs_writers() > 0 || isComputeCost);

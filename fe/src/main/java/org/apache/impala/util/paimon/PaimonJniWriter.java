@@ -1,0 +1,179 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package org.apache.impala.util.paimon;
+
+import org.apache.arrow.c.ArrowArray;
+import org.apache.arrow.c.ArrowSchema;
+import org.apache.arrow.c.Data;
+import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.vector.VectorSchemaRoot;
+import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.common.ImpalaException;
+import org.apache.impala.common.ImpalaRuntimeException;
+import org.apache.impala.common.JniUtil;
+import org.apache.impala.thrift.TPaimonTableSink;
+import org.apache.paimon.CoreOptions;
+import org.apache.paimon.arrow.reader.ArrowBatchReader;
+import org.apache.paimon.data.BinaryRow;
+import org.apache.paimon.data.InternalRow;
+import org.apache.paimon.disk.IOManager;
+import org.apache.paimon.index.BucketAssigner;
+import org.apache.paimon.index.HashBucketAssigner;
+import org.apache.paimon.table.BucketMode;
+import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.table.Table;
+import org.apache.paimon.table.sink.BatchTableWrite;
+import org.apache.paimon.table.sink.BatchWriteBuilder;
+import org.apache.paimon.table.sink.CommitMessage;
+import org.apache.paimon.table.sink.CommitMessageSerializer;
+import org.apache.paimon.table.sink.RowPartitionKeyExtractor;
+import org.apache.thrift.protocol.TBinaryProtocol;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * FE Paimon JNI writer used by backend {@code PaimonJniTableSink}. Accepts Arrow batches
+ * exported from C++ via the C Data Interface and writes them with Java
+ * {@link BatchTableWrite}.
+ */
+public class PaimonJniWriter implements AutoCloseable {
+  private static final Logger LOG = LoggerFactory.getLogger(PaimonJniWriter.class);
+
+  private static final TBinaryProtocol.Factory PROTOCOL_FACTORY =
+      new TBinaryProtocol.Factory();
+
+  private final BufferAllocator allocator_;
+  private final ArrowBatchReader arrowReader_;
+  private final BatchTableWrite tableWrite_;
+  private final IOManager ioManager_;
+  // Non-null for HASH_DYNAMIC tables; assigns buckets before write(row, bucket).
+  private final BucketAssigner bucketAssigner_;
+  private final RowPartitionKeyExtractor partitionKeyExtractor_;
+  private final CommitMessageSerializer serializer_ = new CommitMessageSerializer();
+  private long totalRows_ = 0;
+
+  public PaimonJniWriter(byte[] sinkParamThrift) throws ImpalaException {
+    TPaimonTableSink sink = new TPaimonTableSink();
+    JniUtil.deserializeThrift(PROTOCOL_FACTORY, sink, sinkParamThrift);
+    if (!sink.isSetJni_tbl_obj()) {
+      throw new ImpalaRuntimeException("Paimon JNI writer missing jni_tbl_obj");
+    }
+    Table table = SerializationUtils.deserialize(sink.getJni_tbl_obj());
+    if (!(table instanceof FileStoreTable)) {
+      throw new ImpalaRuntimeException("Paimon JNI writer requires a FileStoreTable");
+    }
+    FileStoreTable writeTable =
+        ((FileStoreTable) table).copy(sink.getWrite_options());
+    allocator_ = new RootAllocator(Long.MAX_VALUE);
+    arrowReader_ = new ArrowBatchReader(writeTable.rowType(), true);
+    // Lookup/compaction spill may need a temp directory even for write-only tables.
+    ioManager_ = IOManager.create(System.getProperty("java.io.tmpdir"));
+    tableWrite_ = writeTable.newBatchWriteBuilder().newWrite().withIOManager(ioManager_);
+    if (writeTable.bucketMode() == BucketMode.HASH_DYNAMIC) {
+      // Dynamic-bucket tables require an explicit bucket; Impala runs a single assigner.
+      CoreOptions options = writeTable.coreOptions();
+      partitionKeyExtractor_ = new RowPartitionKeyExtractor(writeTable.schema());
+      bucketAssigner_ = new HashBucketAssigner(
+          writeTable.snapshotManager(), UUID.randomUUID().toString(),
+          writeTable.store().newIndexFileHandler(), /*numChannels=*/1,
+          /*numAssigners=*/1, /*assignId=*/0, options.dynamicBucketTargetRowNum(),
+          options.dynamicBucketMaxBuckets());
+    } else {
+      partitionKeyExtractor_ = null;
+      bucketAssigner_ = null;
+    }
+    LOG.info("Opened Paimon JNI writer for {} (bucketMode={})", writeTable.name(),
+        writeTable.bucketMode());
+  }
+
+  /**
+   * Imports an Arrow struct batch from C++ ({@code schemaAddr}/{@code arrayAddr} are
+   * Arrow C Data Interface pointers) and writes each row.
+   */
+  public void WriteBatch(long schemaAddr, long arrayAddr) throws Exception {
+    try (ArrowSchema schema = ArrowSchema.wrap(schemaAddr);
+         ArrowArray array = ArrowArray.wrap(arrayAddr);
+         VectorSchemaRoot root =
+             Data.importVectorSchemaRoot(allocator_, array, schema, null)) {
+      for (InternalRow row : arrowReader_.readBatch(root)) {
+        if (bucketAssigner_ != null) {
+          BinaryRow partition = partitionKeyExtractor_.partition(row);
+          int hash = partitionKeyExtractor_.trimmedPrimaryKey(row).hashCode();
+          tableWrite_.write(row, bucketAssigner_.assign(partition, hash));
+        } else {
+          tableWrite_.write(row);
+        }
+        ++totalRows_;
+      }
+    }
+  }
+
+  /**
+   * Returns serialized commit messages as a flat byte array: a 4-byte big-endian
+   * version, a 4-byte big-endian count N, then N times (4-byte length + message bytes).
+   */
+  public byte[] PrepareCommit() throws Exception {
+    if (bucketAssigner_ != null) {
+      bucketAssigner_.prepareCommit(BatchWriteBuilder.COMMIT_IDENTIFIER);
+    }
+    List<CommitMessage> messages = tableWrite_.prepareCommit();
+    List<byte[]> serialized = CommitMessageSerializer.serializeAll(messages);
+    int total = 8;
+    for (byte[] bytes : serialized) total += 4 + bytes.length;
+    byte[] out = new byte[total];
+    int pos = 0;
+    pos = writeInt(out, pos, CommitMessageSerializer.CURRENT_VERSION);
+    pos = writeInt(out, pos, serialized.size());
+    for (byte[] bytes : serialized) {
+      pos = writeInt(out, pos, bytes.length);
+      System.arraycopy(bytes, 0, out, pos, bytes.length);
+      pos += bytes.length;
+    }
+    return out;
+  }
+
+  public long GetTotalRows() { return totalRows_; }
+
+  @Override
+  public void close() {
+    try {
+      tableWrite_.close();
+    } catch (Exception e) {
+      LOG.warn("Failed to close Paimon JNI writer", e);
+    }
+    try {
+      ioManager_.close();
+    } catch (Exception e) {
+      LOG.warn("Failed to close Paimon JNI IOManager", e);
+    }
+    allocator_.close();
+  }
+
+  private static int writeInt(byte[] out, int pos, int value) {
+    out[pos] = (byte) (value >>> 24);
+    out[pos + 1] = (byte) (value >>> 16);
+    out[pos + 2] = (byte) (value >>> 8);
+    out[pos + 3] = (byte) value;
+    return pos + 4;
+  }
+}

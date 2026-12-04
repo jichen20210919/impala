@@ -113,6 +113,13 @@ message DmlExecStatusPB {
   // In case of Iceberg modify statements it contains the data files referenced
   // by position delete records.
   repeated string data_files_referenced_by_position_deletes = 2;
+
+  // Paimon commit messages produced by the writer (JNI CommitMessageSerializer),
+  // one entry per message.
+  repeated bytes paimon_commit_messages = 3;
+
+  // Serialization version of 'paimon_commit_messages'.
+  optional int32 paimon_commit_message_version = 4;
 }
 
 // Error message exchange format

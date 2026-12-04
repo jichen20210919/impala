@@ -33,6 +33,7 @@ import java.util.Set;
 
 import org.apache.commons.collections.CollectionUtils;
 
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeFsPartition;
@@ -51,6 +52,7 @@ import org.apache.impala.catalog.PrunablePartition;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.View;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.FileSystemUtil;
 import org.apache.impala.common.Pair;
@@ -62,6 +64,8 @@ import org.apache.impala.thrift.TIcebergPartitionTransformType;
 import org.apache.impala.thrift.TSortingOrder;
 import org.apache.impala.util.ExprUtil;
 import org.apache.impala.util.IcebergUtil;
+import org.apache.paimon.table.BucketMode;
+import org.apache.paimon.table.FileStoreTable;
 
 /**
  * Representation of a single insert or upsert statement, including the select statement
@@ -637,8 +641,8 @@ public class InsertStmt extends DmlStatementBase {
     }
 
     if (table_ instanceof FePaimonTable) {
-      throw new AnalysisException(String.format(
-          "Impala does not support INSERT into PAIMON table: %s", table_.getFullName()));
+      PaimonAnalyzer.analyzeInsertStmt(table_);
+      setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
     }
   }
 
@@ -1177,6 +1181,30 @@ public class InsertStmt extends DmlStatementBase {
   public List<Expr> getPrimaryKeyExprs() { return primaryKeyExprs_; }
   @Override
   public List<Expr> getSortExprs() { return sortExprs_; }
+
+  /**
+   * For fixed bucket Paimon tables, rows are hash-partitioned on the partition keys and
+   * the bucket keys so that all rows of a primary key reach the same writer.
+   */
+  @Override
+  public List<Expr> getShuffleExprs() {
+    if (!(table_ instanceof FePaimonTable)) return super.getShuffleExprs();
+    FileStoreTable paimonTable =
+        PaimonWriteUtil.getFileStoreTable((FePaimonTable) table_);
+    if (paimonTable.bucketMode() != BucketMode.HASH_FIXED) {
+      return super.getShuffleExprs();
+    }
+    List<Expr> result = new ArrayList<>(partitionKeyExprs_);
+    int numClusteringCols = table_.getNumClusteringCols();
+    for (String key : PaimonWriteUtil.getBucketKeys(paimonTable)) {
+      Column col = table_.getColumn(key.toLowerCase());
+      Preconditions.checkNotNull(col);
+      result.add(col.getPosition() < numClusteringCols
+          ? partitionKeyExprs_.get(col.getPosition())
+          : resultExprs_.get(col.getPosition() - numClusteringCols));
+    }
+    return result;
+  }
   public long getWriteId() { return writeId_; }
 
   // Clustering is enabled by default. If the table has a 'sort.columns' property and the

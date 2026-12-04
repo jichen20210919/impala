@@ -1,0 +1,181 @@
+====
+---- QUERY
+# TEST-ID: PIN-COMPLEX-ARRAY
+# Complex types cannot be declared on Impala-created Paimon tables.
+CREATE TABLE pin_complex_arr (id INT, arr ARRAY<STRING>) STORED AS PAIMON;
+---- CATCH
+Tables stored by Paimon do not support the column arr type: ARRAY<STRING>
+====
+---- QUERY
+# TEST-ID: PIN-COMPLEX-MAP
+CREATE TABLE pin_complex_map (id INT, m MAP<STRING,INT>) STORED AS PAIMON;
+---- CATCH
+Tables stored by Paimon do not support the column m type: MAP<STRING,INT>
+====
+---- QUERY
+# TEST-ID: PIN-COMPLEX-STRUCT
+CREATE TABLE pin_complex_struct (
+  id INT, s STRUCT<f1:STRING,f2:INT>
+) STORED AS PAIMON;
+---- CATCH
+Tables stored by Paimon do not support the column s type: STRUCT
+====
+---- QUERY
+# TEST-ID: PIN-SETUP-APPEND
+CREATE TABLE pin_append (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO pin_append VALUES (1, 'a');
+SELECT * FROM pin_append ORDER BY id;
+---- RESULTS
+1,'a'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PIN-PART-ON-UNPART
+INSERT INTO pin_append PARTITION (dt='2024-01-01') VALUES (2, 'b');
+---- CATCH
+PARTITION clause is only valid for INSERT into partitioned table
+====
+---- QUERY
+# TEST-ID: PIN-UNCHANGED-AFTER-PART-FAIL
+SELECT * FROM pin_append ORDER BY id;
+---- RESULTS
+1,'a'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PIN-SETUP-PART
+CREATE TABLE pin_part (id INT, name STRING) PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pin_part PARTITION (dt='2024-01-01') VALUES (1, 'a');
+SELECT id, name, dt FROM pin_part ORDER BY id;
+---- RESULTS
+1,'a','2024-01-01'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PIN-MISSING-PARTITION-CLAUSE
+INSERT INTO pin_part VALUES (2, 'b', '2024-01-02');
+---- CATCH
+Not enough partition columns mentioned in query. Missing columns are: dt
+====
+---- QUERY
+# TEST-ID: PIN-UNCHANGED-AFTER-MISSING-PART
+SELECT id, name, dt FROM pin_part ORDER BY id;
+---- RESULTS
+1,'a','2024-01-01'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PIN-STATIC-PART-EXTRA-COLS
+# Fully static PARTITION + source partition columns is rejected by analysis.
+INSERT INTO pin_part PARTITION (dt='2024-01-03')
+SELECT 9, 'x', 'ignored-dt';
+---- CATCH
+has fewer columns (3) than the SELECT / VALUES clause and PARTITION clause return (4)
+====
+---- QUERY
+# TEST-ID: PIN-NO-SUCH-TABLE
+INSERT INTO pin_does_not_exist VALUES (1);
+---- CATCH
+Table does not exist
+====
+---- QUERY
+# TEST-ID: PIN-NO-SUCH-SOURCE
+INSERT INTO pin_append SELECT * FROM pin_source_missing;
+---- CATCH
+Could not resolve table reference
+====
+---- QUERY
+# TEST-ID: PIN-COL-COUNT-MISMATCH
+INSERT INTO pin_append VALUES (1, 'a', 'extra');
+---- CATCH
+has fewer columns (2) than the SELECT / VALUES clause returns (3)
+====
+---- QUERY
+# TEST-ID: PIN-UNKNOWN-COLUMN
+INSERT INTO pin_append (id, missing_col) VALUES (1, 'x');
+---- CATCH
+Unknown column 'missing_col' in column permutation
+====
+---- QUERY
+# TEST-ID: PIN-UNCHANGED-AFTER-COL-FAILS
+SELECT * FROM pin_append ORDER BY id;
+---- RESULTS
+1,'a'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PIN-CHANGELOG-INPUT
+# changelog-producer=input is rejected by the JNI writer gates.
+CREATE TABLE pin_changelog_input (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'changelog-producer'='input');
+INSERT INTO pin_changelog_input VALUES (1, 'a');
+---- CATCH
+'changelog-producer' = 'input' is not supported
+====
+---- QUERY
+# TEST-ID: PIN-POSTPONE-BUCKET
+CREATE TABLE pin_postpone (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='-2');
+INSERT INTO pin_postpone VALUES (1, 'a');
+---- CATCH
+bucket mode POSTPONE_MODE is not supported by the JNI writer
+====
+---- QUERY
+# TEST-ID: PIN-KEY-DYNAMIC
+# Partitioned PK table whose PK omits the partition key is KEY_DYNAMIC.
+CREATE TABLE pin_key_dynamic (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pin_key_dynamic PARTITION (dt) VALUES (1, 'a', '2024-01-01');
+---- CATCH
+bucket mode KEY_DYNAMIC is not supported by the JNI writer
+====
+---- QUERY
+# TEST-ID: PIN-PK-PART-CREATE
+# Impala CREATE cannot put PARTITIONED BY columns in PRIMARY KEY (needed for
+# HASH_FIXED partitioned PK writes). Preloaded fixtures use external catalogs.
+CREATE TABLE pin_pk_part (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id, dt)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+---- CATCH
+PRIMARY KEY column 'dt' does not exist in the table
+====
+---- QUERY
+# TEST-ID: PIN-DELETE-UNSUPPORTED
+DELETE FROM pin_append WHERE id = 1;
+---- CATCH
+Impala only supports modifying Kudu and Iceberg tables
+====
+---- QUERY
+# TEST-ID: PIN-MERGE-UNSUPPORTED
+MERGE INTO pin_append t USING pin_append s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET name = s.name
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+---- CATCH
+Target table must be an Iceberg table
+====

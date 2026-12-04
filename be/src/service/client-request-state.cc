@@ -1808,6 +1808,23 @@ Status ClientRequestState::UpdateCatalog() {
           return Status::OK();
         }
       }
+      if (finalize_params.__isset.paimon_params) {
+        const TPaimonDmlFinalizeParams& paimon_params = finalize_params.paimon_params;
+        TPaimonOperationParam& cat_paimon_op = catalog_update.paimon_operation;
+        catalog_update.__isset.paimon_operation = true;
+        cat_paimon_op.__set_operation(paimon_params.operation);
+        cat_paimon_op.__set_commit_user(paimon_params.commit_user);
+        cat_paimon_op.__set_is_overwrite(finalize_params.is_overwrite);
+        if (paimon_params.__isset.static_overwrite_partition) {
+          cat_paimon_op.__set_static_overwrite_partition(
+              paimon_params.static_overwrite_partition);
+        }
+        cat_paimon_op.__set_commit_message_version(
+            dml_exec_state->GetPaimonCommitMessageVersion());
+        cat_paimon_op.__set_commit_messages(dml_exec_state->GetPaimonCommitMessages());
+        // Paimon has no HMS partitions to create.
+        catalog_update.updated_partitions.clear();
+      }
 
       Status cnxn_status;
       CatalogServiceConnection client(ExecEnv::GetInstance()->catalogd_client_cache(),
