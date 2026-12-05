@@ -695,6 +695,7 @@ Status DescriptorTbl::CreateTblDescriptorInternal(const TTableDescriptor& tdesc,
       // Paimon descriptor used by the JNI / paimon-cpp scanners.
       if (tdesc.__isset.hdfsTable) {
         HdfsTableDescriptor* hdfs_tbl = pool->Add(new HdfsTableDescriptor(tdesc, pool));
+        hdfs_tbl->SetUsesPhysicalFieldIds();
         RETURN_IF_ERROR(hdfs_tbl->Init());
         *desc = hdfs_tbl;
         RETURN_IF_ERROR(CreatePartKeyExprs(*hdfs_tbl, pool));

@@ -31,6 +31,7 @@ using boost::algorithm::iequals;
 namespace impala {
 
 static const std::string& ICEBERG_FIELD_ID = "iceberg.id";
+static const std::string& PAIMON_FIELD_ID = "paimon.id";
 
 inline int GetFieldIdFromStr(const std::string& str) {
   try {
@@ -54,10 +55,12 @@ OrcSchemaResolver::OrcSchemaResolver(const HdfsTableDescriptor& tbl_desc,
 
 Status OrcSchemaResolver::Init() {
   DetermineFullAcidSchema();
-  if (tbl_desc_.IsIcebergTable()) {
+  if (tbl_desc_.UsesPhysicalFieldIds()) {
     schema_resolution_strategy_ = TSchemaResolutionStrategy::FIELD_ID;
 
-    if (root_->getSubtypeCount() > 0
+    // Iceberg may omit field-id attributes; generate them. Paimon writes paimon.id
+    // (and sometimes iceberg.id); do not invent Iceberg generated IDs for Paimon.
+    if (tbl_desc_.IsIcebergTable() && root_->getSubtypeCount() > 0
         && !root_->getSubtype(0)->hasAttributeKey(ICEBERG_FIELD_ID)) {
       RETURN_IF_ERROR(GenerateFieldIDs());
     }
@@ -321,6 +324,9 @@ const orc::Type* OrcSchemaResolver::FindChildWithFieldId(const orc::Type* node,
 
     if (LIKELY(child->hasAttributeKey(ICEBERG_FIELD_ID))) {
       std::string field_id_str = child->getAttributeValue(ICEBERG_FIELD_ID);
+      child_field_id = GetFieldIdFromStr(field_id_str);
+    } else if (child->hasAttributeKey(PAIMON_FIELD_ID)) {
+      std::string field_id_str = child->getAttributeValue(PAIMON_FIELD_ID);
       child_field_id = GetFieldIdFromStr(field_id_str);
     } else {
       child_field_id = GetGeneratedFieldID(child);

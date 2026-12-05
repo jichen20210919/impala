@@ -315,8 +315,7 @@ Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* stat
         file_desc->is_erasure_coded = split.is_erasure_coded();
         file_desc->file_metadata = file_metadata;
         file_desc->fragment_instance_id = instance_ctx->fragment_instance_id;
-        if (file_metadata) {
-          DCHECK(file_metadata->iceberg_metadata() != nullptr);
+        if (file_metadata && file_metadata->iceberg_metadata() != nullptr) {
           switch (file_metadata->iceberg_metadata()->file_format()) {
             case FbIcebergDataFileFormat::FbIcebergDataFileFormat_PARQUET:
               file_desc->file_format = THdfsFileFormat::PARQUET;
@@ -336,6 +335,8 @@ Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* stat
                   file_metadata->iceberg_metadata()->file_format()));
           }
         } else {
+          // Paimon NATIVE_HDFS may carry only paimon_metadata; format comes from
+          // the synthetic partition descriptor.
           file_desc->file_format = partition_desc->file_format();
         }
         RETURN_IF_ERROR(HdfsFsCache::instance()->GetConnection(

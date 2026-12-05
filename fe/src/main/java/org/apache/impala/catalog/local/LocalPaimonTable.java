@@ -75,16 +75,24 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
     return table_;
   }
 
+  private boolean emitNativeHdfsDescriptor_ = false;
+
+  @Override
+  public void enableNativeHdfsDescriptor() { emitNativeHdfsDescriptor_ = true; }
+
   @Override
   public TTableDescriptor toThriftDescriptor(
       int tableId, Set<Long> referencedPartitions) {
+    int thriftClusteringCols =
+        emitNativeHdfsDescriptor_ ? 0 : getNumClusteringCols();
     TTableDescriptor tableDescriptor = new TTableDescriptor(tableId,
-        TTableType.PAIMON_TABLE, getTColumnDescriptors(), getNumClusteringCols(),
+        TTableType.PAIMON_TABLE, getTColumnDescriptors(), thriftClusteringCols,
         name_, db_.getName());
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
-    if (getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
+    if (emitNativeHdfsDescriptor_
+        && getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
       tableDescriptor.setHdfsTable(PaimonUtil.createSyntheticTHdfsTable(this));
     }
     return tableDescriptor;

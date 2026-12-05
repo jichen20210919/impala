@@ -1,0 +1,67 @@
+====
+---- QUERY
+# NATIVE_HDFS unpartitioned append parity with JNI count.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- RESULTS
+452
+---- TYPES
+BIGINT
+====
+---- QUERY
+# NATIVE_HDFS partitioned append: partition columns come from split metadata.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+select count(*), count(distinct userid), sum(cast(userid as bigint))
+from functional_parquet.paimon_partitioned;
+---- RESULTS
+452,5,1538
+---- TYPES
+BIGINT, BIGINT, BIGINT
+====
+---- QUERY
+# Partition predicate still returns the expected slice.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+select count(*) from functional_parquet.paimon_partitioned where userid=1;
+---- RESULTS
+53
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Append deletion vectors: rows 2 and 4 deleted.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+select count(*), sum(id) from functional_parquet.paimon_append_dv;
+---- RESULTS
+3,9
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+# PK + DV: update of id=2 and delete of id=3 leave 4 live rows.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+select count(*), max(name) from functional_parquet.paimon_pk_dv;
+---- RESULTS
+4,'e'
+---- TYPES
+BIGINT, STRING
+====
+---- QUERY
+# Field-id resolution across rename: new_name reads old files and new files.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+select id, new_name, small_value, added
+from functional_parquet.paimon_schema_evolution
+order by id;
+---- RESULTS
+1,'a',10,NULL
+2,'b',20,NULL
+3,'c',30000000000,3.5
+---- TYPES
+INT, STRING, BIGINT, DOUBLE
+====
+---- QUERY
+# MOR remains ineligible under NATIVE_HDFS.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+select * from functional_parquet.paimon_pk_mor;
+---- CATCH
+PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not-raw-convertible
+====

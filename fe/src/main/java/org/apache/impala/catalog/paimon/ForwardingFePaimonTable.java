@@ -51,6 +51,9 @@ abstract class ForwardingFePaimonTable implements FePaimonTable {
   }
 
   @Override
+  public void enableNativeHdfsDescriptor() { base_.enableNativeHdfsDescriptor(); }
+
+  @Override
   public boolean isLoaded() { return base_.isLoaded(); }
 
   @Override

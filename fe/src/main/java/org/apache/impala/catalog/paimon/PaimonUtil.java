@@ -50,6 +50,9 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.PrintUtils;
 import org.apache.impala.compat.MetastoreShim;
 import org.apache.impala.fb.FbPaimonDeletionVector;
+import org.apache.impala.fb.FbPaimonPartitionValue;
+import org.apache.impala.fb.FbPaimonSplitMetadata;
+import org.apache.impala.fb.FbSplitFileMetadata;
 import org.apache.impala.thrift.TColumn;
 import org.apache.impala.thrift.TDescribeHistoryParams;
 import org.apache.impala.thrift.TGetTableHistoryResult;
@@ -1086,7 +1089,8 @@ public class PaimonUtil {
    * Minimal {@link THdfsTable} for Impala HDFS columnar scans of Paimon
    * ({@code PAIMON_SCAN_TYPE=NATIVE_HDFS}). One synthetic partition (id 0) at the
    * table location with an empty file list; {@code PaimonHdfsScanNode} supplies
-   * {@code FileDescriptor}s.
+   * {@code FileDescriptor}s. Callers set thrift {@code numClusteringCols=0}; identity
+   * partition values are stamped per range via {@link FbPaimonSplitMetadata}.
    */
   public static THdfsTable createSyntheticTHdfsTable(FePaimonTable table) {
     Preconditions.checkState(table.getPaimonApiTable() instanceof DataTable);
@@ -1127,6 +1131,69 @@ public class PaimonUtil {
     int pathOffset = fbb.createString(path);
     fbb.finish(FbPaimonDeletionVector.createFbPaimonDeletionVector(
         fbb, pathOffset, offset, length, cardinality));
+    ByteBuffer bb = fbb.dataBuffer().slice();
+    ByteBuffer copy = ByteBuffer.allocate(bb.capacity());
+    copy.put(bb);
+    return copy.flip();
+  }
+
+  /**
+   * FlatBuffer {@link FbSplitFileMetadata} with identity partition values for a
+   * Paimon {@link DataSplit}. Empty when the table is unpartitioned. Values are
+   * UTF-8 literals for BE {@code TextConverter}; field ids match
+   * {@link PaimonColumn}.
+   */
+  public static ByteBuffer createFbPaimonSplitFileMetadata(
+      Table table, DataSplit dataSplit) {
+    Preconditions.checkNotNull(table);
+    Preconditions.checkNotNull(dataSplit);
+    List<String> partKeys = table.partitionKeys();
+    if (partKeys == null || partKeys.isEmpty()) {
+      return emptyPaimonSplitFileMetadata();
+    }
+    Options options = Options.fromMap(table.options());
+    InternalRowPartitionComputer computer = new InternalRowPartitionComputer(
+        options.get(PARTITION_DEFAULT_NAME), table.rowType(),
+        partKeys.toArray(new String[0]), options.get(PARTITION_GENERATE_LEGACY_NAME));
+    java.util.LinkedHashMap<String, String> partMap =
+        computer.generatePartValues(dataSplit.partition());
+    FlatBufferBuilder fbb = new FlatBufferBuilder();
+    int[] valueOffsets = new int[partKeys.size()];
+    for (int i = 0; i < partKeys.size(); ++i) {
+      String key = partKeys.get(i);
+      int fieldId = table.rowType().getField(key).id();
+      String lit = partMap.get(key);
+      boolean isNull = lit == null
+          || lit.equals(options.get(PARTITION_DEFAULT_NAME));
+      int valueVec = 0;
+      if (!isNull) {
+        byte[] bytes = lit.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        valueVec = FbPaimonPartitionValue.createValueVector(fbb, bytes);
+      }
+      valueOffsets[i] = FbPaimonPartitionValue.createFbPaimonPartitionValue(
+          fbb, fieldId, valueVec, isNull);
+    }
+    int valuesOffset =
+        FbPaimonSplitMetadata.createPartitionValuesVector(fbb, valueOffsets);
+    FbPaimonSplitMetadata.startFbPaimonSplitMetadata(fbb);
+    FbPaimonSplitMetadata.addPartitionValues(fbb, valuesOffset);
+    int paimonOffset = FbPaimonSplitMetadata.endFbPaimonSplitMetadata(fbb);
+    FbSplitFileMetadata.startFbSplitFileMetadata(fbb);
+    FbSplitFileMetadata.addPaimonMetadata(fbb, paimonOffset);
+    fbb.finish(FbSplitFileMetadata.endFbSplitFileMetadata(fbb));
+    ByteBuffer bb = fbb.dataBuffer().slice();
+    ByteBuffer copy = ByteBuffer.allocate(bb.capacity());
+    copy.put(bb);
+    return copy.flip();
+  }
+
+  private static ByteBuffer emptyPaimonSplitFileMetadata() {
+    FlatBufferBuilder fbb = new FlatBufferBuilder();
+    FbPaimonSplitMetadata.startFbPaimonSplitMetadata(fbb);
+    int paimonOffset = FbPaimonSplitMetadata.endFbPaimonSplitMetadata(fbb);
+    FbSplitFileMetadata.startFbSplitFileMetadata(fbb);
+    FbSplitFileMetadata.addPaimonMetadata(fbb, paimonOffset);
+    fbb.finish(FbSplitFileMetadata.endFbSplitFileMetadata(fbb));
     ByteBuffer bb = fbb.dataBuffer().slice();
     ByteBuffer copy = ByteBuffer.allocate(bb.capacity());
     copy.put(bb);

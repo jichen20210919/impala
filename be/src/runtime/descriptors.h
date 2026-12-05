@@ -515,6 +515,13 @@ class HdfsTableDescriptor : public TableDescriptor {
   const TValidWriteIdList& ValidWriteIdList() const { return valid_write_id_list_; }
 
   bool IsIcebergTable() const { return is_iceberg_; }
+  /// True for Iceberg and for Paimon NATIVE_HDFS descriptors that carry physical
+  /// field ids on columns (PaimonColumn sets icebergFieldId). Enables Parquet/ORC
+  /// FIELD_ID resolution without setting is_iceberg_.
+  bool UsesPhysicalFieldIds() const { return is_iceberg_ || uses_physical_field_ids_; }
+  /// True when this HdfsTableDescriptor describes a Paimon NATIVE_HDFS scan.
+  bool IsPaimonHdfsTable() const { return uses_physical_field_ids_ && !is_iceberg_; }
+  void SetUsesPhysicalFieldIds() { uses_physical_field_ids_ = true; }
   const std::string& IcebergTableLocation() const { return iceberg_table_location_; }
   /// Returns the partition spec of this Iceberg table with id 'spec_id', or nullptr if
   /// there is no such spec. Spec ids are not positions in TIcebergTable.partition_spec:
@@ -569,6 +576,8 @@ class HdfsTableDescriptor : public TableDescriptor {
   bool is_full_acid_;
   TValidWriteIdList valid_write_id_list_;
   bool is_iceberg_ = false;
+  /// Set for TTableType::PAIMON_TABLE descriptors that include hdfsTable.
+  bool uses_physical_field_ids_ = false;
   std::string iceberg_table_location_;
   /// Partition specs of an Iceberg table, keyed by spec id.
   std::map<int32_t, TIcebergPartitionSpec> iceberg_partition_specs_;

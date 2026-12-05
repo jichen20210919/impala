@@ -99,12 +99,17 @@ public class PaimonScanPlanner {
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not a DataTable");
     }
     List<PaimonSplit> splits = planSplits(apiTable);
+    // Phase 3+: partitioned tables are eligible; partition values are stamped
+    // per scan range via FbPaimonSplitMetadata.
     String reason = PaimonHdfsEligibility.ineligibleReason(
-        (DataTable) apiTable, splits, true);
+        (DataTable) apiTable, splits, /* requireUnpartitioned */ false);
     if (reason != null) {
       throw new AnalysisException(
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
     }
+    // Iceberg-style thrift: synthetic HdfsTable with numClusteringCols=0 so
+    // partition columns stay materialized and are filled from FbPaimonSplitMetadata.
+    table_.enableNativeHdfsDescriptor();
     // Build the scan first so we know whether any file carries a deletion vector;
     // virtual FILE__POSITION slots are only required when DVs are present.
     PaimonHdfsScanNode scan = new PaimonHdfsScanNode(

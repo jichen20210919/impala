@@ -16,6 +16,7 @@
 // under the License.
 
 include "IcebergObjects.fbs";
+include "PaimonObjects.fbs";
 
 namespace org.apache.impala.fb;
 
@@ -104,4 +105,6 @@ table FbFileMetadata {
 table FbSplitFileMetadata {
   // Iceberg-related metadata about the data file with partition information
   iceberg_metadata : FbIcebergSplitMetadata;
+  // Paimon identity partition values for NATIVE_HDFS scans
+  paimon_metadata : FbPaimonSplitMetadata;
 }

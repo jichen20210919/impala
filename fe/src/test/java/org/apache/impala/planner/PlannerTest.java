@@ -1855,6 +1855,16 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks PAIMON_SCAN_TYPE=NATIVE_HDFS plans: SCAN HDFS for raw appends (including
+   * partitioned), PAIMON DELETE for DV tables, and analysis errors for MOR.
+   */
+  @Test
+  public void testPaimonNativeHdfs() {
+    runPlannerTestFile("paimon-native-hdfs", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks native vs JNI scan selection for paimon tables, including the
    * PAIMON_SCAN_TYPE query option.
    */

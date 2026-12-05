@@ -25,3 +25,16 @@ table FbPaimonDeletionVector {
   length: long;
   cardinality: long;
 }
+
+// Identity partition column for a Paimon data file (no transforms).
+// 'value' is a UTF-8 literal for TextConverter; ignored when is_null is true.
+table FbPaimonPartitionValue {
+  field_id: int;
+  value: [ubyte];
+  is_null: bool = false;
+}
+
+// From FE to BE on TScanRange.file_metadata for NATIVE_HDFS partitioned scans.
+table FbPaimonSplitMetadata {
+  partition_values: [FbPaimonPartitionValue];
+}

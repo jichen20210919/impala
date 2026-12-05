@@ -53,6 +53,14 @@ public interface FePaimonTable extends FeTable, FeShowFileStmtSupport {
    */
   Table getPaimonApiTable();
 
+  /**
+   * Marks this table so {@link #toThriftDescriptor} emits a synthetic HdfsTable with
+   * {@code numClusteringCols=0} for {@code PAIMON_SCAN_TYPE=NATIVE_HDFS}. Partition
+   * values are denormalized onto scan ranges (Iceberg-style); JNI / paimon-cpp keep
+   * the lightweight Paimon descriptor with real clustering columns.
+   */
+  default void enableNativeHdfsDescriptor() {}
+
   default boolean hasSnapshotMetaTable() {
     Table table = getPaimonApiTable();
     return table instanceof FileStoreTable;

@@ -79,19 +79,31 @@ public class PaimonTable extends Table implements FePaimonTable {
     super(msTable, db, name, owner);
   }
 
+  /**
+   * When true, thrift descriptors carry a synthetic HdfsTable for NATIVE_HDFS scans.
+   * Set by {@link #enableNativeHdfsDescriptor()} during HDFS scan planning.
+   */
+  private boolean emitNativeHdfsDescriptor_ = false;
+
+  @Override
+  public void enableNativeHdfsDescriptor() { emitNativeHdfsDescriptor_ = true; }
+
   @Override
   public TTableDescriptor toThriftDescriptor(
       int tableId, Set<Long> referencedPartitions) {
+    // NATIVE_HDFS denorms partition values per range: BE must not treat Paimon
+    // partition keys as classic HDFS clustering columns.
+    int thriftClusteringCols = emitNativeHdfsDescriptor_ ? 0 : numClusteringCols_;
     TTableDescriptor tableDescriptor =
         new TTableDescriptor(tableId, TTableType.PAIMON_TABLE, getTColumnDescriptors(),
-            numClusteringCols_, name_, db_.getName());
+            thriftClusteringCols, name_, db_.getName());
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
-    // Synthetic HdfsTable so PAIMON_SCAN_TYPE=NATIVE_HDFS can open Impala Parquet/ORC
-    // scanners. JNI / paimon-cpp paths ignore it; the backend keeps PaimonTableDescriptor
-    // when hdfsTable is unset (non-DataTable metadata tables).
-    if (getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
+    // Synthetic HdfsTable only for NATIVE_HDFS so Parquet/ORC scanners open.
+    // JNI / paimon-cpp keep PaimonTableDescriptor (hdfsTable unset).
+    if (emitNativeHdfsDescriptor_
+        && getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
       tableDescriptor.setHdfsTable(PaimonUtil.createSyntheticTHdfsTable(this));
     }
     return tableDescriptor;

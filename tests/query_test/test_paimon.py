@@ -76,6 +76,24 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonNativeHdfs(ImpalaTestSuite):
+  """PAIMON_SCAN_TYPE=NATIVE_HDFS: Impala Parquet/ORC readers + optional DV filter."""
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonNativeHdfs, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def test_paimon_native_hdfs(self, vector):
+    self.run_test_case('QueryTest/paimon-native-hdfs', vector)
+
+
+@SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):
   """Reads paimon tables with both the native paimon-cpp scanner and the JNI scanner."""
 

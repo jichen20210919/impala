@@ -1,0 +1,76 @@
+# NATIVE_HDFS: unpartitioned append uses Impala HDFS scanners.
+# count(*) uses stats-based sum_init_zero when file counts are available.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.paimon_non_partitioned.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=8B cardinality=5
+====
+# NATIVE_HDFS: partitioned append is eligible; partition columns stay materialized
+# and are filled from FbPaimonSplitMetadata (not classic multi-partition HDFS).
+select count(*) from functional_parquet.paimon_partitioned where userid=1;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN HDFS [functional_parquet.paimon_partitioned]
+   HDFS partitions=1/1 files=5 size=7.11KB
+   predicates: userid = 1
+   row-size=4B cardinality=90
+====
+# NATIVE_HDFS: append table with deletion vectors plans PAIMON DELETE above SCAN HDFS.
+select count(*) from functional_parquet.paimon_append_dv;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+PLAN-ROOT SINK
+|
+02:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+01:PAIMON DELETE
+|  row-size=20B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_append_dv]
+   HDFS partitions=1/1 files=2 size=917B
+   row-size=20B cardinality=0
+====
+# NATIVE_HDFS: PK + DV table stays in the scan fragment with PAIMON DELETE.
+select count(*) from functional_parquet.paimon_pk_dv;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+PLAN-ROOT SINK
+|
+02:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+01:PAIMON DELETE
+|  row-size=20B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_pk_dv]
+   HDFS partitions=1/1 files=2 size=2.56KB
+   row-size=20B cardinality=0
+====
+# NATIVE_HDFS rejects non-raw-convertible MOR tables.
+select * from functional_parquet.paimon_pk_mor;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not-raw-convertible
+====

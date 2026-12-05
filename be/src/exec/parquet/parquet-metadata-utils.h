@@ -157,14 +157,16 @@ class ParquetSchemaResolver {
   Status Init(const parquet::FileMetaData* file_metadata, const char* filename) {
     DCHECK(filename != NULL);
     filename_ = filename;
-    // Use FIELD_ID-based column resolution for Iceberg tables if possible.
+    // Use FIELD_ID-based column resolution for Iceberg and Paimon NATIVE_HDFS.
     const auto& schema = file_metadata->schema;
     Status status = CreateSchemaTree(file_metadata->schema, &schema_);
-    if (tbl_desc_.IsIcebergTable()) {
+    if (tbl_desc_.UsesPhysicalFieldIds()) {
       fallback_schema_resolution_ = TSchemaResolutionStrategy::type::FIELD_ID;
 
       // schema[0] is the 'root', schema[1] is the first column.
-      if (schema.size() > 1 && !schema[1].__isset.field_id) {
+      // Iceberg may omit field ids; generate them. Paimon always writes field ids.
+      if (tbl_desc_.IsIcebergTable() && schema.size() > 1
+          && !schema[1].__isset.field_id) {
         RETURN_IF_ERROR(GenerateFieldIDs());
       }
     }

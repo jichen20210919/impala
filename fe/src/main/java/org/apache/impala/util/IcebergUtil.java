@@ -1552,7 +1552,11 @@ public class IcebergUtil {
       FbIcebergSplitMetadata.addPartitionKeys(fbb, partitionKeysOffset);
     }
     int iceOffset = FbIcebergSplitMetadata.endFbIcebergSplitMetadata(fbb);
-    fbb.finish(FbSplitFileMetadata.createFbSplitFileMetadata(fbb, iceOffset));
+    // Use start/add/end so Iceberg paths stay valid when FbSplitFileMetadata also
+    // carries optional paimon_metadata (NATIVE_HDFS partition denorm).
+    FbSplitFileMetadata.startFbSplitFileMetadata(fbb);
+    FbSplitFileMetadata.addIcebergMetadata(fbb, iceOffset);
+    fbb.finish(FbSplitFileMetadata.endFbSplitFileMetadata(fbb));
     ByteBuffer bb = fbb.dataBuffer().slice();
     ByteBuffer resultBb = ByteBuffer.allocate(bb.capacity());
     resultBb.put(bb);
