@@ -88,6 +88,12 @@ public class PaimonTable extends Table implements FePaimonTable {
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
+    // Synthetic HdfsTable so PAIMON_SCAN_TYPE=NATIVE_HDFS can open Impala Parquet/ORC
+    // scanners. JNI / paimon-cpp paths ignore it; the backend keeps PaimonTableDescriptor
+    // when hdfsTable is unset (non-DataTable metadata tables).
+    if (getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
+      tableDescriptor.setHdfsTable(PaimonUtil.createSyntheticTHdfsTable(this));
+    }
     return tableDescriptor;
   }
 

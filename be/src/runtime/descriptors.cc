@@ -690,7 +690,17 @@ Status DescriptorTbl::CreateTblDescriptorInternal(const TTableDescriptor& tdesc,
       *desc = pool->Add(new SystemTableDescriptor(tdesc));
       break;
     case TTableType::PAIMON_TABLE:
-      *desc = pool->Add(new PaimonTableDescriptor(tdesc));
+      // When hdfsTable is set (NATIVE_HDFS path), describe as HdfsTableDescriptor so
+      // HdfsScanPlanNode can open Parquet/ORC scanners. Otherwise keep the lightweight
+      // Paimon descriptor used by the JNI / paimon-cpp scanners.
+      if (tdesc.__isset.hdfsTable) {
+        HdfsTableDescriptor* hdfs_tbl = pool->Add(new HdfsTableDescriptor(tdesc, pool));
+        RETURN_IF_ERROR(hdfs_tbl->Init());
+        *desc = hdfs_tbl;
+        RETURN_IF_ERROR(CreatePartKeyExprs(*hdfs_tbl, pool));
+      } else {
+        *desc = pool->Add(new PaimonTableDescriptor(tdesc));
+      }
       break;
     default:
       DCHECK(false) << "invalid table type: " << tdesc.tableType;
@@ -761,8 +771,17 @@ void DescriptorTbl::GetHdfsTableDescs(vector<const HdfsTableDescriptor*>* descs)
   descs->clear();
   for (const auto& entry : tbl_desc_map_) {
     // See CreateTblDescriptorInternal() for the types described by HdfsTableDescriptor.
+    // PAIMON_TABLE uses HdfsTableDescriptor when the thrift descriptor carries hdfsTable
+    // (NATIVE_HDFS); otherwise it stays a lightweight PaimonTableDescriptor.
     TTableType::type type = entry.second->type();
-    if (type != TTableType::HDFS_TABLE && type != TTableType::ICEBERG_TABLE) continue;
+    if (type != TTableType::HDFS_TABLE && type != TTableType::ICEBERG_TABLE
+        && type != TTableType::PAIMON_TABLE) {
+      continue;
+    }
+    if (type == TTableType::PAIMON_TABLE
+        && dynamic_cast<const HdfsTableDescriptor*>(entry.second) == nullptr) {
+      continue;
+    }
     descs->push_back(static_cast<const HdfsTableDescriptor*>(entry.second));
   }
 }

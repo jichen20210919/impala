@@ -785,10 +785,9 @@ public class PaimonScanNode extends ScanNode {
   /**
    * Chooses native or JNI scan from PAIMON_SCAN_TYPE. JNI forces the JNI reader. AUTO
    * and NATIVE use the native reader when {@link PaimonScanRouter} accepts the table.
-   * NATIVE_HDFS is reserved for Impala HdfsScanNode Parquet/ORC scans and is not yet
-   * wired; setting it fails analysis until that path lands.
+   * NATIVE_HDFS is handled by {@link PaimonScanPlanner} via {@link PaimonHdfsScanNode}.
    */
-  protected void choosePaimonTableScanType(Analyzer analyzer) throws AnalysisException {
+  protected void choosePaimonTableScanType(Analyzer analyzer) {
     useNativeScan_ = false;
     nativeScanFallbackReason_ = null;
     if (table_ instanceof FePaimonMetaSupport) {
@@ -813,10 +812,8 @@ public class PaimonScanNode extends ScanNode {
       useJniScan(PaimonScanRouter.JNI_OVERRIDE_REASON);
       return;
     }
-    if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
-      throw new AnalysisException(
-          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not yet supported");
-    }
+    Preconditions.checkState(mode != TPaimonScanTypeMode.NATIVE_HDFS,
+        "NATIVE_HDFS must be planned by PaimonScanPlanner");
     // paimon-cpp doesn't support incremental reads.
     if (table_ instanceof FePaimonIncrementalSupport) {
       useJniScan("incremental read");

@@ -84,6 +84,9 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
+    if (getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
+      tableDescriptor.setHdfsTable(PaimonUtil.createSyntheticTHdfsTable(this));
+    }
     return tableDescriptor;
   }
 

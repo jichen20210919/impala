@@ -52,6 +52,11 @@ import org.apache.impala.thrift.TColumn;
 import org.apache.impala.thrift.TDescribeHistoryParams;
 import org.apache.impala.thrift.TGetTableHistoryResult;
 import org.apache.impala.thrift.TGetTableHistoryResultItem;
+import org.apache.impala.thrift.THdfsFileFormat;
+import org.apache.impala.thrift.THdfsPartition;
+import org.apache.impala.thrift.THdfsPartitionLocation;
+import org.apache.impala.thrift.THdfsStorageDescriptor;
+import org.apache.impala.thrift.THdfsTable;
 import org.apache.impala.thrift.TPaimonCatalog;
 import org.apache.impala.thrift.TPaimonTable;
 import org.apache.impala.thrift.TPaimonTableKind;
@@ -60,6 +65,8 @@ import org.apache.impala.thrift.TResultSetMetadata;
 import org.apache.impala.thrift.TShowFilesParams;
 import org.apache.impala.thrift.TTableStats;
 import org.apache.impala.thrift.TVirtualColumnType;
+import org.apache.impala.catalog.FeFsTable;
+import org.apache.impala.util.MetaStoreUtil;
 import org.apache.impala.util.TResultRowBuilder;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.Snapshot;
@@ -1071,5 +1078,38 @@ public class PaimonUtil {
       columns.add(col);
     }
     return columns;
+  }
+
+  /**
+   * Minimal {@link THdfsTable} for Impala HDFS columnar scans of Paimon
+   * ({@code PAIMON_SCAN_TYPE=NATIVE_HDFS}). One synthetic partition (id 0) at the
+   * table location with an empty file list; {@code PaimonHdfsScanNode} supplies
+   * {@code FileDescriptor}s.
+   */
+  public static THdfsTable createSyntheticTHdfsTable(FePaimonTable table) {
+    Preconditions.checkState(table.getPaimonApiTable() instanceof DataTable);
+    DataTable dataTable = (DataTable) table.getPaimonApiTable();
+    String location = dataTable.location().toString();
+    THdfsFileFormat format = THdfsFileFormat.PARQUET;
+    String formatStr = new CoreOptions(dataTable.options()).fileFormatString();
+    if (formatStr != null && "orc".equalsIgnoreCase(formatStr)) {
+      format = THdfsFileFormat.ORC;
+    }
+    THdfsPartition part = new THdfsPartition();
+    part.setId(0L);
+    THdfsPartitionLocation loc = new THdfsPartitionLocation();
+    loc.setPrefix_index(-1);
+    loc.setSuffix(location);
+    part.setLocation(loc);
+    THdfsStorageDescriptor sd = new THdfsStorageDescriptor();
+    sd.setFileFormat(format);
+    sd.setBlockSize(0);
+    part.setHdfs_storage_descriptor(sd);
+    part.setPartitionKeyExprs(Lists.newArrayList());
+    java.util.Map<Long, THdfsPartition> partitions = new java.util.HashMap<>();
+    partitions.put(0L, part);
+    return new THdfsTable(location, table.getColumnNames(),
+        MetaStoreUtil.DEFAULT_NULL_PARTITION_KEY_VALUE,
+        FeFsTable.DEFAULT_NULL_COLUMN_VALUE, partitions, part);
   }
 }

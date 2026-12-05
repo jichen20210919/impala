@@ -393,27 +393,55 @@ public class HdfsScanNode extends ScanNode {
       List<? extends FeFsPartition> partitions, TableRef hdfsTblRef,
       MultiAggregateInfo aggInfo, List<Expr> partConjuncts, boolean isPartitionKeyScan,
       ScanNodeHelper helper) {
-    super(id, desc, createDisplayName(hdfsTblRef.getTable()), helper);
-    tbl_ = (FeFsTable)desc.getTable();
+    this(id, desc, createDisplayName(hdfsTblRef.getTable()),
+        (FeFsTable) desc.getTable(), conjuncts, partitions, hdfsTblRef, aggInfo,
+        partConjuncts, isPartitionKeyScan, helper,
+        /*skipFsTableChecks=*/false);
+    FeFsTable hdfsTable = (FeFsTable) hdfsTblRef.getTable();
+    Preconditions.checkState(tbl_ == hdfsTable);
+  }
+
+  /**
+   * Constructor for Impala HDFS scanners over a non-{@link FeFsTable} analyzed table
+   * (for example Paimon under {@code PAIMON_SCAN_TYPE=NATIVE_HDFS}). {@code fsTable}
+   * supplies filesystem metadata and may differ from {@code desc.getTable()}.
+   */
+  protected HdfsScanNode(PlanNodeId id, TupleDescriptor desc, String displayName,
+      FeFsTable fsTable, List<Expr> conjuncts, List<? extends FeFsPartition> partitions,
+      TableRef tblRef, MultiAggregateInfo aggInfo, List<Expr> partConjuncts,
+      boolean isPartitionKeyScan, ScanNodeHelper helper) {
+    this(id, desc, displayName, fsTable, conjuncts, partitions, tblRef, aggInfo,
+        partConjuncts, isPartitionKeyScan, helper, /*skipFsTableChecks=*/true);
+  }
+
+  private HdfsScanNode(PlanNodeId id, TupleDescriptor desc, String displayName,
+      FeFsTable fsTable, List<Expr> conjuncts, List<? extends FeFsPartition> partitions,
+      TableRef tblRef, MultiAggregateInfo aggInfo, List<Expr> partConjuncts,
+      boolean isPartitionKeyScan, ScanNodeHelper helper, boolean skipFsTableChecks) {
+    super(id, desc, displayName, helper);
+    tbl_ = Preconditions.checkNotNull(fsTable);
     conjuncts_ = conjuncts;
     partitions_ = new ArrayList<>(partitions);
     partitionConjuncts_ = partConjuncts;
-    sampleParams_ = hdfsTblRef.getSampleParams();
-    replicaPreference_ = hdfsTblRef.getReplicaPreference();
-    randomReplica_ = hdfsTblRef.getRandomReplica();
-    tableNumRowsHint_ = hdfsTblRef.getTableNumRowsHint();
-    FeFsTable hdfsTable = (FeFsTable)hdfsTblRef.getTable();
-    Preconditions.checkState(tbl_ == hdfsTable);
-    isFullAcidTable_ =
-        AcidUtils.isFullAcidTable(hdfsTable.getMetaStoreTable().getParameters());
-    StringBuilder error = new StringBuilder();
+    sampleParams_ = tblRef.getSampleParams();
+    replicaPreference_ = tblRef.getReplicaPreference();
+    randomReplica_ = tblRef.getRandomReplica();
+    tableNumRowsHint_ = tblRef.getTableNumRowsHint();
     aggInfo_ = aggInfo;
+    isPartitionKeyScan_ = isPartitionKeyScan;
+    if (skipFsTableChecks) {
+      isFullAcidTable_ = false;
+      skipHeaderLineCount_ = 0;
+      return;
+    }
+    isFullAcidTable_ =
+        AcidUtils.isFullAcidTable(tbl_.getMetaStoreTable().getParameters());
+    StringBuilder error = new StringBuilder();
     skipHeaderLineCount_ = tbl_.parseSkipHeaderLineCount(error);
     if (error.length() > 0) {
       // Any errors should already have been caught during analysis.
       throw new IllegalStateException(error.toString());
     }
-    isPartitionKeyScan_ = isPartitionKeyScan;
   }
 
   /**
@@ -1412,7 +1440,8 @@ public class HdfsScanNode extends ScanNode {
       }
 
       long partitionNumRows = partition.getNumRows();
-      analyzer.getDescTbl().addReferencedPartition(tbl_, partition.getId());
+      // Use the analyzed table from the tuple (may differ from tbl_ for Paimon HDFS).
+      analyzer.getDescTbl().addReferencedPartition(desc_.getTable(), partition.getId());
       referencedPartitionIds_.add(partition.getId());
       if (!partition.getFileFormat().isParquetBased()) {
         allParquet = false;
@@ -2138,7 +2167,7 @@ public class HdfsScanNode extends ScanNode {
   protected String getNodeExplainString(String prefix, String detailPrefix,
       TExplainLevel detailLevel) {
     StringBuilder output = new StringBuilder();
-    FeFsTable table = (FeFsTable) desc_.getTable();
+    FeFsTable table = tbl_;
     output.append(String.format("%s%s [%s", prefix, getDisplayLabel(),
         getDisplayLabelDetail()));
     if (detailLevel.ordinal() >= TExplainLevel.EXTENDED.ordinal() &&
@@ -2462,7 +2491,7 @@ public class HdfsScanNode extends ScanNode {
     Preconditions.checkState(0 < numNodes_);
     Preconditions.checkState(numNodes_ <= scanRangeSize);
     Preconditions.checkNotNull(desc_);
-    Preconditions.checkState(desc_.getTable() instanceof FeFsTable);
+    Preconditions.checkNotNull(tbl_);
     List<Long> columnReservations = null;
     if (hasParquet(fileFormats_) || hasOrc(fileFormats_)) {
       boolean orcAsyncRead = hasOrc(fileFormats_) && queryOptions.orc_async_read;
@@ -2609,7 +2638,7 @@ public class HdfsScanNode extends ScanNode {
    */
   private List<Long> computeMinColumnMemReservations(boolean orcAsyncRead) {
     List<Long> columnByteSizes = new ArrayList<>();
-    FeFsTable table = (FeFsTable) desc_.getTable();
+    FeFsTable table = tbl_;
     boolean havePosSlot = false;
     for (SlotDescriptor slot: desc_.getSlots()) {
       if (!slot.isMaterialized() || slot == countStarSlot_) continue;

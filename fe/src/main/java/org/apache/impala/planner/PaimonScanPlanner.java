@@ -18,31 +18,44 @@
 package org.apache.impala.planner;
 
 import com.google.common.base.Preconditions;
+
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.TableRef;
+import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
+import org.apache.impala.catalog.paimon.FePaimonIncrementalSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonSearchTable;
+import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.paimon.PaimonHdfsEligibility;
+import org.apache.impala.planner.paimon.PaimonSplit;
+import org.apache.impala.thrift.TPaimonScanTypeMode;
+import org.apache.paimon.table.DataTable;
+import org.apache.paimon.table.Table;
+import org.apache.paimon.table.source.ReadBuilder;
+import org.apache.paimon.table.source.Split;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
- * ScanNode factory class for Paimon, currently, only Jni based is supported
- * Will add native scanNode later.
+ * ScanNode factory for Paimon. Builds {@link PaimonScanNode} for JNI/paimon-cpp, or
+ * {@link PaimonHdfsScanNode} when {@code PAIMON_SCAN_TYPE=NATIVE_HDFS}.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
 
-  private Analyzer analyzer_;
-  private PlannerContext ctx_;
-  private TableRef tblRef_;
-  private List<Expr> conjuncts_;
-  private MultiAggregateInfo aggInfo_;
-
-  private FePaimonTable table_;
+  private final Analyzer analyzer_;
+  private final PlannerContext ctx_;
+  private final TableRef tblRef_;
+  private final List<Expr> conjuncts_;
+  private final MultiAggregateInfo aggInfo_;
+  private final FePaimonTable table_;
 
   public PaimonScanPlanner(Analyzer analyzer, PlannerContext ctx, TableRef paimonTblRef,
       List<Expr> conjuncts, MultiAggregateInfo aggInfo) throws ImpalaException {
@@ -56,9 +69,54 @@ public class PaimonScanPlanner {
   }
 
   public PlanNode createPaimonScanPlan() throws ImpalaException {
+    TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
+    if (mode == null) mode = TPaimonScanTypeMode.AUTO;
+    if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
+      return createHdfsScanPlan();
+    }
     PaimonScanNode ret = new PaimonScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, aggInfo_, table_);
     ret.init(analyzer_);
     return ret;
+  }
+
+  private PlanNode createHdfsScanPlan() throws ImpalaException {
+    if (table_ instanceof PaimonSearchTable) {
+      throw new AnalysisException(
+          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: search table");
+    }
+    if (table_ instanceof FePaimonIncrementalSupport) {
+      throw new AnalysisException(
+          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: incremental read");
+    }
+    if (table_ instanceof FePaimonBranchSupport) {
+      throw new AnalysisException(
+          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: branch table");
+    }
+    Table apiTable = table_.getPaimonApiTable();
+    if (!(apiTable instanceof DataTable)) {
+      throw new AnalysisException(
+          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not a DataTable");
+    }
+    List<PaimonSplit> splits = planSplits(apiTable);
+    String reason = PaimonHdfsEligibility.ineligibleReason(
+        (DataTable) apiTable, splits, true);
+    if (reason != null) {
+      throw new AnalysisException(
+          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
+    }
+    PaimonHdfsScanNode scan = new PaimonHdfsScanNode(
+        ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, splits);
+    scan.init(analyzer_);
+    LOG.info("Paimon scan of {} uses Impala HDFS columnar readers",
+        table_.getFullName());
+    return scan;
+  }
+
+  private static List<PaimonSplit> planSplits(Table apiTable) {
+    ReadBuilder readBuilder = apiTable.newReadBuilder();
+    List<Split> splits = readBuilder.newScan().plan().splits();
+    if (splits == null || splits.isEmpty()) return Collections.emptyList();
+    return splits.stream().map(PaimonSplit::new).collect(Collectors.toList());
   }
 }
