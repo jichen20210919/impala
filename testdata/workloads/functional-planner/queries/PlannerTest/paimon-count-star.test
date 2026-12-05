@@ -17,7 +17,7 @@ PLAN-ROOT SINK
 # Exact partition predicates still allow the optimization.
 select count(*) from functional_parquet.qm_29_count_pushdown where region = 'r1';
 ---- QUERYOPTIONS
-PAIMON_SCAN_TYPE=auto
+PAIMON_SCAN_TYPE=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -35,7 +35,7 @@ PLAN-ROOT SINK
 # PK table with deletion vectors is eligible on the native path.
 select count(*) from functional_parquet.qm_06_pk_deletion_vectors;
 ---- QUERYOPTIONS
-PAIMON_SCAN_TYPE=auto
+PAIMON_SCAN_TYPE=native
 ---- PLAN
 PLAN-ROOT SINK
 |

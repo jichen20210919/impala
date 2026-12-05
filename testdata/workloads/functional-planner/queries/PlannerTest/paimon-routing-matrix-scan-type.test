@@ -1,7 +1,7 @@
 # QM1: slice
 select id, payload from functional_parquet.qm_01_append_parquet where id <= 5 order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -18,7 +18,7 @@ PLAN-ROOT SINK
 # QM2: pk_lookup
 select id, val from functional_parquet.qm_02_pk_fixed_bucket where id = 1;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -26,12 +26,12 @@ PLAN-ROOT SINK
    scan type: native
    predicates: id = 1
    paimon predicates: id = 1
-   row-size=12B cardinality=4
+   row-size=16B cardinality=4
 ====
 # QM3: scan
 select id from functional_parquet.qm_03_pk_postpone_bucket where id < 10 order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -48,7 +48,7 @@ PLAN-ROOT SINK
 # QM4: merge_read
 select id, seq from functional_parquet.qm_04_pk_first_row order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -63,7 +63,7 @@ PLAN-ROOT SINK
 # QM5: jni_gate
 select id from functional_parquet.qm_05_pk_dynamic_bucket where id = 1;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -71,12 +71,12 @@ PLAN-ROOT SINK
    scan type: jni (bucket:dynamic)
    predicates: id = 1
    paimon predicates: id = 1
-   row-size=4B cardinality=1
+   row-size=8B cardinality=1
 ====
 # QM6: dv_scan
 select id, payload from functional_parquet.qm_06_pk_deletion_vectors order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -91,7 +91,7 @@ PLAN-ROOT SINK
 # QM7: de_scan
 select id from functional_parquet.qm_07_data_evolution order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -106,7 +106,7 @@ PLAN-ROOT SINK
 # QM8: de_dv
 select id from functional_parquet.qm_08_de_with_dv where id >= 1 order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -123,7 +123,7 @@ PLAN-ROOT SINK
 # QM9: changelog_table
 select id, val from functional_parquet.qm_09_changelog_input order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -138,7 +138,7 @@ PLAN-ROOT SINK
 # QM10: chg_read
 select count(*) as c from functional_parquet.qm_10_changelog_full_compaction;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -148,13 +148,13 @@ PLAN-ROOT SINK
 |
 00:SCAN PAIMON [functional_parquet.qm_10_changelog_full_compaction]
    scan type: native
-   count(*) optimization: enabled
+   count(*) optimization: enabled (metadata)
    row-size=8B cardinality=1
 ====
 # QM11: part_prune
 select id, payload from functional_parquet.qm_11_append_partitioned where region = 'r0' order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -171,7 +171,7 @@ PLAN-ROOT SINK
 # QM12: latest
 select id, tag from functional_parquet.qm_12_time_travel_snapshot order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -186,7 +186,7 @@ PLAN-ROOT SINK
 # QM13: current
 select id, v from functional_parquet.qm_13_time_travel_tag order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -201,7 +201,7 @@ PLAN-ROOT SINK
 # QM15: indexed_read
 select id from functional_parquet.qm_15_file_index where id = 42;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -209,12 +209,12 @@ PLAN-ROOT SINK
    scan type: native
    predicates: id = 42
    paimon predicates: id = 42
-   row-size=4B cardinality=1
+   row-size=8B cardinality=1
 ====
 # QM16: btree_scan
 select id from functional_parquet.qm_16_global_index where id between 1 and 5 order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -231,7 +231,7 @@ PLAN-ROOT SINK
 # QM22: variant
 select id, v from functional_parquet.qm_22_variant order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -246,7 +246,7 @@ PLAN-ROOT SINK
 # QM23: map_read
 select id from functional_parquet.qm_23_map_shredding order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -261,7 +261,7 @@ PLAN-ROOT SINK
 # QM24: read
 select id, payload from functional_parquet.qm_24_blob_string where id < 5 order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -293,7 +293,7 @@ PLAN-ROOT SINK
 # QM29: count_star
 select count(*) as c from functional_parquet.qm_29_count_pushdown where region = 'r1';
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -303,7 +303,7 @@ PLAN-ROOT SINK
 |
 00:SCAN PAIMON [functional_parquet.qm_29_count_pushdown]
    scan type: native
-   count(*) optimization: enabled
+   count(*) optimization: enabled (metadata)
    paimon predicates: region = 'r1'
    paimon partition predicates: region = 'r1'
    row-size=8B cardinality=1
@@ -311,7 +311,7 @@ PLAN-ROOT SINK
 # QM30: metastore_part
 select id from functional_parquet.qm_30_metastore_partitioned where p = 'p0' order by id;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -328,7 +328,7 @@ PLAN-ROOT SINK
 # QM23B: jni_maps
 select id from functional_parquet.qm_23b_map_shred_postpone_jni where id = 1;
 ---- QUERYOPTIONS
-paimon_scan_type=auto
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -336,5 +336,5 @@ PLAN-ROOT SINK
    scan type: jni (map-shredding:postpone)
    predicates: id = 1
    paimon predicates: id = 1
-   row-size=4B cardinality=8
+   row-size=8B cardinality=8
 ====

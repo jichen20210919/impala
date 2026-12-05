@@ -44,8 +44,9 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * ScanNode factory for Paimon. Builds {@link PaimonScanNode} for JNI/paimon-cpp, or
- * {@link PaimonHdfsScanNode} when {@code PAIMON_SCAN_TYPE=NATIVE_HDFS}.
+ * ScanNode factory for Paimon. Builds {@link PaimonHdfsScanNode} when
+ * {@code PAIMON_SCAN_TYPE=NATIVE_HDFS}, or under {@code AUTO} when HDFS-eligible;
+ * otherwise {@link PaimonScanNode} (paimon-cpp / JNI via {@code PaimonScanRouter}).
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -72,7 +73,14 @@ public class PaimonScanPlanner {
     TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
     if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
-      return createHdfsScanPlan();
+      PlanNode hdfs = tryCreateHdfsScanPlan(/* failIfIneligible */ true);
+      Preconditions.checkNotNull(hdfs);
+      return hdfs;
+    }
+    // AUTO prefers Impala HDFS readers when eligible; NATIVE/JNI keep paimon-cpp/JNI.
+    if (mode == TPaimonScanTypeMode.AUTO) {
+      PlanNode hdfs = tryCreateHdfsScanPlan(/* failIfIneligible */ false);
+      if (hdfs != null) return hdfs;
     }
     PaimonScanNode ret = new PaimonScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, aggInfo_, table_);
@@ -80,33 +88,46 @@ public class PaimonScanPlanner {
     return ret;
   }
 
-  private PlanNode createHdfsScanPlan() throws ImpalaException {
-    if (table_ instanceof PaimonSearchTable) {
-      throw new AnalysisException(
-          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: search table");
+  /**
+   * Builds an Impala HDFS columnar scan (+ optional {@link PaimonDeleteNode}) when
+   * eligible. Returns null when ineligible and {@code failIfIneligible} is false;
+   * throws {@link AnalysisException} when ineligible and {@code failIfIneligible}
+   * is true ({@code NATIVE_HDFS}).
+   */
+  private PlanNode tryCreateHdfsScanPlan(boolean failIfIneligible)
+      throws ImpalaException {
+    String reason = hardIneligibleReason();
+    if (reason == null) {
+      Table apiTable = table_.getPaimonApiTable();
+      if (!(apiTable instanceof DataTable)) {
+        reason = "not a DataTable";
+      } else {
+        List<PaimonSplit> splits = planSplits(apiTable);
+        reason = PaimonHdfsEligibility.ineligibleReason(
+            (DataTable) apiTable, splits, /* requireUnpartitioned */ false);
+        if (reason == null) {
+          return buildHdfsScanPlan(splits);
+        }
+      }
     }
-    if (table_ instanceof FePaimonIncrementalSupport) {
-      throw new AnalysisException(
-          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: incremental read");
-    }
-    if (table_ instanceof FePaimonBranchSupport) {
-      throw new AnalysisException(
-          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: branch table");
-    }
-    Table apiTable = table_.getPaimonApiTable();
-    if (!(apiTable instanceof DataTable)) {
-      throw new AnalysisException(
-          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not a DataTable");
-    }
-    List<PaimonSplit> splits = planSplits(apiTable);
-    // Phase 3+: partitioned tables are eligible; partition values are stamped
-    // per scan range via FbPaimonSplitMetadata.
-    String reason = PaimonHdfsEligibility.ineligibleReason(
-        (DataTable) apiTable, splits, /* requireUnpartitioned */ false);
-    if (reason != null) {
+    if (failIfIneligible) {
       throw new AnalysisException(
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
     }
+    LOG.info("Paimon AUTO scan of {} skips NATIVE_HDFS ({})",
+        table_.getFullName(), reason);
+    return null;
+  }
+
+  /** Table shapes that can never use NATIVE_HDFS, independent of splits. */
+  private String hardIneligibleReason() {
+    if (table_ instanceof PaimonSearchTable) return "search table";
+    if (table_ instanceof FePaimonIncrementalSupport) return "incremental read";
+    if (table_ instanceof FePaimonBranchSupport) return "branch table";
+    return null;
+  }
+
+  private PlanNode buildHdfsScanPlan(List<PaimonSplit> splits) throws ImpalaException {
     // Iceberg-style thrift: synthetic HdfsTable with numClusteringCols=0 so
     // partition columns stay materialized and are filled from FbPaimonSplitMetadata.
     table_.enableNativeHdfsDescriptor();

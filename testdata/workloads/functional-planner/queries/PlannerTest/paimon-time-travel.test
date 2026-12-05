@@ -1,5 +1,7 @@
 # Time travel scans report the snapshot they read.
 select id from functional_parquet.paimon_pk_mor for system_version as of 2 where id > 1;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -27,6 +29,8 @@ PLAN-ROOT SINK
 # The same table at two snapshots uses two scans with different snapshot ids.
 select a.id from functional_parquet.paimon_pk_mor for system_version as of 1 a
 join functional_parquet.paimon_pk_mor b on a.id = b.id;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |

@@ -1,4 +1,6 @@
 select * from functional_parquet.paimon_partitioned where userid=1 and movieid=3;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -10,6 +12,8 @@ PLAN-ROOT SINK
    row-size=24B cardinality=1
 ====
 select * from functional_parquet.paimon_partitioned where userid<3 and movieid=3;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -21,6 +25,8 @@ PLAN-ROOT SINK
    row-size=24B cardinality=1
 ====
 select * from functional_parquet.paimon_partitioned where userid=1 and rating>3;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -32,6 +38,8 @@ PLAN-ROOT SINK
    row-size=24B cardinality=5
 ====
 select * from functional_parquet.paimon_partitioned where userid=1;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -42,6 +50,8 @@ PLAN-ROOT SINK
    row-size=24B cardinality=53
 ====
 select * from functional_parquet.paimon_partitioned where userid in (1, 2, 3) and movieid=5;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -53,6 +63,8 @@ PLAN-ROOT SINK
    row-size=24B cardinality=1
 ====
 select * from functional_parquet.paimon_partitioned where userid between 1 and 3 and rating>=4;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -64,6 +76,8 @@ PLAN-ROOT SINK
    row-size=24B cardinality=23
 ====
 select * from functional_parquet.paimon_partitioned where (userid=1 and movieid=2) or (userid=3 and movieid=4);
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -74,6 +88,8 @@ PLAN-ROOT SINK
    row-size=24B cardinality=1
 ====
 select * from functional_parquet.paimon_partitioned where userid is null;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -88,6 +104,8 @@ PLAN-ROOT SINK
 # evaluated by the scanner.
 select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
 where varchar_value like 'var%ch%3';
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -100,6 +118,8 @@ PLAN-ROOT SINK
 # LIKE on CHAR column is not pushed down.
 select int_value, char_value from functional_parquet.paimon_primitive_alltypes
 where char_value like 'char%';
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -111,6 +131,8 @@ PLAN-ROOT SINK
 # Double data filter pushes to Paimon.
 select int_value from functional_parquet.paimon_primitive_alltypes
 where double_value > 30;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -123,6 +145,8 @@ PLAN-ROOT SINK
 # Float data filter pushes to Paimon.
 select int_value from functional_parquet.paimon_primitive_alltypes
 where float_value > cast(3.2 as float) and int_value = 13;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -135,6 +159,8 @@ PLAN-ROOT SINK
 # Microsecond timestamp equality pushes to Paimon.
 select int_value from functional_parquet.paimon_primitive_alltypes
 where ts_value = cast('2009-01-02 00:13:00.48' as timestamp);
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -147,6 +173,8 @@ PLAN-ROOT SINK
 # Sub-microsecond timestamp literal is not pushed; Impala evaluates the filter.
 select int_value from functional_parquet.paimon_primitive_alltypes
 where ts_value = cast('2009-01-02 00:13:00.480000123' as timestamp);
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -158,6 +186,8 @@ PLAN-ROOT SINK
 # Safe integer cast pushes against storage type.
 select int_value from functional_parquet.paimon_primitive_alltypes
 where cast(int_value as bigint) = 13;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
@@ -171,6 +201,8 @@ PLAN-ROOT SINK
 # cannot apply NotStartsWith; Impala always re-evaluates the conjunct.
 select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
 where varchar_value not like 'varchar1%';
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |

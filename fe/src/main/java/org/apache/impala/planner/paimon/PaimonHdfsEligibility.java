@@ -37,11 +37,12 @@ import java.util.Set;
 /**
  * Decides whether a Paimon batch scan can use Impala's HDFS columnar readers
  * ({@code HdfsParquetScanner} / {@code HdfsOrcScanner}) under
- * {@code PAIMON_SCAN_TYPE=NATIVE_HDFS}. A null return means eligible. Any other
- * return is a short reason for errors or EXPLAIN.
+ * {@code PAIMON_SCAN_TYPE=NATIVE_HDFS} or {@code AUTO}. A null return means
+ * eligible. Any other return is a short reason for errors, AUTO fallback, or
+ * EXPLAIN.
  *
  * This is separate from {@link PaimonScanRouter}, which only chooses between
- * paimon-cpp and JNI.
+ * paimon-cpp and JNI after the HDFS path is declined.
  */
 public final class PaimonHdfsEligibility {
   /** Formats Impala HDFS scanners can read with FILE__POSITION for DVs. */
@@ -54,8 +55,9 @@ public final class PaimonHdfsEligibility {
    * Table- and split-level gates for the Impala HDFS path. When {@code splits}
    * is null, only table-level checks run (format, data-evolution, partitions).
    *
-   * @param requireUnpartitioned when true (Phase 1), reject tables with
-   *     partition keys; Phase 3 will pass false.
+   * @param requireUnpartitioned when true, reject tables with partition keys
+   *     (legacy Phase 1 gate). Production callers pass false; partition values
+   *     are denormalized via {@code FbPaimonSplitMetadata}.
    */
   public static String ineligibleReason(
       DataTable table, List<PaimonSplit> splits, boolean requireUnpartitioned) {
@@ -78,10 +80,10 @@ public final class PaimonHdfsEligibility {
 
   /**
    * Same as {@link #ineligibleReason(DataTable, List, boolean)} with
-   * {@code requireUnpartitioned=true}.
+   * {@code requireUnpartitioned=false}.
    */
   public static String ineligibleReason(DataTable table, List<PaimonSplit> splits) {
-    return ineligibleReason(table, splits, true);
+    return ineligibleReason(table, splits, false);
   }
 
   private static boolean dataEvolutionEnabled(Map<String, String> options) {

@@ -1,6 +1,8 @@
 # Incremental scans report the snapshot range they read.
 select row__kind, id from functional_parquet.paimon_pk_changelog
 for system_version between 2 and 4 where id > 1;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |

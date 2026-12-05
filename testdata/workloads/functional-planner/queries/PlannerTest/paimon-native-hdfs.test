@@ -74,3 +74,52 @@ paimon_scan_type=native_hdfs
 ---- PLAN
 AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not-raw-convertible
 ====
+# AUTO prefers NATIVE_HDFS for eligible append tables (SCAN HDFS, not SCAN PAIMON).
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.paimon_non_partitioned.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=8B cardinality=5
+====
+# AUTO prefers NATIVE_HDFS for DV tables (PAIMON DELETE over SCAN HDFS).
+select count(*) from functional_parquet.paimon_append_dv;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+02:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+01:PAIMON DELETE
+|  row-size=20B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_append_dv]
+   HDFS partitions=1/1 files=2 size=917B
+   row-size=20B cardinality=0
+====
+# AUTO falls back for non-raw MOR (paimon-cpp / JNI), not SCAN HDFS.
+select count(*) from functional_parquet.paimon_pk_mor;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.paimon_pk_mor.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_pk_mor]
+   scan type: native
+   count(*) optimization: enabled (count reader)
+   row-size=8B cardinality=3
+====

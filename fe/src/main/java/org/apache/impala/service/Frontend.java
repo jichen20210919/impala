@@ -159,6 +159,7 @@ import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FeShowFileStmtSupport;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
+import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
@@ -2590,6 +2591,10 @@ public class Frontend {
         error = e;
         attemptedPlanner = compilerFactory.getPlannerString();
         LOG.info(attemptedPlanner + " planner failed: {}", e.getClass());
+      } finally {
+        // Drop NATIVE_HDFS descriptor markers so catalog tables stay clean for
+        // the next query on this frontend thread.
+        PaimonNativeHdfsDescriptor.clear();
       }
     }
 
@@ -2597,9 +2602,13 @@ public class Frontend {
     // unsupported SQLs
     if (error != null && onlyCalcite && isUnsupportedCalciteSQL(planCtx, error)) {
       compilerFactory = getCompilerFactory(TPlannerType.ORIGINAL);
-      TExecRequest request = getTExecRequest(compilerFactory, planCtx, timeline);
-      addPlannerToProfile(compilerFactory.getPlannerString(), attemptedPlanner, error);
-      return request;
+      try {
+        TExecRequest request = getTExecRequest(compilerFactory, planCtx, timeline);
+        addPlannerToProfile(compilerFactory.getPlannerString(), attemptedPlanner, error);
+        return request;
+      } finally {
+        PaimonNativeHdfsDescriptor.clear();
+      }
     }
 
     if (error instanceof ImpalaException) {

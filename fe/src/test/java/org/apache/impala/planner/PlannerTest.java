@@ -1948,7 +1948,8 @@ public class PlannerTest extends PlannerTestBase {
 
   /**
    * Checks that the routing-matrix tables (qm_*) get the expected native or JNI
-   * scan type under the default PAIMON_SCAN_TYPE=AUTO.
+   * scan type under {@code PAIMON_SCAN_TYPE=NATIVE} (paimon-cpp vs JNI). AUTO
+   * prefers NATIVE_HDFS and is covered by {@link #testPaimonNativeHdfs()}.
    */
   @Test
   public void testPaimonRoutingMatrixScanType() {

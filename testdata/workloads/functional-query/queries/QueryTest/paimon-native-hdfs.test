@@ -65,3 +65,30 @@ select * from functional_parquet.paimon_pk_mor;
 ---- CATCH
 PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not-raw-convertible
 ====
+---- QUERY
+# AUTO uses NATIVE_HDFS for eligible append tables.
+SET PAIMON_SCAN_TYPE=AUTO;
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- RESULTS
+452
+---- TYPES
+BIGINT
+====
+---- QUERY
+# AUTO uses NATIVE_HDFS for DV tables.
+SET PAIMON_SCAN_TYPE=AUTO;
+select count(*), sum(id) from functional_parquet.paimon_append_dv;
+---- RESULTS
+3,9
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+# AUTO falls back for MOR (not NATIVE_HDFS); still returns live rows.
+SET PAIMON_SCAN_TYPE=AUTO;
+select count(*) from functional_parquet.paimon_pk_mor;
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====

@@ -73,18 +73,18 @@ public class PaimonHdfsEligibilityTest {
   }
 
   @Test
-  public void testPartitionedIneligibleByDefault() throws Exception {
+  public void testPartitionedEligibleByDefault() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("p", DataTypes.STRING())
         .partitionKeys("p")
         .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
         .build();
-    assertEquals("partitioned", check(schema));
+    assertNull(check(schema));
   }
 
   @Test
-  public void testPartitionedAllowedWhenNotRequired() throws Exception {
+  public void testPartitionedRejectedWhenRequiredUnpartitioned() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("p", DataTypes.STRING())
@@ -93,7 +93,8 @@ public class PaimonHdfsEligibilityTest {
         .build();
     try (Env env = Env.open()) {
       DataTable table = env.create(schema, "t");
-      assertNull(PaimonHdfsEligibility.ineligibleReason(table, null, false));
+      assertEquals("partitioned",
+          PaimonHdfsEligibility.ineligibleReason(table, null, true));
     }
   }
 

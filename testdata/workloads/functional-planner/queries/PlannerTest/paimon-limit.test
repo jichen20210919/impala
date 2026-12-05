@@ -42,6 +42,8 @@ PLAN-ROOT SINK
 # Residual CHAR LIKE blocks LIMIT pushdown.
 select int_value, char_value from functional_parquet.paimon_primitive_alltypes
 where char_value like 'char%' limit 3;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |

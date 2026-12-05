@@ -22,6 +22,7 @@ import com.google.common.base.Preconditions;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.TableLoadingException;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.thrift.TTableDescriptor;
 import org.apache.impala.thrift.TTableType;
@@ -75,24 +76,23 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
     return table_;
   }
 
-  private boolean emitNativeHdfsDescriptor_ = false;
-
   @Override
-  public void enableNativeHdfsDescriptor() { emitNativeHdfsDescriptor_ = true; }
+  public void enableNativeHdfsDescriptor() {
+    PaimonNativeHdfsDescriptor.enable(this);
+  }
 
   @Override
   public TTableDescriptor toThriftDescriptor(
       int tableId, Set<Long> referencedPartitions) {
-    int thriftClusteringCols =
-        emitNativeHdfsDescriptor_ ? 0 : getNumClusteringCols();
+    boolean emitHdfs = PaimonNativeHdfsDescriptor.isEnabled(this);
+    int thriftClusteringCols = emitHdfs ? 0 : getNumClusteringCols();
     TTableDescriptor tableDescriptor = new TTableDescriptor(tableId,
         TTableType.PAIMON_TABLE, getTColumnDescriptors(), thriftClusteringCols,
         name_, db_.getName());
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
-    if (emitNativeHdfsDescriptor_
-        && getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
+    if (emitHdfs && getPaimonApiTable() instanceof org.apache.paimon.table.DataTable) {
       tableDescriptor.setHdfsTable(PaimonUtil.createSyntheticTHdfsTable(this));
     }
     return tableDescriptor;

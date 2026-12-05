@@ -1,5 +1,7 @@
 # Metadata tables are read by the JNI scanner, and predicates are not pushed down.
 select snapshot_id from functional_parquet.paimon_pk_mor.snapshots where snapshot_id > 2;
+---- QUERYOPTIONS
+paimon_scan_type=native
 ---- PLAN
 PLAN-ROOT SINK
 |
