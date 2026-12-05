@@ -84,4 +84,6 @@ message ScanRangePB {
   optional bool is_system_scan = 5;
   optional bytes iceberg_deletion_vector = 6;
   optional bytes paimon_split = 7;
+  // FlatBuffer-encoded FbPaimonDeletionVector. Not an Iceberg deletion vector.
+  optional bytes paimon_deletion_vector = 8;
 }

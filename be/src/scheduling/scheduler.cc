@@ -173,6 +173,9 @@ Status Scheduler::GenerateScanRanges(const vector<TFileSplitGeneratorSpec>& spec
       if (spec.__isset.iceberg_deletion_vector) {
         scan_range.__set_iceberg_deletion_vector(spec.iceberg_deletion_vector);
       }
+      if (spec.__isset.paimon_deletion_vector) {
+        scan_range.__set_paimon_deletion_vector(spec.paimon_deletion_vector);
+      }
       TScanRangeLocationList scan_range_list;
       scan_range_list.__set_scan_range(scan_range);
 
@@ -1962,6 +1965,9 @@ void TScanRangeToScanRangePB(const TScanRange& tscan_range, ScanRangePB* scan_ra
   }
   if (tscan_range.__isset.iceberg_deletion_vector) {
     scan_range_pb->set_iceberg_deletion_vector(tscan_range.iceberg_deletion_vector);
+  }
+  if (tscan_range.__isset.paimon_deletion_vector) {
+    scan_range_pb->set_paimon_deletion_vector(tscan_range.paimon_deletion_vector);
   }
   if (tscan_range.__isset.paimon_split) {
     scan_range_pb->set_paimon_split(tscan_range.paimon_split);

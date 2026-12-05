@@ -363,6 +363,8 @@ SELECT * FROM paimon_tbl.branch_feature;
         <codeph>NATIVE_HDFS</codeph> forces Impala's
         <codeph>HdfsScanNode</codeph> Parquet/ORC path for eligible
         unpartitioned, raw-convertible scans. Ineligible tables fail analysis.
+        For an eligible table, that path applies the snapshot's deletion
+        vectors while it reads the data files.
         <codeph>PAIMON_SCAN_OPTIONS</codeph> accepts semicolon- or comma-separated
         <codeph>key=value</codeph> overrides from the allow-list
         <codeph>scan.*</codeph>, <codeph>source.split.*</codeph>,

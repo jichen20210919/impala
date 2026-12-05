@@ -105,8 +105,19 @@ public class PaimonScanPlanner {
       throw new AnalysisException(
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
     }
+    // Build the scan first so we know whether any file carries a deletion vector;
+    // virtual FILE__POSITION slots are only required when DVs are present.
     PaimonHdfsScanNode scan = new PaimonHdfsScanNode(
         ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, splits);
+    if (scan.hasDeletionVectors()) {
+      boolean clearFilePathSlot =
+          PaimonDeleteNode.addDataVirtualPositionSlots(analyzer_, tblRef_);
+      scan.init(analyzer_);
+      LOG.info("Paimon scan of {} uses Impala HDFS readers with deletion vectors",
+          table_.getFullName());
+      return PaimonDeleteNode.create(
+          ctx_.getNextNodeId(), scan, analyzer_, clearFilePathSlot);
+    }
     scan.init(analyzer_);
     LOG.info("Paimon scan of {} uses Impala HDFS columnar readers",
         table_.getFullName());

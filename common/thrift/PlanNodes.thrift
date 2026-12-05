@@ -64,6 +64,9 @@ enum TPlanNodeType {
   SEQUENCE_NODE = 25
   CTE_CONSUMER_NODE = 26
   CTE_PRODUCER_NODE = 27
+  // Filters rows removed by a Paimon deletion vector. One child: the data scan.
+  // v1 does not read a position-delete file. Not an Iceberg delete.
+  PAIMON_DELETE_NODE = 28
 }
 
 // phases of an execution node
@@ -301,6 +304,12 @@ struct TFileSplitGeneratorSpec {
   // Set only for Iceberg data files that have an associated deletion vector.
   // Propagated to every TScanRange generated from this spec by the backend coordinator.
   7: optional binary iceberg_deletion_vector
+
+  // FlatBuffer-encoded FbPaimonDeletionVector for the data file covered by this spec.
+  // Set for Paimon files scanned with PAIMON_SCAN_TYPE=NATIVE_HDFS that have a
+  // deletion vector. Propagated onto every TScanRange generated from this spec.
+  // Not stored in iceberg_deletion_vector.
+  8: optional binary paimon_deletion_vector
 }
 
 // Specification of an individual data range which is held in its entirety
@@ -315,6 +324,8 @@ struct TScanRange {
   6: optional binary iceberg_deletion_vector
   7: optional bool is_data_source_scan
   8: optional binary paimon_split;
+  // FlatBuffer-encoded FbPaimonDeletionVector. Not an Iceberg deletion vector.
+  9: optional binary paimon_deletion_vector
 }
 
 // Specification of an overlap predicate desc.
@@ -530,6 +541,16 @@ struct TIcebergDeleteNode {
   // downstream exchanges. Only set by the planner when it materialized the file path
   // slot itself, i.e. no operator above the join references it. See IMPALA-15171.
   2: optional bool clear_file_path_slot
+}
+
+// Paimon deletion-vector filter. The child is an HDFS scan of the data files.
+// Deleted positions come from FbPaimonDeletionVector on that scan's ranges.
+// Not an Iceberg delete node.
+struct TPaimonDeleteNode {
+  // If true, the backend nulls out INPUT__FILE__NAME on output rows. The file
+  // path is only needed to apply deletion vectors. Set when the planner
+  // materialized the slot and nothing above this node references it.
+  1: optional bool clear_file_path_slot
 }
 
 // Top-level struct for a join node. Elements that are shared between the different
@@ -937,6 +958,9 @@ struct TPlanNode {
   // CTE plan nodes
   36: optional TCTEProducer cte_producer
   37: optional TCTEConsumer cte_consumer
+
+  // Paimon deletion-vector filter. Not an Iceberg delete node.
+  38: optional TPaimonDeleteNode paimon_delete_node
 }
 
 // A flattened representation of a tree of PlanNodes, obtained by depth-first

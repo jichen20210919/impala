@@ -338,3 +338,13 @@ struct TIcebergDeletionVector {
   // multiple deletion vectors.
   4: optional i64 record_count;
 }
+
+// Location of one Paimon deletion vector inside its index file.
+// 'length' is DeletionFile.length(): the bitmap32 size field, or the full
+// bitmap64 frame. This is not an Iceberg Puffin deletion vector.
+struct TPaimonDeletionVector {
+  1: required string path;
+  2: required i64 offset;
+  3: required i64 length;
+  4: optional i64 cardinality;
+}

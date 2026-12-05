@@ -139,6 +139,11 @@ public class DistributedPlanner {
       result = createSubplanNodeFragment((SubplanNode) root, childFragments.get(0));
     } else if (root instanceof SelectNode) {
       result = createSelectNodeFragment((SelectNode) root, childFragments);
+    } else if (root instanceof PaimonDeleteNode) {
+      // Single-child DV filter: stays in the same fragment as the data scan.
+      Preconditions.checkState(childFragments.size() == 1);
+      childFragments.get(0).addPlanRoot(root);
+      result = childFragments.get(0);
     } else if (root instanceof UnionNode) {
       result = createUnionNodeFragment((UnionNode) root, childFragments, fragments);
     } else if (root instanceof AggregationNode) {

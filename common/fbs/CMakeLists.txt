@@ -67,6 +67,7 @@ message(${CPP_ARGS})
 set (SRC_FILES
   CatalogObjects.fbs
   IcebergObjects.fbs
+  PaimonObjects.fbs
 )
 
 FB_GEN(FB_ALL_FILES ${SRC_FILES})

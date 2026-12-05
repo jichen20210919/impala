@@ -919,10 +919,14 @@ public class Planner {
       }
     }
     for (HdfsScanNode scan : scans) {
-      Set<Long> ids = perTable.get(scan.getFsTable());
+      // Use the analyzed table from the tuple (same key as
+      // HdfsScanNode.addReferencedPartition / DescriptorTable.toThrift). For Paimon
+      // NATIVE_HDFS that is FePaimonTable, while getFsTable() is the FeFsTable adapter.
+      FeTable table = scan.getTupleDesc().getTable();
+      Set<Long> ids = perTable.get(table);
       if (ids == null) {
         ids = new HashSet<>();
-        perTable.put(scan.getFsTable(), ids);
+        perTable.put(table, ids);
       }
       ids.addAll(scan.getReferencedPartitionIds());
     }

@@ -25,6 +25,7 @@ import static org.apache.paimon.utils.HadoopUtils.HADOOP_LOAD_DEFAULT_CONFIG;
 
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
+import com.google.flatbuffers.FlatBufferBuilder;
 
 import org.apache.commons.lang3.SerializationUtils;
 import org.apache.hadoop.hive.conf.HiveConf;
@@ -48,6 +49,7 @@ import org.apache.impala.common.FileSystemUtil;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.PrintUtils;
 import org.apache.impala.compat.MetastoreShim;
+import org.apache.impala.fb.FbPaimonDeletionVector;
 import org.apache.impala.thrift.TColumn;
 import org.apache.impala.thrift.TDescribeHistoryParams;
 import org.apache.impala.thrift.TGetTableHistoryResult;
@@ -1111,5 +1113,23 @@ public class PaimonUtil {
     return new THdfsTable(location, table.getColumnNames(),
         MetaStoreUtil.DEFAULT_NULL_PARTITION_KEY_VALUE,
         FeFsTable.DEFAULT_NULL_COLUMN_VALUE, partitions, part);
+  }
+
+  /**
+   * FlatBuffer-encoded {@link FbPaimonDeletionVector}. {@code length} is
+   * Paimon {@code DeletionFile.length()}. {@code cardinality} is the number
+   * of deleted positions, or 0 when the index does not store it.
+   */
+  public static ByteBuffer createFbPaimonDeletionVector(
+      String path, long offset, long length, long cardinality) {
+    Preconditions.checkNotNull(path);
+    FlatBufferBuilder fbb = new FlatBufferBuilder();
+    int pathOffset = fbb.createString(path);
+    fbb.finish(FbPaimonDeletionVector.createFbPaimonDeletionVector(
+        fbb, pathOffset, offset, length, cardinality));
+    ByteBuffer bb = fbb.dataBuffer().slice();
+    ByteBuffer copy = ByteBuffer.allocate(bb.capacity());
+    copy.put(bb);
+    return copy.flip();
   }
 }
