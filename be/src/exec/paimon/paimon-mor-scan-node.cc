@@ -28,6 +28,7 @@
 #include "exec/exec-node.inline.h"
 #include "exec/paimon/paimon-aggregation-merge-function.h"
 #include "exec/paimon/paimon-columnar-run-reader.h"
+#include "exec/paimon/paimon-concatenating-run-reader.h"
 #include "exec/paimon/paimon-dedup-merge-function.h"
 #include "exec/paimon/paimon-first-row-merge-function.h"
 #include "exec/paimon/paimon-native-util.h"
@@ -164,6 +165,8 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
       scan_range_params_ == nullptr || scan_range_params_->empty();
   merge_splits_counter_ = ADD_COUNTER(runtime_profile(), "MergeSplits", TUnit::UNIT);
   merge_files_counter_ = ADD_COUNTER(runtime_profile(), "MergeFiles", TUnit::UNIT);
+  concatenated_section_files_counter_ = ADD_COUNTER(
+      runtime_profile(), "MergeConcatenatedSectionFiles", TUnit::UNIT);
   single_run_counter_ =
       ADD_COUNTER(runtime_profile(), "MergeSingleRunFastPath", TUnit::UNIT);
 
@@ -364,7 +367,7 @@ Status PaimonMorScanNode::OpenAssignedMergeUnits(RuntimeState* state) {
       RETURN_IF_ERROR(ValidateMergeSplit(split, num_splits));
       ++num_splits;
       if (split->files() == nullptr || split->files()->size() == 0) continue;
-      vector<unique_ptr<PaimonRunReader>> readers;
+      vector<unique_ptr<PaimonRunReader>> file_readers;
       for (flatbuffers::uoffset_t i = 0; i < split->files()->size(); ++i) {
         const FbPaimonMergeFile* file = split->files()->Get(i);
         ++num_files;
@@ -372,11 +375,18 @@ Status PaimonMorScanNode::OpenAssignedMergeUnits(RuntimeState* state) {
         for (const SlotDescriptor* s : key_slots_) {
           keys.push_back(const_cast<SlotDescriptor*>(s));
         }
-        auto reader = make_unique<PaimonColumnarRunReader>(
+        // Defer Open until after section grouping so concatenating readers can
+        // open children lazily (one active file per section).
+        file_readers.push_back(make_unique<PaimonColumnarRunReader>(
             this, state, file, keys, sequence_slot_, value_kind_slot_,
-            file_pos_slot_);
-        RETURN_IF_ERROR(reader->Open(state));
-        readers.push_back(std::move(reader));
+            file_pos_slot_));
+      }
+      vector<unique_ptr<PaimonRunReader>> readers;
+      int64_t concatenated = GroupNonOverlappingSortedSections(
+          std::move(file_readers), &readers);
+      COUNTER_ADD(concatenated_section_files_counter_, concatenated);
+      for (unique_ptr<PaimonRunReader>& r : readers) {
+        RETURN_IF_ERROR(r->Open(state));
       }
       if (merger_ == nullptr) {
         unique_ptr<PaimonMergeFunction> merge_fn;
