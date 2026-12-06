@@ -26,15 +26,17 @@
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
 #include "exec/paimon/paimon-native-util.h"
-#include "exec/paimon/paimon-parquet-run-reader.h"
+#include "exec/paimon/paimon-columnar-run-reader.h"
 #include "gen-cpp/PlanNodes_types.h"
 #include "gen-cpp/control_service.pb.h"
 #include "runtime/descriptors.h"
 #include "runtime/exec-env.h"
 #include "runtime/fragment-state.h"
 #include "runtime/hdfs-fs-cache.h"
+#include "runtime/mem-pool.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-state.h"
+#include "runtime/tuple.h"
 #include "runtime/tuple-row.h"
 #include "util/runtime-profile-counters.h"
 #include "util/scope-exit-trigger.h"
@@ -77,9 +79,9 @@ Status ValidateMergeSplit(const FbPaimonMergeSplit* split, int index) {
     }
     string format = file->file_format() == nullptr ? "parquet" :
         ToLower(file->file_format()->str());
-    if (format != "parquet") {
+    if (format != "parquet" && format != "orc") {
       return Status(Substitute(
-          "Paimon NATIVE_MOR only supports parquet files, got '$0'", format));
+          "Paimon NATIVE_MOR only supports parquet/orc files, got '$0'", format));
     }
     if (i == 0) {
       schema_id = file->schema_id();
@@ -126,7 +128,10 @@ Status PaimonMorScanPlanNode::Init(const TPlanNode& tnode, FragmentState* state)
         desc->file_length = file->file_size() > 0 ? file->file_size() :
             (file->length() > 0 ? file->length() : 0);
         desc->mtime = 1;
-        desc->file_format = THdfsFileFormat::PARQUET;
+        string fmt = file->file_format() == nullptr ? "parquet" :
+            ToLower(file->file_format()->str());
+        desc->file_format = (fmt == "orc") ? THdfsFileFormat::ORC :
+            THdfsFileFormat::PARQUET;
         desc->file_compression = THdfsCompression::NONE;
         RETURN_IF_ERROR(HdfsFsCache::instance()->GetConnection(
             path, &desc->fs, &fs_cache, nullptr, state->query_state()));
@@ -161,7 +166,7 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
       file_pos_slot_ = slot;
     }
   }
-  // Sequence / value_kind are physical columns on PK Parquet files (FE forces
+  // Sequence / value_kind are physical columns on PK Parquet/ORC files (FE forces
   // them into the scan tuple for NATIVE_MOR).
   for (SlotDescriptor* slot : materialized_slots_) {
     const string& col_name = hdfs_table_->GetColumnDesc(slot).name();
@@ -233,7 +238,7 @@ Status PaimonMorScanNode::OpenAssignedMergeUnits(RuntimeState* state) {
       for (const SlotDescriptor* s : key_slots_) {
         keys.push_back(const_cast<SlotDescriptor*>(s));
       }
-      auto reader = make_unique<PaimonParquetRunReader>(this, state, file, keys,
+      auto reader = make_unique<PaimonColumnarRunReader>(this, state, file, keys,
           sequence_slot_, value_kind_slot_, file_pos_slot_);
       RETURN_IF_ERROR(reader->Open(state));
       readers.push_back(std::move(reader));
@@ -283,7 +288,7 @@ Status PaimonMorScanNode::GetNext(
     int row_idx = row_batch->AddRow();
     TupleRow* row = row_batch->GetRow(row_idx);
     Tuple* dst = tuple;
-    RETURN_IF_ERROR(MaterializeKeyValue(kv, dst));
+    RETURN_IF_ERROR(MaterializeKeyValue(kv, dst, row_batch->tuple_data_pool()));
     row->SetTuple(0, dst);
     if (ExecNode::EvalConjuncts(
             conjunct_evals().data(), conjunct_evals().size(), row)) {
@@ -298,13 +303,15 @@ Status PaimonMorScanNode::GetNext(
   return Status::OK();
 }
 
-Status PaimonMorScanNode::MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* tuple) {
+Status PaimonMorScanNode::MaterializeKeyValue(
+    const PaimonKeyValue& kv, Tuple* tuple, MemPool* pool) {
   if (!kv.tuple_data.empty()) {
     DCHECK_EQ(kv.tuple_data.size(), tuple_desc_->byte_size());
-    memcpy(tuple, kv.tuple_data.data(), kv.tuple_data.size());
-    // Deep-copy varlen slots into the row batch pool would be required for
-    // strings; M1 thin matrix assumes fixed-len or pool lifetime via scanner
-    // transfer. Transfer string data into expr_perm_pool when needed.
+    DCHECK(pool != nullptr);
+    const Tuple* src = reinterpret_cast<const Tuple*>(kv.tuple_data.data());
+    // Copy into 'tuple' and deep-copy varlen into the output RowBatch pool so
+    // strings outlive the run-reader MemPool (closed after GetNext finishes).
+    src->DeepCopy(tuple, *tuple_desc_, pool);
     return Status::OK();
   }
   // Unit-test / empty payload path: leave nulls.
@@ -343,17 +350,17 @@ Status PaimonMorScanNode::GetNextScanRangeToRead(
   return Status::OK();
 }
 
-Status PaimonMorScanNode::OpenParquetScanner(
+Status PaimonMorScanNode::OpenColumnarScanner(
     ScannerContext* context, boost::scoped_ptr<HdfsScanner>* scanner) {
   return CreateAndOpenScannerHelper(context, scanner);
 }
 
 Status PaimonMorScanNode::RegisterRunFile(int64_t partition_id, const string& path,
-    int64_t file_len, HdfsFileDesc** desc) {
+    int64_t file_len, THdfsFileFormat::type file_format, HdfsFileDesc** desc) {
   HdfsFileDesc* created = shared_state_->obj_pool()->Add(new HdfsFileDesc(path));
   created->file_length = file_len;
   created->mtime = 1;
-  created->file_format = THdfsFileFormat::PARQUET;
+  created->file_format = file_format;
   created->file_compression = THdfsCompression::NONE;
   HdfsFsCache::HdfsFsMap fs_cache;
   RETURN_IF_ERROR(HdfsFsCache::instance()->GetConnection(

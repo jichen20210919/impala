@@ -40,7 +40,7 @@ add_library(ExecPaimon
  paimon-delete-node.cc
  paimon-mor-merger.cc
  paimon-mor-scan-node.cc
- paimon-parquet-run-reader.cc
+ paimon-columnar-run-reader.cc
  paimon-run-reader.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc

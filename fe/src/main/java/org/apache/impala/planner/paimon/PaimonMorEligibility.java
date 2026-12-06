@@ -40,9 +40,9 @@ public final class PaimonMorEligibility {
   private PaimonMorEligibility() {}
 
   /**
-   * Null when the table/splits look like dedup-only Parquet MOR candidates.
-   * Non-null is a short ineligibility reason (merge engine, format, raw, etc.).
-   */
+ * Null when the table/splits look like dedup-only Parquet/ORC MOR candidates.
+ * Non-null is a short ineligibility reason (merge engine, format, raw, etc.).
+ */
   public static String ineligibleReason(DataTable table, List<PaimonSplit> splits) {
     Map<String, String> options =
         table.options() == null ? Collections.emptyMap() : table.options();
@@ -56,7 +56,8 @@ public final class PaimonMorEligibility {
 
     String format = core.fileFormatString();
     if (format != null && !format.isEmpty()
-        && !"parquet".equalsIgnoreCase(format)) {
+        && !"parquet".equalsIgnoreCase(format)
+        && !"orc".equalsIgnoreCase(format)) {
       return "format:" + format.toLowerCase(Locale.ROOT);
     }
 
@@ -79,8 +80,8 @@ public final class PaimonMorEligibility {
   }
 
   /**
-   * Thin M1 matrix: Parquet-only files with a single schema_id inside each
-   * non-raw merge unit. Null when the DataSplit files look eligible.
+   * Thin matrix: Parquet/ORC files with a single schema_id inside each non-raw
+   * merge unit. Null when the DataSplit files look eligible.
    */
   static String ineligibleFilesReason(DataSplit dataSplit) {
     if (dataSplit.dataFiles() == null || dataSplit.dataFiles().isEmpty()) {
@@ -90,7 +91,8 @@ public final class PaimonMorEligibility {
     for (org.apache.paimon.io.DataFileMeta meta : dataSplit.dataFiles()) {
       if (meta == null) return "null-data-file";
       String fmt = meta.fileFormat();
-      if (fmt != null && !fmt.isEmpty() && !"parquet".equalsIgnoreCase(fmt)) {
+      if (fmt != null && !fmt.isEmpty() && !"parquet".equalsIgnoreCase(fmt)
+          && !"orc".equalsIgnoreCase(fmt)) {
         return "format:" + fmt.toLowerCase(Locale.ROOT);
       }
       if (schemaId == null) {

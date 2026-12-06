@@ -65,8 +65,8 @@ import java.util.List;
  * Impala-native Paimon merge-on-read scan ({@code PAIMON_SCAN_TYPE=NATIVE_MOR}).
  * Each planned {@link DataSplit} stays one merge unit encoded as
  * {@code FbPaimonMergeSplit} on {@code TScanRange.file_metadata}. Files are ordered
- * runs, not independent HDFS scans. Dedup-only in Phase M1. BE hosts
- * {@code HdfsParquetScanner} via synthetic {@code hdfs_scan_node} fields.
+ * runs, not independent HDFS scans. Dedup-only Parquet/ORC. BE hosts
+ * Parquet/ORC scanners via synthetic {@code hdfs_scan_node} fields.
  */
 public class PaimonMorScanNode extends ScanNode {
   private static final long SYNTHETIC_PARTITION_ID = 0L;
@@ -211,12 +211,13 @@ public class PaimonMorScanNode extends ScanNode {
   @Override
   protected void toThrift(TPlanNode msg) {
     msg.node_type = TPlanNodeType.PAIMON_MOR_SCAN_NODE;
-    // Synthetic HdfsScanNode fields so BE can host HdfsParquetScanner.
+    // Synthetic HdfsScanNode fields so BE can host Parquet/ORC scanners.
     // Must use setter so TPlanNode.__isset.hdfs_scan_node is set for the BE.
     THdfsScanNode hdfs = new THdfsScanNode(desc_.getId().asInt(), Sets.newHashSet());
     hdfs.setUse_mt_scan_node(true);
     hdfs.setIs_partition_key_scan(false);
     hdfs.addToFile_formats(HdfsFileFormat.PARQUET.toThrift());
+    hdfs.addToFile_formats(HdfsFileFormat.ORC.toThrift());
     msg.setHdfs_scan_node(hdfs);
     TPaimonMorScanNode mor = new TPaimonMorScanNode();
     for (ByteBuffer split : mergeSplits_) {

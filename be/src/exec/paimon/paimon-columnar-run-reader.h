@@ -25,6 +25,7 @@
 #include "exec/paimon/paimon-deletion-vector.h"
 #include "exec/paimon/paimon-run-reader.h"
 #include "exec/scanner-context.h"
+#include "gen-cpp/Descriptors_types.h"
 #include "gen-cpp/PaimonObjects_generated.h"
 #include "runtime/row-batch.h"
 
@@ -36,14 +37,14 @@ class RuntimeState;
 class SlotDescriptor;
 class TupleDescriptor;
 
-/// Sequential Parquet ordered-run reader for Paimon MOR.
-/// Advances Parquet row groups 0..N via HdfsParquetScanner::GetNext (MT path;
-/// no parallel row-batch queue). Applies DV-before-merge filtering.
-class PaimonParquetRunReader : public PaimonRunReader {
+/// Sequential Parquet/ORC ordered-run reader for Paimon MOR.
+/// Advances row groups / stripes via HdfsParquetScanner or HdfsOrcScanner GetNext
+/// (MT path; no parallel row-batch queue). Applies DV-before-merge filtering.
+class PaimonColumnarRunReader : public PaimonRunReader {
  public:
   /// 'host' is the MOR scan node (HdfsScanNodeBase) used to create scanners.
   /// 'file' FlatBuffer is owned by the plan thrift buffer.
-  PaimonParquetRunReader(HdfsScanNodeBase* host, RuntimeState* state,
+  PaimonColumnarRunReader(HdfsScanNodeBase* host, RuntimeState* state,
       const org::apache::impala::fb::FbPaimonMergeFile* file,
       const std::vector<SlotDescriptor*>& key_slots,
       const SlotDescriptor* sequence_slot, const SlotDescriptor* value_kind_slot,
@@ -59,6 +60,7 @@ class PaimonParquetRunReader : public PaimonRunReader {
   Status LoadDeletionVector(RuntimeState* state);
   Status OpenScanner(RuntimeState* state);
   Status ConvertBatch(RowBatch* row_batch, PaimonKeyValueBatch* out);
+  THdfsFileFormat::type FileFormat() const;
 
   HdfsScanNodeBase* host_;
   RuntimeState* state_;
@@ -75,6 +77,8 @@ class PaimonParquetRunReader : public PaimonRunReader {
   boost::scoped_ptr<HdfsScanner> scanner_;
   io::ScanRange* scan_range_ = nullptr;
   std::unique_ptr<RowBatch> row_batch_;
+  /// Owns deep-copied varlen slot data referenced by KeyValue::tuple_data.
+  std::unique_ptr<MemPool> varlen_pool_;
   bool opened_ = false;
   bool closed_ = false;
   int64_t next_file_pos_ = 0;

@@ -168,6 +168,16 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     assert 'SCAN PAIMON MOR' in explain
     assert 'SCAN HDFS' not in explain
 
+  def test_differential_mor_orc_native_vs_jni(self, vector):
+    sql = ('select f_id, f_name, f_amount '
+           'from functional_parquet.paimon_compat_w210_t3_pk_mor_orc '
+           'order by f_id')
+    jni = self._query_rows(sql, 'jni')
+    native = self._query_rows(sql, 'native_mor')
+    assert jni == native
+    explain = '\n'.join(self._explain(sql, 'native_mor'))
+    assert 'SCAN PAIMON MOR' in explain
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):

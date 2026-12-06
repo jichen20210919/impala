@@ -27,6 +27,7 @@
 
 namespace impala {
 
+class MemPool;
 class SlotDescriptor;
 
 /// Plan-time state for Impala-native Paimon MOR. Extends HdfsScanPlanNode so
@@ -53,16 +54,20 @@ class PaimonMorScanNode : public HdfsScanNodeBase {
 
   bool HasRowBatchQueue() const override { return false; }
 
+  /// Columnar run readers call HdfsScanner::GetNext (MT path), which uses
+  /// ReachedLimitShared(); match HdfsScanNodeMt's execution model.
+  ExecutionModel getExecutionModel() const override { return TASK_BASED; }
+
   Status AddDiskIoRanges(const std::vector<io::ScanRange*>& ranges,
       EnqueueLocation enqueue_location = EnqueueLocation::TAIL) override;
 
-  /// Exposed for PaimonParquetRunReader to open HdfsParquetScanner.
-  Status OpenParquetScanner(
+  /// Exposed for PaimonColumnarRunReader to open Parquet/ORC scanners.
+  Status OpenColumnarScanner(
       ScannerContext* context, boost::scoped_ptr<HdfsScanner>* scanner);
 
-  /// Registers a Parquet data file for ordered-run reading.
+  /// Registers a Parquet/ORC data file for ordered-run reading.
   Status RegisterRunFile(int64_t partition_id, const string& path, int64_t file_len,
-      HdfsFileDesc** desc);
+      THdfsFileFormat::type file_format, HdfsFileDesc** desc);
 
   /// Wrappers for protected HdfsScanNodeBase / ExecNode helpers used by run readers.
   Status StartNextScanRangeForRun(const std::vector<FilterContext>& filter_ctxs,
@@ -77,7 +82,8 @@ class PaimonMorScanNode : public HdfsScanNodeBase {
 
  private:
   Status OpenAssignedMergeUnits(RuntimeState* state);
-  Status MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* tuple);
+  Status MaterializeKeyValue(
+      const PaimonKeyValue& kv, Tuple* tuple, MemPool* pool);
 
   /// Per-instance footer/scan ranges from IssueInitialRanges (not shared MT queue).
   std::deque<io::ScanRange*> pending_ranges_;

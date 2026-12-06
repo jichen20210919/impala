@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#include "exec/paimon/paimon-parquet-run-reader.h"
+#include "exec/paimon/paimon-columnar-run-reader.h"
 
 #include <cctype>
 #include <limits>
@@ -24,6 +24,7 @@
 
 #include "exec/blob-reader.h"
 #include "exec/hdfs-scan-node-base.h"
+#include "exec/orc/hdfs-orc-scanner.h"
 #include "exec/paimon/paimon-mor-scan-node.h"
 #include "exec/parquet/hdfs-parquet-scanner.h"
 #include "gen-cpp/PaimonObjects_generated.h"
@@ -35,6 +36,7 @@
 #include "runtime/raw-value.h"
 #include "runtime/runtime-state.h"
 #include "runtime/string-value.h"
+#include "runtime/tuple.h"
 #include "runtime/tuple-row.h"
 #include "util/hdfs-util.h"
 
@@ -78,7 +80,7 @@ string SlotToString(Tuple* tuple, const SlotDescriptor* slot) {
 
 } // namespace
 
-PaimonParquetRunReader::PaimonParquetRunReader(HdfsScanNodeBase* host,
+PaimonColumnarRunReader::PaimonColumnarRunReader(HdfsScanNodeBase* host,
     RuntimeState* state, const FbPaimonMergeFile* file,
     const vector<SlotDescriptor*>& key_slots, const SlotDescriptor* sequence_slot,
     const SlotDescriptor* value_kind_slot, const SlotDescriptor* file_pos_slot)
@@ -91,23 +93,29 @@ PaimonParquetRunReader::PaimonParquetRunReader(HdfsScanNodeBase* host,
     value_kind_slot_(value_kind_slot),
     file_pos_slot_(file_pos_slot) {}
 
-Status PaimonParquetRunReader::Open(RuntimeState* state) {
+THdfsFileFormat::type PaimonColumnarRunReader::FileFormat() const {
+  string format = ToLower(meta_.file_format.empty() ? "parquet" : meta_.file_format);
+  if (format == "orc") return THdfsFileFormat::ORC;
+  return THdfsFileFormat::PARQUET;
+}
+
+Status PaimonColumnarRunReader::Open(RuntimeState* state) {
   DCHECK(!opened_);
   state_ = state;
-  if (file_ == nullptr) return Status("Paimon Parquet run missing merge file metadata");
+  if (file_ == nullptr) return Status("Paimon columnar run missing merge file metadata");
   string format = ToLower(meta_.file_format.empty() ? "parquet" : meta_.file_format);
-  if (format != "parquet") {
+  if (format != "parquet" && format != "orc") {
     return Status(Substitute(
-        "Paimon NATIVE_MOR run reader only supports parquet, got '$0'", format));
+        "Paimon NATIVE_MOR run reader only supports parquet/orc, got '$0'", format));
   }
-  if (meta_.path.empty()) return Status("Paimon Parquet run missing path");
+  if (meta_.path.empty()) return Status("Paimon columnar run missing path");
   RETURN_IF_ERROR(LoadDeletionVector(state));
   RETURN_IF_ERROR(OpenScanner(state));
   opened_ = true;
   return Status::OK();
 }
 
-Status PaimonParquetRunReader::LoadDeletionVector(RuntimeState* state) {
+Status PaimonColumnarRunReader::LoadDeletionVector(RuntimeState* state) {
   if (file_->deletion_vector() == nullptr) return Status::OK();
   const FbPaimonDeletionVector* dv = file_->deletion_vector();
   if (dv->path() == nullptr || dv->path()->size() == 0) {
@@ -141,21 +149,21 @@ Status PaimonParquetRunReader::LoadDeletionVector(RuntimeState* state) {
       dv->offset(), read_len, &decoded, state->query_state());
 }
 
-Status PaimonParquetRunReader::OpenScanner(RuntimeState* state) {
+Status PaimonColumnarRunReader::OpenScanner(RuntimeState* state) {
   auto* mor_host = dynamic_cast<PaimonMorScanNode*>(host_);
   if (mor_host == nullptr) {
-    return Status("Paimon Parquet run reader requires PaimonMorScanNode host");
+    return Status("Paimon columnar run reader requires PaimonMorScanNode host");
   }
   const HdfsTableDescriptor* table = host_->hdfs_table();
   if (table == nullptr || !table->IsPaimonHdfsTable()) {
     return Status(
-        "Paimon NATIVE_MOR Parquet runs require a synthetic HdfsTableDescriptor "
+        "Paimon NATIVE_MOR columnar runs require a synthetic HdfsTableDescriptor "
         "(enableNativeHdfsDescriptor)");
   }
   HdfsPartitionDescriptor* partition = nullptr;
   const auto& partitions = table->partition_descriptors();
   if (partitions.empty()) {
-    return Status("Paimon MOR table has no partitions for Parquet run reading");
+    return Status("Paimon MOR table has no partitions for columnar run reading");
   }
   partition = partitions.begin()->second;
   int64_t partition_id = partition->id();
@@ -163,16 +171,19 @@ Status PaimonParquetRunReader::OpenScanner(RuntimeState* state) {
   int64_t file_len = meta_.file_size > 0 ? meta_.file_size :
       (meta_.length > 0 ? meta_.length : 0);
   if (file_len <= 0) {
-    return Status(Substitute("Paimon Parquet run '$0' missing file size", meta_.path));
+    return Status(Substitute("Paimon columnar run '$0' missing file size", meta_.path));
   }
 
+  THdfsFileFormat::type format = FileFormat();
   HdfsFileDesc* desc = nullptr;
-  RETURN_IF_ERROR(mor_host->RegisterRunFile(partition_id, meta_.path, file_len, &desc));
+  RETURN_IF_ERROR(
+      mor_host->RegisterRunFile(partition_id, meta_.path, file_len, format, &desc));
   DCHECK(desc != nullptr);
   if (desc->file_length <= 0) desc->file_length = file_len;
+  desc->file_format = format;
 
-  // Full-file original split so HdfsParquetScanner selects row groups 0..N.
-  // First file of a merge unit may already have a scheduling split from
+  // Full-file original split so the columnar scanner walks row groups / stripes
+  // in order. First file of a merge unit may already have a scheduling split from
   // ProcessScanRanges; only add one when splits are empty.
   if (desc->splits.empty()) {
     ScanRangeMetadata* split_md = state->obj_pool()->Add(
@@ -185,7 +196,11 @@ Status PaimonParquetRunReader::OpenScanner(RuntimeState* state) {
 
   // Issue footer range onto the MOR host queue (order-preserving; not ProcessSplit).
   vector<HdfsFileDesc*> files = {desc};
-  RETURN_IF_ERROR(HdfsParquetScanner::IssueInitialRanges(host_, files));
+  if (format == THdfsFileFormat::ORC) {
+    RETURN_IF_ERROR(HdfsOrcScanner::IssueInitialRanges(host_, files));
+  } else {
+    RETURN_IF_ERROR(HdfsParquetScanner::IssueInitialRanges(host_, files));
+  }
 
   int64_t reservation = mor_host->BufferPoolClientForRun()->GetReservation();
   ScanRange* footer_range = nullptr;
@@ -193,7 +208,7 @@ Status PaimonParquetRunReader::OpenScanner(RuntimeState* state) {
       host_->filter_ctxs(), &reservation, &footer_range));
   if (footer_range == nullptr) {
     return Status(Substitute(
-        "Paimon Parquet run '$0' missing footer scan range after IssueInitialRanges",
+        "Paimon columnar run '$0' missing footer scan range after IssueInitialRanges",
         meta_.path));
   }
   scan_range_ = footer_range;
@@ -201,14 +216,15 @@ Status PaimonParquetRunReader::OpenScanner(RuntimeState* state) {
   scanner_ctx_.reset(new ScannerContext(state, host_, mor_host->BufferPoolClientForRun(),
       reservation, partition, host_->filter_ctxs(), host_->expr_results_pool()));
   scanner_ctx_->AddStream(scan_range_, reservation);
-  RETURN_IF_ERROR(mor_host->OpenParquetScanner(scanner_ctx_.get(), &scanner_));
+  RETURN_IF_ERROR(mor_host->OpenColumnarScanner(scanner_ctx_.get(), &scanner_));
   row_batch_.reset(new RowBatch(
       host_->row_desc(), state->batch_size(), host_->mem_tracker()));
+  varlen_pool_.reset(new MemPool(host_->mem_tracker()));
   next_file_pos_ = 0;
   return Status::OK();
 }
 
-Status PaimonParquetRunReader::ConvertBatch(
+Status PaimonColumnarRunReader::ConvertBatch(
     RowBatch* row_batch, PaimonKeyValueBatch* out) {
   const TupleDescriptor* tuple_desc = host_->tuple_desc();
   const int tuple_size = tuple_desc->byte_size();
@@ -244,13 +260,18 @@ Status PaimonParquetRunReader::ConvertBatch(
     } else {
       kv.value_kind = PAIMON_KIND_INSERT;
     }
-    kv.tuple_data.assign(reinterpret_cast<char*>(tuple), tuple_size);
+    // Deep-copy fixed + varlen slots so KeyValues outlive the scanner RowBatch
+    // (ORC strings live in the batch pool; Parquet dict strings often outlive
+    // Reset, but deep-copy keeps both formats correct through merge).
+    DCHECK(varlen_pool_ != nullptr);
+    Tuple* copy = tuple->DeepCopy(*tuple_desc, varlen_pool_.get());
+    kv.tuple_data.assign(reinterpret_cast<char*>(copy), tuple_size);
     out->rows.push_back(std::move(kv));
   }
   return Status::OK();
 }
 
-Status PaimonParquetRunReader::Next(PaimonKeyValueBatch* batch, bool* eos) {
+Status PaimonColumnarRunReader::Next(PaimonKeyValueBatch* batch, bool* eos) {
   DCHECK(opened_ && !closed_);
   DCHECK(batch != nullptr && eos != nullptr);
   batch->Clear();
@@ -270,7 +291,7 @@ Status PaimonParquetRunReader::Next(PaimonKeyValueBatch* batch, bool* eos) {
   return Status::OK();
 }
 
-void PaimonParquetRunReader::Close(RuntimeState* state) {
+void PaimonColumnarRunReader::Close(RuntimeState* state) {
   if (closed_) return;
   closed_ = true;
   if (scanner_ != nullptr) {
@@ -279,6 +300,10 @@ void PaimonParquetRunReader::Close(RuntimeState* state) {
   }
   scanner_ctx_.reset();
   row_batch_.reset();
+  if (varlen_pool_ != nullptr) {
+    varlen_pool_->FreeAll();
+    varlen_pool_.reset();
+  }
   if (reader_context_ != nullptr) {
     ExecEnv::GetInstance()->disk_io_mgr()->UnregisterContext(reader_context_.get());
     reader_context_.reset();
