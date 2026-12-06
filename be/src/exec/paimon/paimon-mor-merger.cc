@@ -18,6 +18,7 @@
 #include "exec/paimon/paimon-mor-merger.h"
 
 #include "common/logging.h"
+#include "exec/paimon/paimon-ordering-prep-run-reader.h"
 
 #include "common/names.h"
 
@@ -46,6 +47,8 @@ Status PaimonMorMerger::Init(std::vector<std::unique_ptr<PaimonRunReader>> reade
   batches_.resize(readers_.size());
   batch_pos_.assign(readers_.size(), 0);
   reader_eos_.assign(readers_.size(), false);
+  last_kv_.resize(readers_.size());
+  has_last_kv_.assign(readers_.size(), false);
   single_run_ = readers_.size() <= 1;
   if (!single_run_) {
     for (size_t i = 0; i < readers_.size(); ++i) {
@@ -56,6 +59,26 @@ Status PaimonMorMerger::Init(std::vector<std::unique_ptr<PaimonRunReader>> reade
   return Status::OK();
 }
 
+Status PaimonMorMerger::ValidateBatchOrder(size_t reader_idx) {
+  DCHECK_LT(reader_idx, readers_.size());
+  const vector<PaimonKeyValue>& rows = batches_[reader_idx].rows;
+  if (rows.empty()) return Status::OK();
+  const char* path = readers_[reader_idx]->metadata().path.c_str();
+  if (has_last_kv_[reader_idx]) {
+    RETURN_IF_ERROR(
+        CheckPaimonRunNonDecreasing(last_kv_[reader_idx], rows.front(), cmp_, path));
+  }
+  for (size_t i = 1; i < rows.size(); ++i) {
+    RETURN_IF_ERROR(CheckPaimonRunNonDecreasing(rows[i - 1], rows[i], cmp_, path));
+  }
+  // Keep key/sequence/kind only — enough for the next cross-batch check.
+  last_kv_[reader_idx].key = rows.back().key;
+  last_kv_[reader_idx].sequence = rows.back().sequence;
+  last_kv_[reader_idx].value_kind = rows.back().value_kind;
+  has_last_kv_[reader_idx] = true;
+  return Status::OK();
+}
+
 Status PaimonMorMerger::Refill(size_t reader_idx) {
   DCHECK_LT(reader_idx, readers_.size());
   batches_[reader_idx].Clear();
@@ -63,6 +86,7 @@ Status PaimonMorMerger::Refill(size_t reader_idx) {
   if (reader_eos_[reader_idx]) return Status::OK();
   bool eos = false;
   RETURN_IF_ERROR(readers_[reader_idx]->Next(&batches_[reader_idx], &eos));
+  RETURN_IF_ERROR(ValidateBatchOrder(reader_idx));
   if (eos && batches_[reader_idx].rows.empty()) {
     reader_eos_[reader_idx] = true;
   } else if (eos) {

@@ -186,6 +186,10 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
       runtime_profile(), "MergeConcatenatedSectionFiles", TUnit::UNIT);
   single_run_counter_ =
       ADD_COUNTER(runtime_profile(), "MergeSingleRunFastPath", TUnit::UNIT);
+  // Eligible Parquet/ORC runs are already ordered; disk spill stays unused.
+  ordering_spill_bytes_counter_ =
+      ADD_COUNTER(runtime_profile(), "MergeOrderingSpillBytes", TUnit::BYTES);
+  COUNTER_SET(ordering_spill_bytes_counter_, 0);
 
   for (SlotDescriptor* slot : virtual_column_slots_) {
     if (slot->virtual_column_type() == TVirtualColumnType::INPUT_FILE_NAME) continue;

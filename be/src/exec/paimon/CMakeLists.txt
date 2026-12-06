@@ -45,6 +45,7 @@ add_library(ExecPaimon
  paimon-mor-scan-node.cc
  paimon-columnar-run-reader.cc
  paimon-concatenating-run-reader.cc
+ paimon-ordering-prep-run-reader.cc
  paimon-run-reader.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc
@@ -144,6 +145,7 @@ add_library(ExecPaimonTests STATIC
   paimon-deletion-vector-test.cc
   paimon-first-row-merge-function-test.cc
   paimon-mor-merger-test.cc
+  paimon-ordering-prep-run-reader-test.cc
   paimon-partial-update-merge-function-test.cc
   paimon-predicate-converter-test.cc
   paimon-row-batch-converter-test.cc
@@ -163,6 +165,8 @@ ADD_UNIFIED_BE_LSAN_TEST(paimon-first-row-merge-function-test
   PaimonFirstRowMergeFunctionTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-mor-merger-test
   PaimonMorMergerTest.*:PaimonMemoryRunReaderTest.*)
+ADD_UNIFIED_BE_LSAN_TEST(paimon-ordering-prep-run-reader-test
+  PaimonOrderingPrepRunReaderTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-partial-update-merge-function-test
   PaimonPartialUpdateMergeFunctionTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-predicate-converter-test PaimonPredicateConverterTest.*)

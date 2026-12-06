@@ -71,11 +71,16 @@ class PaimonMorMerger {
   Status EnsureCurrent(size_t reader_idx);
   Status GetNextSingleRun(PaimonKeyValue* out, bool* eos);
   Status GetNextMultiRun(PaimonKeyValue* out, bool* eos);
+  /// Validates non-decreasing order within a freshly filled batch.
+  Status ValidateBatchOrder(size_t reader_idx);
 
   std::vector<std::unique_ptr<PaimonRunReader>> readers_;
   std::vector<PaimonKeyValueBatch> batches_;
   std::vector<size_t> batch_pos_;
   std::vector<bool> reader_eos_;
+  /// Last KeyValue seen from each reader (for cross-batch order checks).
+  std::vector<PaimonKeyValue> last_kv_;
+  std::vector<bool> has_last_kv_;
   std::priority_queue<HeapEntry, std::vector<HeapEntry>, HeapGreater> heap_;
   std::unique_ptr<PaimonMergeFunction> merge_fn_;
   PaimonKeyComparator cmp_;

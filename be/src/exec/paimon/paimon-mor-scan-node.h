@@ -110,6 +110,8 @@ class PaimonMorScanNode : public HdfsScanNodeBase {
   RuntimeProfile::Counter* concatenated_section_files_counter_ = nullptr;
   /// 1 when the assigned merge unit used the single-run fast path.
   RuntimeProfile::Counter* single_run_counter_ = nullptr;
+  /// Bytes spilled for unordered-run ordering prep (0 until disk spill exists).
+  RuntimeProfile::Counter* ordering_spill_bytes_counter_ = nullptr;
 };
 
 } // namespace impala
