@@ -30,6 +30,7 @@ add_library(ExecPaimon
  paimon-aggregation-merge-function.cc
  paimon-dedup-merge-function.cc
  paimon-key-comparator.cc
+ paimon-partial-update-merge-function.cc
  paimon-scan-node.cc
  paimon-scanner-base.cc
  paimon-jni-scanner.cc
@@ -139,6 +140,7 @@ add_library(ExecPaimonTests STATIC
   paimon-dedup-merge-function-test.cc
   paimon-deletion-vector-test.cc
   paimon-mor-merger-test.cc
+  paimon-partial-update-merge-function-test.cc
   paimon-predicate-converter-test.cc
   paimon-row-batch-converter-test.cc
 )
@@ -153,5 +155,7 @@ ADD_UNIFIED_BE_LSAN_TEST(paimon-dedup-merge-function-test
 ADD_UNIFIED_BE_LSAN_TEST(paimon-deletion-vector-test PaimonDeletionVectorTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-mor-merger-test
   PaimonMorMergerTest.*:PaimonMemoryRunReaderTest.*)
+ADD_UNIFIED_BE_LSAN_TEST(paimon-partial-update-merge-function-test
+  PaimonPartialUpdateMergeFunctionTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-predicate-converter-test PaimonPredicateConverterTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-row-batch-converter-test PaimonRowBatchConverterTest.*)

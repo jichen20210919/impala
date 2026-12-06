@@ -211,6 +211,29 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     assert 'SCAN PAIMON MOR' in explain
     assert 'merge engine: aggregation' in explain
 
+  def test_differential_mor_partial_update_vs_jni(self, vector):
+    """Partial-update (NULL does not overwrite) parity vs JNI."""
+    tbl = 'functional_parquet.paimon_partial_upd_diff'
+    self.execute_query('drop table if exists %s purge' % tbl)
+    self.execute_query(
+        "create table %s (id int, name string, note string, primary key(id)) "
+        "stored as paimon tblproperties ('bucket'='1', "
+        "'merge-engine'='partial-update')" % tbl)
+    self.execute_query("insert into %s values (1, 'a', 'n1')" % tbl)
+    self.execute_query(
+        "insert into %s values (1, cast(null as string), 'n2')" % tbl)
+    try:
+      sql = 'select id, name, note from %s order by id' % tbl
+      jni = self._query_rows(sql, 'jni')
+      native = self._query_rows(sql, 'native_mor')
+      assert jni == native
+      assert len(native) == 1
+      explain = '\n'.join(self._explain(sql, 'native_mor'))
+      assert 'SCAN PAIMON MOR' in explain
+      assert 'merge engine: partial-update' in explain
+    finally:
+      self.execute_query('drop table if exists %s purge' % tbl)
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):

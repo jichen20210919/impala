@@ -110,6 +110,7 @@ Status PaimonMorMerger::GetNext(PaimonKeyValue* out, bool* eos) {
       RETURN_IF_ERROR(AdvanceHeap(same.reader_idx));
     }
     auto result = merge_fn_->Result();
+    RETURN_IF_ERROR(merge_fn_->GetError());
     if (!result.has_value()) continue; // Logical delete — next key.
     *out = std::move(*result);
     return Status::OK();

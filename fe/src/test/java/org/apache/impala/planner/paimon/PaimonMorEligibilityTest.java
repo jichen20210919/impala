@@ -72,7 +72,7 @@ public class PaimonMorEligibilityTest {
   }
 
   @Test
-  public void testPartialUpdateIneligible() throws Exception {
+  public void testPartialUpdateEligible() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
@@ -82,7 +82,23 @@ public class PaimonMorEligibilityTest {
         .option(CoreOptions.MERGE_ENGINE.key(),
             CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
         .build();
-    assertEquals("merge-engine:partial-update", check(schema, nonRawSplit()));
+    assertNull(check(schema, nonRawSplit()));
+  }
+
+  @Test
+  public void testPartialUpdateSequenceGroupIneligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .column("sg", DataTypes.INT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
+        .option("fields.sg.sequence-group", "v")
+        .build();
+    assertEquals("partial-update-sequence-group", check(schema, nonRawSplit()));
   }
 
   @Test

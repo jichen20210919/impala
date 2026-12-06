@@ -131,8 +131,8 @@ public class PaimonScanPlanner {
 
   /**
    * Builds {@link PaimonMorScanNode} for eligible non-raw splits (deduplicate /
-   * aggregation). Returns null when ineligible and {@code failIfIneligible} is
-   * false; throws when force mode fails.
+   * aggregation / thin partial-update). Returns null when ineligible and
+   * {@code failIfIneligible} is false; throws when force mode fails.
    */
   private PlanNode tryCreateMorScanPlan(boolean failIfIneligible)
       throws ImpalaException {

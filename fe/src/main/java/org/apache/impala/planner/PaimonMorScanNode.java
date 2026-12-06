@@ -240,14 +240,20 @@ public class PaimonMorScanNode extends ScanNode {
       }
     }
     mor.setMerge_engine(mergeEngine_);
-    if ("aggregation".equals(mergeEngine_) && api instanceof DataTable) {
+    if (api instanceof DataTable) {
       DataTable dataTable = (DataTable) api;
-      for (java.util.Map.Entry<String, String> e :
-          PaimonMorEligibility.resolveAggColumns(dataTable).entrySet()) {
-        mor.addToAgg_columns(new TPaimonAggColumn(e.getKey(), e.getValue()));
+      if ("aggregation".equals(mergeEngine_)) {
+        for (java.util.Map.Entry<String, String> e :
+            PaimonMorEligibility.resolveAggColumns(dataTable).entrySet()) {
+          mor.addToAgg_columns(new TPaimonAggColumn(e.getKey(), e.getValue()));
+        }
+        mor.setRemove_record_on_delete(
+            PaimonMorEligibility.aggregationRemoveRecordOnDelete(dataTable));
+      } else if ("partial-update".equals(mergeEngine_)) {
+        mor.setRemove_record_on_delete(
+            PaimonMorEligibility.partialUpdateRemoveRecordOnDelete(dataTable));
+        mor.setIgnore_delete(PaimonMorEligibility.ignoreDelete(dataTable));
       }
-      mor.setRemove_record_on_delete(
-          PaimonMorEligibility.aggregationRemoveRecordOnDelete(dataTable));
     }
     msg.setPaimon_mor_scan_node(mor);
   }

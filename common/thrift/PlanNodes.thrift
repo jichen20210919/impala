@@ -571,13 +571,16 @@ struct TPaimonMorScanNode {
   // Primary-key column names (lowercase) for KeyValue merge. Required for
   // deduplicate/aggregation; must match Paimon table.primaryKeys().
   2: optional list<string> primary_key_columns
-  // deduplicate | aggregation. Defaults to deduplicate when unset.
+  // deduplicate | aggregation | partial-update. Defaults to deduplicate when unset.
   3: optional string merge_engine
   // Non-PK value columns and their aggregators when merge_engine=aggregation.
   // Omitted columns default to last_non_null_value (Paimon default).
   4: optional list<TPaimonAggColumn> agg_columns
-  // Paimon aggregation.remove-record-on-delete (default false).
+  // aggregation.remove-record-on-delete or
+  // partial-update.remove-record-on-delete (default false).
   5: optional bool remove_record_on_delete
+  // ignore-delete / partial-update.ignore-delete (default false).
+  6: optional bool ignore_delete
 }
 
 // Top-level struct for a join node. Elements that are shared between the different

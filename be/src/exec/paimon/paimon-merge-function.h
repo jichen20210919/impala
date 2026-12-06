@@ -19,6 +19,7 @@
 
 #include <optional>
 
+#include "common/status.h"
 #include "exec/paimon/paimon-key-value.h"
 
 namespace impala {
@@ -31,6 +32,9 @@ class PaimonMergeFunction {
   virtual void Add(const PaimonKeyValue& kv) = 0;
   /// Nullopt when the key should not emit a row (e.g. final DELETE).
   virtual std::optional<PaimonKeyValue> Result() const = 0;
+  /// Non-OK when Add() hit a fatal merge-engine condition (e.g. bare delete
+  /// under partial-update without ignore/remove-on-delete).
+  virtual Status GetError() const { return Status::OK(); }
 };
 
 } // namespace impala

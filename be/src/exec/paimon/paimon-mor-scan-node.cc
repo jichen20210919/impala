@@ -30,6 +30,7 @@
 #include "exec/paimon/paimon-columnar-run-reader.h"
 #include "exec/paimon/paimon-dedup-merge-function.h"
 #include "exec/paimon/paimon-native-util.h"
+#include "exec/paimon/paimon-partial-update-merge-function.h"
 #include "gen-cpp/PlanNodes_types.h"
 #include "gen-cpp/control_service.pb.h"
 #include "runtime/descriptors.h"
@@ -68,10 +69,11 @@ Status ValidateMergeSplit(const FbPaimonMergeSplit* split, int index) {
         "Paimon MOR merge_splits[$0] missing merge_engine", index));
   }
   string engine = ToLower(split->merge_engine()->str());
-  if (engine != "deduplicate" && engine != "aggregation") {
+  if (engine != "deduplicate" && engine != "aggregation"
+      && engine != "partial-update") {
     return Status(Substitute(
-        "Paimon NATIVE_MOR only supports merge engines 'deduplicate' and "
-        "'aggregation', got '$0'",
+        "Paimon NATIVE_MOR only supports merge engines 'deduplicate', "
+        "'aggregation', and 'partial-update', got '$0'",
         split->merge_engine()->str()));
   }
   if (split->files() == nullptr) return Status::OK();
@@ -215,23 +217,36 @@ Status PaimonMorScanNode::CreateMergeFunction(
     *out = make_unique<PaimonDedupMergeFunction>();
     return Status::OK();
   }
-  if (merge_engine_ != "aggregation") {
-    return Status(Substitute(
-        "Paimon NATIVE_MOR unsupported merge_engine '$0'", merge_engine_));
-  }
   const TPlanNode* tnode = plan_node_.tnode_;
-  unordered_map<string, string> agg_by_col;
   bool remove_on_delete = false;
+  bool ignore_delete = false;
+  unordered_map<string, string> agg_by_col;
   if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node) {
     const TPaimonMorScanNode& mor = tnode->paimon_mor_scan_node;
     if (mor.__isset.remove_record_on_delete) {
       remove_on_delete = mor.remove_record_on_delete;
     }
+    if (mor.__isset.ignore_delete) ignore_delete = mor.ignore_delete;
     if (mor.__isset.agg_columns) {
       for (const TPaimonAggColumn& col : mor.agg_columns) {
         agg_by_col[ToLower(col.column_name)] = ToLower(col.aggregate_function);
       }
     }
+  }
+  if (merge_engine_ == "partial-update") {
+    vector<const SlotDescriptor*> value_slots;
+    for (SlotDescriptor* slot : materialized_slots_) {
+      if (slot == sequence_slot_ || slot == value_kind_slot_) continue;
+      value_slots.push_back(slot);
+    }
+    *out = make_unique<PaimonPartialUpdateMergeFunction>(tuple_desc_,
+        std::move(value_slots), remove_on_delete, ignore_delete,
+        merge_varlen_pool_.get());
+    return Status::OK();
+  }
+  if (merge_engine_ != "aggregation") {
+    return Status(Substitute(
+        "Paimon NATIVE_MOR unsupported merge_engine '$0'", merge_engine_));
   }
   vector<PaimonAggColumnSpec> specs;
   for (SlotDescriptor* slot : materialized_slots_) {

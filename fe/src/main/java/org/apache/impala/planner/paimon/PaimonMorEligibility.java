@@ -34,13 +34,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Gates for Impala-native MOR (deduplicate + aggregation with a thin aggregator
- * matrix). A null return means the split set may use {@code PaimonMorScanNode}
- * under {@code PAIMON_SCAN_TYPE=NATIVE_MOR} or {@code AUTO} when HDFS-raw is
- * ineligible.
+ * Gates for Impala-native MOR (deduplicate, aggregation, and thin
+ * partial-update without sequence-group). A null return means the split set may
+ * use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR} or
+ * {@code AUTO} when HDFS-raw is ineligible.
  *
- * Physical DVs must be applied inside each ordered run before merge (see BE
- * {@code PaimonDedupMergeFunction} / {@code PaimonAggregationMergeFunction}).
+ * Physical DVs must be applied inside each ordered run before merge.
  */
 public final class PaimonMorEligibility {
   private static final String FIELD_AGG_PREFIX = "fields.";
@@ -66,6 +65,9 @@ public final class PaimonMorEligibility {
     } else if ("aggregation".equals(engine)) {
       String aggReason = ineligibleAggregationReason(table, options);
       if (aggReason != null) return aggReason;
+    } else if ("partial-update".equals(engine)) {
+      String puReason = ineligiblePartialUpdateReason(options);
+      if (puReason != null) return puReason;
     } else {
       return "merge-engine:" + engine;
     }
@@ -79,19 +81,35 @@ public final class PaimonMorEligibility {
 
     if (splits == null || splits.isEmpty()) return "no-splits";
     boolean sawNonRaw = false;
+    boolean sawAny = false;
     for (PaimonSplit paimonSplit : splits) {
       if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
       for (Split split : paimonSplit.getSplit()) {
         if (!(split instanceof DataSplit)) return "non-data-split";
         DataSplit dataSplit = (DataSplit) split;
         if (dataSplit.isStreaming()) return "streaming-split";
-        if (dataSplit.rawConvertible()) continue;
+        sawAny = true;
+        if (dataSplit.rawConvertible()) {
+          // Still gate file formats when we later allow raw agg/partial-update.
+          String fileReason = ineligibleFilesReason(dataSplit);
+          if (fileReason != null) return fileReason;
+          continue;
+        }
         sawNonRaw = true;
         String fileReason = ineligibleFilesReason(dataSplit);
         if (fileReason != null) return fileReason;
       }
     }
-    if (!sawNonRaw) return "all-raw-convertible";
+    if (!sawAny) return "no-splits";
+    if (!sawNonRaw) {
+      // Dedup raw splits belong on NATIVE_HDFS under AUTO. Aggregation /
+      // partial-update may still use NATIVE_MOR (often a single already-merged
+      // file after writer-side upsert).
+      if ("aggregation".equals(engine) || "partial-update".equals(engine)) {
+        return null;
+      }
+      return "all-raw-convertible";
+    }
     return null;
   }
 
@@ -212,6 +230,48 @@ public final class PaimonMorEligibility {
         table.options() == null ? Collections.emptyMap() : table.options();
     String v = options.get("aggregation.remove-record-on-delete");
     return v != null && Boolean.parseBoolean(v);
+  }
+
+  /**
+   * Thin partial-update: no {@code sequence-group} field options. Sequence-group
+   * retract/partial-delete stays on JNI.
+   */
+  static String ineligiblePartialUpdateReason(Map<String, String> options) {
+    for (String key : options.keySet()) {
+      if (key == null) continue;
+      String lower = key.toLowerCase(Locale.ROOT);
+      if (lower.contains("sequence-group")) {
+        return "partial-update-sequence-group";
+      }
+    }
+    String removeOnSeq =
+        options.get("partial-update.remove-record-on-sequence-group");
+    if (removeOnSeq != null && !removeOnSeq.isEmpty()) {
+      return "partial-update-sequence-group";
+    }
+    return null;
+  }
+
+  public static boolean partialUpdateRemoveRecordOnDelete(DataTable table) {
+    Map<String, String> options =
+        table.options() == null ? Collections.emptyMap() : table.options();
+    String v = options.get("partial-update.remove-record-on-delete");
+    return v != null && Boolean.parseBoolean(v);
+  }
+
+  public static boolean ignoreDelete(DataTable table) {
+    Map<String, String> options =
+        table.options() == null ? Collections.emptyMap() : table.options();
+    CoreOptions core = new CoreOptions(options);
+    if (core.ignoreDelete()) return true;
+    // Engine-scoped aliases used by some table options.
+    for (String key : new String[] {
+             "ignore-delete", "partial-update.ignore-delete",
+             "deduplicate.ignore-delete"}) {
+      String v = options.get(key);
+      if (v != null && Boolean.parseBoolean(v)) return true;
+    }
+    return false;
   }
 
   /**
