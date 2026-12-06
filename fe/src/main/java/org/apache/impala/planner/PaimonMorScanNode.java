@@ -24,10 +24,17 @@ import com.google.common.collect.Sets;
 
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
+import org.apache.impala.analysis.Path;
 import org.apache.impala.analysis.TupleDescriptor;
 import org.apache.impala.catalog.HdfsFileFormat;
+import org.apache.impala.catalog.StructField;
+import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonColumn;
+import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
+import org.apache.impala.catalog.paimon.PaimonStructField;
 import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TExplainLevel;
@@ -125,9 +132,40 @@ public class PaimonMorScanNode extends ScanNode {
   public void init(Analyzer analyzer) throws ImpalaException {
     conjuncts_ = orderConjunctsByCost(conjuncts_);
     if (!conjuncts_.isEmpty()) analyzer.materializeSlots(conjuncts_);
+    // PK Parquet files store merge metadata as physical _SEQUENCE_NUMBER /
+    // _VALUE_KIND columns; force them into the scan tuple for BE dedup.
+    materializeMorSystemSlots(analyzer);
     computeScanRangeLocations(analyzer);
     computeMemLayout(analyzer);
     computeStats(analyzer);
+  }
+
+  /**
+   * Force PK-file system columns into the scan tuple. The catalog StructType does
+   * not include them (shared across queries), so extend a TupleDescriptor-local
+   * copy before Path resolution; {@link FePaimonTable#getColumn} still supplies
+   * the Column (field id) via {@link PaimonMorSystemColumns}.
+   */
+  private void materializeMorSystemSlots(Analyzer analyzer) throws AnalysisException {
+    StructType original = desc_.getType();
+    Preconditions.checkNotNull(original);
+    List<PaimonColumn> sysCols =
+        PaimonMorSystemColumns.create(original.getFields().size());
+    StructType extended = new StructType();
+    for (StructField field : original.getFields()) {
+      extended.addField(field);
+    }
+    for (PaimonColumn sys : sysCols) {
+      extended.addField(new PaimonStructField(sys.getName(), sys.getType(),
+          sys.getComment(), sys.getFieldId(), sys.isNullable()));
+    }
+    desc_.setType(extended);
+    for (PaimonColumn sys : sysCols) {
+      Path path = new Path(desc_, Lists.newArrayList(sys.getName()));
+      Preconditions.checkState(path.resolve(),
+          "failed to resolve MOR system column %s", sys.getName());
+      analyzer.registerSlotRef(path).setIsMaterialized(true);
+    }
   }
 
   private void computeScanRangeLocations(Analyzer analyzer) {
@@ -174,13 +212,21 @@ public class PaimonMorScanNode extends ScanNode {
   protected void toThrift(TPlanNode msg) {
     msg.node_type = TPlanNodeType.PAIMON_MOR_SCAN_NODE;
     // Synthetic HdfsScanNode fields so BE can host HdfsParquetScanner.
-    msg.hdfs_scan_node = new THdfsScanNode(desc_.getId().asInt(), Sets.newHashSet());
-    msg.hdfs_scan_node.setUse_mt_scan_node(true);
-    msg.hdfs_scan_node.setIs_partition_key_scan(false);
-    msg.hdfs_scan_node.addToFile_formats(HdfsFileFormat.PARQUET.toThrift());
+    // Must use setter so TPlanNode.__isset.hdfs_scan_node is set for the BE.
+    THdfsScanNode hdfs = new THdfsScanNode(desc_.getId().asInt(), Sets.newHashSet());
+    hdfs.setUse_mt_scan_node(true);
+    hdfs.setIs_partition_key_scan(false);
+    hdfs.addToFile_formats(HdfsFileFormat.PARQUET.toThrift());
+    msg.setHdfs_scan_node(hdfs);
     TPaimonMorScanNode mor = new TPaimonMorScanNode();
     for (ByteBuffer split : mergeSplits_) {
       mor.addToMerge_splits(split.duplicate());
+    }
+    Table api = table_.getPaimonApiTable();
+    if (api.primaryKeys() != null) {
+      for (String pk : api.primaryKeys()) {
+        mor.addToPrimary_key_columns(pk.toLowerCase());
+      }
     }
     msg.setPaimon_mor_scan_node(mor);
   }

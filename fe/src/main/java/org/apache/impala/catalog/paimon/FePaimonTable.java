@@ -61,6 +61,14 @@ public interface FePaimonTable extends FeTable, FeShowFileStmtSupport {
    */
   default void enableNativeHdfsDescriptor() {}
 
+  /**
+   * Marks this table so NATIVE_MOR planning can resolve {@code _sequence_number} /
+   * {@code _value_kind} via {@link PaimonMorSystemColumns}. Must be invoked on the
+   * {@link FePaimonTable} from the TableRef so wrappers forward to the concrete
+   * catalog instance that {@code getColumn}/{@code getColumns} run on.
+   */
+  default void enableMorSystemColumns() {}
+
   default boolean hasSnapshotMetaTable() {
     Table table = getPaimonApiTable();
     return table instanceof FileStoreTable;

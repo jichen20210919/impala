@@ -29,21 +29,15 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Phase M1 gates for Impala-native MOR (dedup-only). A null return means the
- * split set may use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR}.
- * {@code AUTO} still routes eligible MOR to paimon-cpp/JNI until differential
- * harness coverage; use {@link #nativeMorPendingReason()} in AUTO logs.
+ * Gates for Impala-native MOR (dedup-only). A null return means the split set
+ * may use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR}
+ * or {@code AUTO} when HDFS-raw is ineligible.
  *
  * Physical DVs must be applied inside each ordered run before merge (see BE
  * {@code PaimonDedupMergeFunction}).
  */
 public final class PaimonMorEligibility {
-  public static final String NATIVE_MOR_PENDING = "native-mor-pending";
-
   private PaimonMorEligibility() {}
-
-  /** AUTO log reason while MOR execution still falls back to paimon-cpp/JNI. */
-  public static String nativeMorPendingReason() { return NATIVE_MOR_PENDING; }
 
   /**
    * Null when the table/splits look like dedup-only Parquet MOR candidates.

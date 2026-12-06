@@ -85,6 +85,34 @@ public class PaimonTable extends Table implements FePaimonTable {
   }
 
   @Override
+  public void enableMorSystemColumns() {
+    PaimonMorSystemColumns.enable(this);
+  }
+
+  /**
+   * When NATIVE_MOR planning is active, append PK-file system columns so the
+   * synthetic HDFS descriptor and scan tuple can materialize sequence/value_kind.
+   */
+  @Override
+  public List<Column> getColumns() {
+    List<Column> cols = super.getColumns();
+    if (!PaimonMorSystemColumns.isEnabled(this)) return cols;
+    List<Column> withSys = Lists.newArrayList(cols);
+    withSys.addAll(PaimonMorSystemColumns.create(cols.size()));
+    return withSys;
+  }
+
+  @Override
+  public Column getColumn(String name) {
+    Column col = super.getColumn(name);
+    if (col != null || !PaimonMorSystemColumns.isEnabled(this)) return col;
+    for (PaimonColumn sys : PaimonMorSystemColumns.create(super.getColumns().size())) {
+      if (sys.getName().equalsIgnoreCase(name)) return sys;
+    }
+    return null;
+  }
+
+  @Override
   public TTableDescriptor toThriftDescriptor(
       int tableId, Set<Long> referencedPartitions) {
     // NATIVE_HDFS denorms partition values per range: BE must not treat Paimon

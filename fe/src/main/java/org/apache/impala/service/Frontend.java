@@ -159,6 +159,7 @@ import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FeShowFileStmtSupport;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
+import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
@@ -2595,6 +2596,7 @@ public class Frontend {
         // Drop NATIVE_HDFS descriptor markers so catalog tables stay clean for
         // the next query on this frontend thread.
         PaimonNativeHdfsDescriptor.clear();
+        PaimonMorSystemColumns.clear();
       }
     }
 
@@ -2608,6 +2610,7 @@ public class Frontend {
         return request;
       } finally {
         PaimonNativeHdfsDescriptor.clear();
+        PaimonMorSystemColumns.clear();
       }
     }
 

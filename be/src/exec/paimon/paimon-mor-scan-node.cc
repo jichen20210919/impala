@@ -18,6 +18,7 @@
 #include "exec/paimon/paimon-mor-scan-node.h"
 
 #include <cctype>
+#include <unordered_set>
 
 #include <gutil/strings/substitute.h>
 
@@ -154,32 +155,47 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
   merge_splits_counter_ = ADD_COUNTER(runtime_profile(), "MergeSplits", TUnit::UNIT);
   merge_files_counter_ = ADD_COUNTER(runtime_profile(), "MergeFiles", TUnit::UNIT);
 
-  // Resolve PK / system slots for KeyValue conversion.
-  for (SlotDescriptor* slot : materialized_slots_) {
-    // Heuristic: non-virtual data slots that are clustering-excluded; PK columns
-    // are marked via path. For M1, treat all non-virtual materialized slots as
-    // candidate value columns; key slots come from primary-key-like cols if named.
-    (void)slot;
-  }
   for (SlotDescriptor* slot : virtual_column_slots_) {
     if (slot->virtual_column_type() == TVirtualColumnType::INPUT_FILE_NAME) continue;
     if (slot->virtual_column_type() == TVirtualColumnType::FILE_POSITION) {
       file_pos_slot_ = slot;
     }
   }
-  // Sequence / value_kind may appear as regular columns named _SEQUENCE_NUMBER /
-  // _VALUE_KIND when projected for MOR.
+  // Sequence / value_kind are physical columns on PK Parquet files (FE forces
+  // them into the scan tuple for NATIVE_MOR).
   for (SlotDescriptor* slot : materialized_slots_) {
     const string& col_name = hdfs_table_->GetColumnDesc(slot).name();
-    if (col_name == PAIMON_SEQUENCE_NUMBER_FIELD_NAME) sequence_slot_ = slot;
-    else if (col_name == "_VALUE_KIND") value_kind_slot_ = slot;
+    if (strcasecmp(col_name.c_str(), PAIMON_SEQUENCE_NUMBER_FIELD_NAME) == 0) {
+      sequence_slot_ = slot;
+    } else if (strcasecmp(col_name.c_str(), "_VALUE_KIND") == 0) {
+      value_kind_slot_ = slot;
+    }
   }
-  // Primary keys: all remaining materialized slots that are not system cols.
-  // Thin M1 matrix: use every non-system materialized slot as part of the key
-  // when no explicit PK metadata is on the descriptor (FE projects PK cols).
+  // Primary keys from FE (table.primaryKeys()). Fall back to all non-system
+  // slots only when the thrift list is absent (should not happen for M1).
+  unordered_set<string> pk_names;
+  const TPlanNode* tnode = plan_node_.tnode_;
+  if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node
+      && tnode->paimon_mor_scan_node.__isset.primary_key_columns) {
+    for (const string& pk : tnode->paimon_mor_scan_node.primary_key_columns) {
+      pk_names.insert(ToLower(pk));
+    }
+  }
   for (SlotDescriptor* slot : materialized_slots_) {
     if (slot == sequence_slot_ || slot == value_kind_slot_) continue;
-    key_slots_.push_back(slot);
+    const string& col_name = hdfs_table_->GetColumnDesc(slot).name();
+    if (!pk_names.empty()) {
+      if (pk_names.count(ToLower(col_name)) > 0) key_slots_.push_back(slot);
+    } else {
+      key_slots_.push_back(slot);
+    }
+  }
+  if (key_slots_.empty()) {
+    return Status("Paimon NATIVE_MOR requires at least one primary-key slot");
+  }
+  if (sequence_slot_ == nullptr || value_kind_slot_ == nullptr) {
+    return Status("Paimon NATIVE_MOR requires _SEQUENCE_NUMBER and _VALUE_KIND "
+        "slots in the scan tuple");
   }
   return Status::OK();
 }
@@ -299,15 +315,31 @@ Status PaimonMorScanNode::MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* t
 
 Status PaimonMorScanNode::AddDiskIoRanges(const vector<io::ScanRange*>& ranges,
     EnqueueLocation enqueue_location) {
-  bool at_front = enqueue_location == EnqueueLocation::HEAD;
-  shared_state_->EnqueueScanRange(ranges, at_front);
+  // Keep footer ranges on a per-instance deque. The shared MT scan_range_queue_
+  // is unsafe here: concurrent OpenAssignedMergeUnits across instances can steal
+  // each other's IssueInitialRanges footers, then block forever in
+  // GetNextScanRange while remaining_scan_range_submissions_ > 0.
+  if (enqueue_location == EnqueueLocation::HEAD) {
+    pending_ranges_.insert(pending_ranges_.begin(), ranges.begin(), ranges.end());
+  } else {
+    pending_ranges_.insert(pending_ranges_.end(), ranges.begin(), ranges.end());
+  }
   return Status::OK();
 }
 
 Status PaimonMorScanNode::GetNextScanRangeToRead(
     io::ScanRange** scan_range, bool* needs_buffers) {
-  RETURN_IF_ERROR(shared_state_->GetNextScanRange(runtime_state_, scan_range));
-  *needs_buffers = *scan_range != nullptr;
+  if (pending_ranges_.empty()) {
+    *scan_range = nullptr;
+    *needs_buffers = false;
+    return Status::OK();
+  }
+  *scan_range = pending_ranges_.front();
+  pending_ranges_.pop_front();
+  // Same as HdfsScanNodeMt: enqueue alone does not schedule I/O; StartScanRange
+  // registers the range with this instance's DiskIoMgr RequestContext.
+  DCHECK(reader_context() != nullptr);
+  RETURN_IF_ERROR(reader_context()->StartScanRange(*scan_range, needs_buffers));
   return Status::OK();
 }
 

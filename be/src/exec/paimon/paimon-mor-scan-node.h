@@ -79,6 +79,7 @@ class PaimonMorScanNode : public HdfsScanNodeBase {
   Status OpenAssignedMergeUnits(RuntimeState* state);
   Status MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* tuple);
 
+  /// Per-instance footer/scan ranges from IssueInitialRanges (not shared MT queue).
   std::deque<io::ScanRange*> pending_ranges_;
   std::unique_ptr<PaimonMorMerger> merger_;
   std::vector<const SlotDescriptor*> key_slots_;

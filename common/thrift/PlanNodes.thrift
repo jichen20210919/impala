@@ -560,6 +560,9 @@ struct TPaimonDeleteNode {
 // FbPaimonMergeSplit (one Paimon DataSplit). Dedup-only in M1.
 struct TPaimonMorScanNode {
   1: required list<binary> merge_splits
+  // Primary-key column names (lowercase) for KeyValue merge. Required for
+  // deduplicate; must match Paimon table.primaryKeys().
+  2: optional list<string> primary_key_columns
 }
 
 // Top-level struct for a join node. Elements that are shared between the different

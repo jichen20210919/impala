@@ -84,7 +84,7 @@ select count(*), sum(id) from functional_parquet.paimon_append_dv;
 BIGINT, BIGINT
 ====
 ---- QUERY
-# AUTO falls back for MOR (not NATIVE_HDFS); still returns live rows.
+# AUTO uses NATIVE_MOR for eligible dedup tables; returns live rows.
 SET PAIMON_SCAN_TYPE=AUTO;
 select count(*) from functional_parquet.paimon_pk_mor;
 ---- RESULTS

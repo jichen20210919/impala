@@ -95,10 +95,10 @@ class TestPaimonNativeHdfs(ImpalaTestSuite):
 
 @SkipIf.not_hdfs
 class TestPaimonDifferentialHarness(ImpalaTestSuite):
-  """Phase M0: JNI is the oracle; native modes must match results and plans.
+  """JNI is the oracle; native modes must match results and plans.
 
   Asserts EXPLAIN node names so a native-targeted case cannot silently pass via
-  JNI. MOR fixtures stay on SCAN PAIMON until Impala-native MOR is enabled.
+  JNI. Eligible MOR must plan SCAN PAIMON MOR under NATIVE_MOR and AUTO.
   """
 
   @classmethod
@@ -149,13 +149,23 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     except Exception as e:
       assert 'not-raw-convertible' in str(e)
 
-  def test_mor_auto_stays_on_paimon_scan(self, vector):
-    sql = 'select count(*) from functional_parquet.paimon_pk_mor'
+  def test_differential_mor_native_vs_jni(self, vector):
+    sql = ('select id, name, amount, part from functional_parquet.paimon_pk_mor '
+           'order by id, part')
+    jni = self._query_rows(sql, 'jni')
+    native = self._query_rows(sql, 'native_mor')
+    assert jni == native
+    explain = '\n'.join(self._explain(sql, 'native_mor'))
+    assert 'SCAN PAIMON MOR' in explain
+
+  def test_differential_mor_auto_vs_jni(self, vector):
+    sql = ('select id, name, amount, part from functional_parquet.paimon_pk_mor '
+           'order by id, part')
     jni = self._query_rows(sql, 'jni')
     auto = self._query_rows(sql, 'auto')
     assert jni == auto
     explain = '\n'.join(self._explain(sql, 'auto'))
-    assert 'SCAN PAIMON' in explain
+    assert 'SCAN PAIMON MOR' in explain
     assert 'SCAN HDFS' not in explain
 
 

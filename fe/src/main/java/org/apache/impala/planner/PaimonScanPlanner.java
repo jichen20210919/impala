@@ -84,11 +84,13 @@ public class PaimonScanPlanner {
       Preconditions.checkNotNull(mor);
       return mor;
     }
-    // AUTO prefers Impala HDFS readers when eligible; NATIVE/JNI keep paimon-cpp/JNI.
-    // Eligible MOR stays on paimon-cpp/JNI until differential harness asserts parity.
+    // AUTO: HDFS columnar when raw-eligible, else native MOR when dedup-eligible,
+    // else paimon-cpp/JNI. NATIVE/JNI keep paimon-cpp/JNI.
     if (mode == TPaimonScanTypeMode.AUTO) {
       PlanNode hdfs = tryCreateHdfsScanPlan(/* failIfIneligible */ false);
       if (hdfs != null) return hdfs;
+      PlanNode mor = tryCreateMorScanPlan(/* failIfIneligible */ false);
+      if (mor != null) return mor;
     }
     PaimonScanNode ret = new PaimonScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, aggInfo_, table_);
@@ -122,19 +124,6 @@ public class PaimonScanPlanner {
       throw new AnalysisException(
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
     }
-    // Phase M1: non-raw dedup tables are MOR candidates; AUTO keeps paimon-cpp/JNI
-    // (NATIVE_MOR plans PaimonMorScanNode for forced mode).
-    if ("not-raw-convertible".equals(reason)
-        && table_.getPaimonApiTable() instanceof DataTable) {
-      List<PaimonSplit> splits = planSplits(table_.getPaimonApiTable());
-      String morReason = PaimonMorEligibility.ineligibleReason(
-          (DataTable) table_.getPaimonApiTable(), splits);
-      if (morReason == null) {
-        LOG.info("Paimon AUTO scan of {} skips NATIVE_HDFS ({}); MOR candidate ({})",
-            table_.getFullName(), reason, PaimonMorEligibility.nativeMorPendingReason());
-        return null;
-      }
-    }
     LOG.info("Paimon AUTO scan of {} skips NATIVE_HDFS ({})",
         table_.getFullName(), reason);
     return null;
@@ -167,6 +156,8 @@ public class PaimonScanPlanner {
     Preconditions.checkNotNull(splits);
     // Synthetic HdfsTable so BE Parquet scanners resolve physical field IDs.
     table_.enableNativeHdfsDescriptor();
+    // Expose _sequence_number / _value_kind on the concrete catalog table.
+    table_.enableMorSystemColumns();
     PaimonMorScanNode scan = new PaimonMorScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, table_, splits);
     scan.init(analyzer_);
