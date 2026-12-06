@@ -94,6 +94,72 @@ class TestPaimonNativeHdfs(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonDifferentialHarness(ImpalaTestSuite):
+  """Phase M0: JNI is the oracle; native modes must match results and plans.
+
+  Asserts EXPLAIN node names so a native-targeted case cannot silently pass via
+  JNI. MOR fixtures stay on SCAN PAIMON until Impala-native MOR is enabled.
+  """
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonDifferentialHarness, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def _query_rows(self, sql, scan_type):
+    opts = {'paimon_scan_type': scan_type}
+    result = self.execute_query(sql, opts)
+    return sorted(result.data)
+
+  def _explain(self, sql, scan_type):
+    opts = {'paimon_scan_type': scan_type}
+    return self.execute_query_expect_success(
+        self.client, 'explain ' + sql, opts).data
+
+  def test_differential_raw_hdfs_vs_jni(self, vector):
+    sql = ('select count(*), sum(cast(userid as bigint)) '
+           'from functional_parquet.paimon_partitioned')
+    jni = self._query_rows(sql, 'jni')
+    hdfs = self._query_rows(sql, 'native_hdfs')
+    assert jni == hdfs
+    explain = '\n'.join(self._explain(sql, 'native_hdfs'))
+    assert 'SCAN HDFS' in explain
+    assert 'SCAN PAIMON' not in explain
+
+  def test_differential_dv_hdfs_vs_jni(self, vector):
+    sql = 'select count(*), sum(id) from functional_parquet.paimon_append_dv'
+    jni = self._query_rows(sql, 'jni')
+    hdfs = self._query_rows(sql, 'native_hdfs')
+    assert jni == hdfs
+    explain = '\n'.join(self._explain(sql, 'native_hdfs'))
+    assert 'SCAN HDFS' in explain
+    assert 'PAIMON DELETE' in explain
+
+  def test_native_hdfs_required_rejects_mor(self, vector):
+    """Native-required: MOR must fail closed, not fall back."""
+    sql = 'select count(*) from functional_parquet.paimon_pk_mor'
+    try:
+      self.execute_query(sql, {'paimon_scan_type': 'native_hdfs'})
+      assert False, 'expected AnalysisException for MOR under NATIVE_HDFS'
+    except Exception as e:
+      assert 'not-raw-convertible' in str(e)
+
+  def test_mor_auto_stays_on_paimon_scan(self, vector):
+    sql = 'select count(*) from functional_parquet.paimon_pk_mor'
+    jni = self._query_rows(sql, 'jni')
+    auto = self._query_rows(sql, 'auto')
+    assert jni == auto
+    explain = '\n'.join(self._explain(sql, 'auto'))
+    assert 'SCAN PAIMON' in explain
+    assert 'SCAN HDFS' not in explain
+
+
+@SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):
   """Reads paimon tables with both the native paimon-cpp scanner and the JNI scanner."""
 
