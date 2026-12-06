@@ -49,6 +49,7 @@
 #include "exec/kudu/kudu-util.h"
 #include "exec/nested-loop-join-node.h"
 #include "exec/paimon/paimon-delete-node.h"
+#include "exec/paimon/paimon-mor-scan-node.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/partial-sort-node.h"
 #include "exec/partitioned-hash-join-node.h"
@@ -257,6 +258,9 @@ Status PlanNode::CreatePlanNode(
       break;
     case TPlanNodeType::PAIMON_SCAN_NODE:
       *node = pool->Add(new PaimonScanPlanNode());
+      break;
+    case TPlanNodeType::PAIMON_MOR_SCAN_NODE:
+      *node = pool->Add(new PaimonMorScanPlanNode());
       break;
     case TPlanNodeType::PAIMON_DELETE_NODE:
       *node = pool->Add(new PaimonDeletePlanNode());
@@ -467,6 +471,7 @@ void ExecNode::CollectScanNodes(vector<ExecNode*>* nodes) {
   CollectNodes(TPlanNodeType::HBASE_SCAN_NODE, nodes);
   CollectNodes(TPlanNodeType::KUDU_SCAN_NODE, nodes);
   CollectNodes(TPlanNodeType::PAIMON_SCAN_NODE, nodes);
+  CollectNodes(TPlanNodeType::PAIMON_MOR_SCAN_NODE, nodes);
 }
 
 Status ExecNode::ExecDebugActionImpl(TExecNodePhase::type phase, RuntimeState* state) {

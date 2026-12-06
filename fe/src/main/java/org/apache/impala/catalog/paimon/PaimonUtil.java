@@ -50,6 +50,8 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.PrintUtils;
 import org.apache.impala.compat.MetastoreShim;
 import org.apache.impala.fb.FbPaimonDeletionVector;
+import org.apache.impala.fb.FbPaimonMergeFile;
+import org.apache.impala.fb.FbPaimonMergeSplit;
 import org.apache.impala.fb.FbPaimonPartitionValue;
 import org.apache.impala.fb.FbPaimonSplitMetadata;
 import org.apache.impala.fb.FbSplitFileMetadata;
@@ -100,6 +102,7 @@ import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.FileStoreTableFactory;
 import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.io.DataFileMeta;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.DeletionFile;
 import org.apache.paimon.table.source.RawFile;
@@ -1194,6 +1197,98 @@ public class PaimonUtil {
     FbSplitFileMetadata.startFbSplitFileMetadata(fbb);
     FbSplitFileMetadata.addPaimonMetadata(fbb, paimonOffset);
     fbb.finish(FbSplitFileMetadata.endFbSplitFileMetadata(fbb));
+    ByteBuffer bb = fbb.dataBuffer().slice();
+    ByteBuffer copy = ByteBuffer.allocate(bb.capacity());
+    copy.put(bb);
+    return copy.flip();
+  }
+
+  /**
+   * FlatBuffer {@link FbPaimonMergeSplit} for one non-raw {@link DataSplit}.
+   * Preserves file grouping and optional per-file deletion vectors for
+   * DV-before-merge. Dedup-only merge engine string for Phase M1.
+   */
+  public static ByteBuffer createFbPaimonMergeSplit(
+      Table table, DataSplit dataSplit, long splitId) {
+    Preconditions.checkNotNull(table);
+    Preconditions.checkNotNull(dataSplit);
+    FlatBufferBuilder fbb = new FlatBufferBuilder();
+    List<DataFileMeta> files =
+        dataSplit.dataFiles() == null ? Lists.newArrayList() : dataSplit.dataFiles();
+    List<DeletionFile> dels = dataSplit.deletionFiles().orElse(null);
+    int[] fileOffsets = new int[files.size()];
+    for (int i = 0; i < files.size(); ++i) {
+      DataFileMeta meta = files.get(i);
+      String path = meta.fileName();
+      if (dataSplit.bucketPath() != null) {
+        path = dataSplit.bucketPath() + "/" + meta.fileName();
+      }
+      int pathOff = fbb.createString(path);
+      String format = meta.fileFormat() == null ? "parquet" : meta.fileFormat();
+      int formatOff = fbb.createString(format.toLowerCase());
+      int dvOff = 0;
+      if (dels != null && i < dels.size() && dels.get(i) != null) {
+        DeletionFile del = dels.get(i);
+        long card = del.cardinality() == null ? 0L : del.cardinality();
+        int dvPath = fbb.createString(del.path());
+        dvOff = FbPaimonDeletionVector.createFbPaimonDeletionVector(
+            fbb, dvPath, del.offset(), del.length(), card);
+      }
+      FbPaimonMergeFile.startFbPaimonMergeFile(fbb);
+      FbPaimonMergeFile.addPath(fbb, pathOff);
+      FbPaimonMergeFile.addOffset(fbb, 0L);
+      FbPaimonMergeFile.addLength(fbb, meta.fileSize());
+      FbPaimonMergeFile.addFileSize(fbb, meta.fileSize());
+      FbPaimonMergeFile.addFileFormat(fbb, formatOff);
+      FbPaimonMergeFile.addSchemaId(fbb, (int) meta.schemaId());
+      FbPaimonMergeFile.addLevel(fbb, meta.level());
+      FbPaimonMergeFile.addFileIndex(fbb, i);
+      if (dvOff != 0) FbPaimonMergeFile.addDeletionVector(fbb, dvOff);
+      fileOffsets[i] = FbPaimonMergeFile.endFbPaimonMergeFile(fbb);
+    }
+    int filesVec = FbPaimonMergeSplit.createFilesVector(fbb, fileOffsets);
+
+    // Partition values (same encoding as NATIVE_HDFS split metadata).
+    int partVec = 0;
+    List<String> partKeys = table.partitionKeys();
+    if (partKeys != null && !partKeys.isEmpty()) {
+      Options options = Options.fromMap(table.options());
+      InternalRowPartitionComputer computer = new InternalRowPartitionComputer(
+          options.get(PARTITION_DEFAULT_NAME), table.rowType(),
+          partKeys.toArray(new String[0]), options.get(PARTITION_GENERATE_LEGACY_NAME));
+      java.util.LinkedHashMap<String, String> partMap =
+          computer.generatePartValues(dataSplit.partition());
+      int[] valueOffsets = new int[partKeys.size()];
+      for (int i = 0; i < partKeys.size(); ++i) {
+        String key = partKeys.get(i);
+        int fieldId = table.rowType().getField(key).id();
+        String lit = partMap.get(key);
+        boolean isNull = lit == null
+            || lit.equals(options.get(PARTITION_DEFAULT_NAME));
+        int valueVec = 0;
+        if (!isNull) {
+          byte[] bytes = lit.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+          valueVec = FbPaimonPartitionValue.createValueVector(fbb, bytes);
+        }
+        valueOffsets[i] = FbPaimonPartitionValue.createFbPaimonPartitionValue(
+            fbb, fieldId, valueVec, isNull);
+      }
+      partVec = FbPaimonMergeSplit.createPartitionValuesVector(fbb, valueOffsets);
+    }
+
+    String engine = "deduplicate";
+    if (table.options() != null) {
+      String opt = table.options().get(CoreOptions.MERGE_ENGINE.key());
+      if (opt != null && !opt.isEmpty()) engine = opt.toLowerCase();
+    }
+    int engineOff = fbb.createString(engine);
+    FbPaimonMergeSplit.startFbPaimonMergeSplit(fbb);
+    FbPaimonMergeSplit.addSplitId(fbb, splitId);
+    FbPaimonMergeSplit.addBucket(fbb, dataSplit.bucket());
+    FbPaimonMergeSplit.addMergeEngine(fbb, engineOff);
+    if (partVec != 0) FbPaimonMergeSplit.addPartitionValues(fbb, partVec);
+    FbPaimonMergeSplit.addFiles(fbb, filesVec);
+    fbb.finish(FbPaimonMergeSplit.endFbPaimonMergeSplit(fbb));
     ByteBuffer bb = fbb.dataBuffer().slice();
     ByteBuffer copy = ByteBuffer.allocate(bb.capacity());
     copy.put(bb);

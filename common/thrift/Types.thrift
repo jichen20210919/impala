@@ -165,12 +165,14 @@ enum TPrefetchMode {
 enum TPaimonScanTypeMode {
   // Force the JNI reader.
   JNI = 0
-  // Automatic selection: paimon-cpp when PaimonScanRouter allows, else JNI.
+  // Automatic selection: prefer NATIVE_HDFS when eligible, else paimon-cpp/JNI.
   AUTO = 1
   // Force the native paimon-cpp reader.
   NATIVE = 2
   // Force Impala HdfsScanNode columnar readers (Parquet/ORC). Distinct from NATIVE.
   NATIVE_HDFS = 3
+  // Force Impala-native MOR (dedup). Fails closed when ineligible or unimplemented.
+  NATIVE_MOR = 4
 }
 
 // Query option controlling which Paimon writer Impala selects for INSERT.

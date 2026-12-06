@@ -67,6 +67,9 @@ enum TPlanNodeType {
   // Filters rows removed by a Paimon deletion vector. One child: the data scan.
   // v1 does not read a position-delete file. Not an Iceberg delete.
   PAIMON_DELETE_NODE = 28
+  // Impala-native Paimon primary-key merge-on-read (dedup). One merge unit per
+  // non-raw DataSplit; runs are ordered KeyValue streams, not independent HDFS files.
+  PAIMON_MOR_SCAN_NODE = 29
 }
 
 // phases of an execution node
@@ -553,6 +556,12 @@ struct TPaimonDeleteNode {
   1: optional bool clear_file_path_slot
 }
 
+// Impala-native Paimon MOR scan. Each element of merge_splits is a FlatBuffer
+// FbPaimonMergeSplit (one Paimon DataSplit). Dedup-only in M1.
+struct TPaimonMorScanNode {
+  1: required list<binary> merge_splits
+}
+
 // Top-level struct for a join node. Elements that are shared between the different
 // join implementations are top-level variables and elements that are specific to a
 // join implementation live in a specialized struct.
@@ -961,6 +970,9 @@ struct TPlanNode {
 
   // Paimon deletion-vector filter. Not an Iceberg delete node.
   38: optional TPaimonDeleteNode paimon_delete_node
+
+  // Impala-native Paimon MOR (dedup) scan.
+  39: optional TPaimonMorScanNode paimon_mor_scan_node
 }
 
 // A flattened representation of a tree of PlanNodes, obtained by depth-first

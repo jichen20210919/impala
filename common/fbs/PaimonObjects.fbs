@@ -38,3 +38,28 @@ table FbPaimonPartitionValue {
 table FbPaimonSplitMetadata {
   partition_values: [FbPaimonPartitionValue];
 }
+
+// One ordered run/file inside a non-raw Paimon DataSplit (Phase M1 MOR).
+table FbPaimonMergeFile {
+  path: string;
+  offset: long = 0;
+  length: long = -1;
+  file_size: long = -1;
+  // "parquet" or "orc" (lowercase).
+  file_format: string;
+  schema_id: int = -1;
+  level: int = -1;
+  file_index: int = -1;
+  // Optional DV for this data file; applied inside the run before merge.
+  deletion_vector: FbPaimonDeletionVector;
+}
+
+// One Paimon DataSplit preserved as a single merge unit (do not flatten files).
+table FbPaimonMergeSplit {
+  split_id: long;
+  bucket: int = -1;
+  // "deduplicate" for M1; other engines stay on JNI.
+  merge_engine: string;
+  partition_values: [FbPaimonPartitionValue];
+  files: [FbPaimonMergeFile];
+}

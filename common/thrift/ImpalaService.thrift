@@ -1132,9 +1132,10 @@ enum TImpalaQueryOptions {
   // every grouping set.
   CHAIN_GROUPING_SETS_PREAGG = 209
 
-  // Selects the Paimon reader: JNI, AUTO (default), NATIVE (paimon-cpp), or
-  // NATIVE_HDFS (Impala HdfsScanNode Parquet/ORC). AUTO uses paimon-cpp when
-  // PaimonScanRouter allows, else JNI. Case-insensitive.
+  // Selects the Paimon reader: JNI, AUTO (default), NATIVE (paimon-cpp),
+  // NATIVE_HDFS (Impala HdfsScanNode Parquet/ORC), or NATIVE_MOR (Impala-native
+  // dedup merge-on-read). AUTO prefers NATIVE_HDFS when eligible, else
+  // paimon-cpp/JNI. NATIVE_MOR fails closed when ineligible. Case-insensitive.
   PAIMON_SCAN_TYPE = 210
 
   // Disables count(*) optimization for native Paimon scans. When false (default),

@@ -47,7 +47,8 @@ import java.util.stream.Collectors;
 /**
  * ScanNode factory for Paimon. Builds {@link PaimonHdfsScanNode} when
  * {@code PAIMON_SCAN_TYPE=NATIVE_HDFS}, or under {@code AUTO} when HDFS-eligible;
- * otherwise {@link PaimonScanNode} (paimon-cpp / JNI via {@code PaimonScanRouter}).
+ * {@link PaimonMorScanNode} when {@code NATIVE_MOR} and eligible; otherwise
+ * {@link PaimonScanNode} (paimon-cpp / JNI via {@code PaimonScanRouter}).
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -78,7 +79,13 @@ public class PaimonScanPlanner {
       Preconditions.checkNotNull(hdfs);
       return hdfs;
     }
+    if (mode == TPaimonScanTypeMode.NATIVE_MOR) {
+      PlanNode mor = tryCreateMorScanPlan(/* failIfIneligible */ true);
+      Preconditions.checkNotNull(mor);
+      return mor;
+    }
     // AUTO prefers Impala HDFS readers when eligible; NATIVE/JNI keep paimon-cpp/JNI.
+    // Eligible MOR stays on paimon-cpp/JNI until Parquet run readers land.
     if (mode == TPaimonScanTypeMode.AUTO) {
       PlanNode hdfs = tryCreateHdfsScanPlan(/* failIfIneligible */ false);
       if (hdfs != null) return hdfs;
@@ -115,8 +122,8 @@ public class PaimonScanPlanner {
       throw new AnalysisException(
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
     }
-    // Phase M1: non-raw dedup tables are MOR candidates; Impala-native merge is
-    // not wired yet, so AUTO keeps paimon-cpp/JNI with an explicit pending reason.
+    // Phase M1: non-raw dedup tables are MOR candidates; AUTO keeps paimon-cpp/JNI
+    // until Parquet run readers land (NATIVE_MOR plans PaimonMorScanNode).
     if ("not-raw-convertible".equals(reason)
         && table_.getPaimonApiTable() instanceof DataTable) {
       List<PaimonSplit> splits = planSplits(table_.getPaimonApiTable());
@@ -133,7 +140,40 @@ public class PaimonScanPlanner {
     return null;
   }
 
-  /** Table shapes that can never use NATIVE_HDFS, independent of splits. */
+  /**
+   * Builds {@link PaimonMorScanNode} for dedup-only non-raw splits. Returns null when
+   * ineligible and {@code failIfIneligible} is false; throws when force mode fails.
+   */
+  private PlanNode tryCreateMorScanPlan(boolean failIfIneligible)
+      throws ImpalaException {
+    String reason = hardIneligibleReason();
+    List<PaimonSplit> splits = null;
+    if (reason == null) {
+      Table apiTable = table_.getPaimonApiTable();
+      if (!(apiTable instanceof DataTable)) {
+        reason = "not a DataTable";
+      } else {
+        splits = planSplits(apiTable);
+        reason = PaimonMorEligibility.ineligibleReason((DataTable) apiTable, splits);
+      }
+    }
+    if (reason != null) {
+      if (failIfIneligible) {
+        throw new AnalysisException(
+            "PAIMON_SCAN_TYPE=NATIVE_MOR is not eligible: " + reason);
+      }
+      return null;
+    }
+    Preconditions.checkNotNull(splits);
+    PaimonMorScanNode scan = new PaimonMorScanNode(
+        ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, table_, splits);
+    scan.init(analyzer_);
+    LOG.info("Paimon scan of {} uses Impala-native MOR (deduplicate)",
+        table_.getFullName());
+    return scan;
+  }
+
+  /** Table shapes that can never use NATIVE_HDFS / NATIVE_MOR, independent of splits. */
   private String hardIneligibleReason() {
     if (table_ instanceof PaimonSearchTable) return "search table";
     if (table_ instanceof FePaimonIncrementalSupport) return "incremental read";

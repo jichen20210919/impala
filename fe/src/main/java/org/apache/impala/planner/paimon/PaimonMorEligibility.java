@@ -30,9 +30,9 @@ import java.util.Map;
 
 /**
  * Phase M1 gates for Impala-native MOR (dedup-only). A null return means the
- * split set is a candidate for native dedup MOR once run readers are wired.
- * Until {@code PaimonMorScanNode} executes merges, callers must still route to
- * paimon-cpp/JNI; use {@link #nativeMorPendingReason()} in EXPLAIN / logs.
+ * split set may use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR}.
+ * {@code AUTO} still routes eligible MOR to paimon-cpp/JNI until Parquet run
+ * readers land; use {@link #nativeMorPendingReason()} in AUTO logs.
  *
  * Physical DVs must be applied inside each ordered run before merge (see BE
  * {@code PaimonDedupMergeFunction}).
@@ -42,7 +42,7 @@ public final class PaimonMorEligibility {
 
   private PaimonMorEligibility() {}
 
-  /** Reason shown while BE merge is unit-tested but FE/BE scan path is unfinished. */
+  /** AUTO log reason while MOR execution still falls back to paimon-cpp/JNI. */
   public static String nativeMorPendingReason() { return NATIVE_MOR_PENDING; }
 
   /**
