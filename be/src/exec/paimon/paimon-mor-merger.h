@@ -34,6 +34,10 @@ class RuntimeState;
 /// Streaming k-way merge over opened PaimonRunReaders. Dedup or aggregation
 /// behavior is supplied via {@link PaimonMergeFunction}. Callers Open()
 /// readers first; DV filtering happens inside each reader.
+///
+/// M4: a single-run merge unit bypasses the priority queue and streams
+/// same-key groups through the merge function. Multi-run GetNext moves
+/// HeapEntry payloads out of the queue instead of copying them.
 class PaimonMorMerger {
  public:
   /// Defaults to deduplicate when merge_fn is null.
@@ -44,6 +48,9 @@ class PaimonMorMerger {
   /// Returns the next surviving KeyValue after merge. Sets *eos when done.
   Status GetNext(PaimonKeyValue* out, bool* eos);
   void Close(RuntimeState* state);
+
+  /// True when Init() selected the single-run fast path (no priority queue).
+  bool single_run() const { return single_run_; }
 
  private:
   struct HeapEntry {
@@ -60,6 +67,10 @@ class PaimonMorMerger {
 
   Status Refill(size_t reader_idx);
   Status AdvanceHeap(size_t reader_idx);
+  /// Ensures batches_[idx] has a current row, or marks the reader eos.
+  Status EnsureCurrent(size_t reader_idx);
+  Status GetNextSingleRun(PaimonKeyValue* out, bool* eos);
+  Status GetNextMultiRun(PaimonKeyValue* out, bool* eos);
 
   std::vector<std::unique_ptr<PaimonRunReader>> readers_;
   std::vector<PaimonKeyValueBatch> batches_;
@@ -69,6 +80,7 @@ class PaimonMorMerger {
   std::unique_ptr<PaimonMergeFunction> merge_fn_;
   PaimonKeyComparator cmp_;
   bool inited_ = false;
+  bool single_run_ = false;
 };
 
 } // namespace impala

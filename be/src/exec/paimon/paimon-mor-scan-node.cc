@@ -164,6 +164,8 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
       scan_range_params_ == nullptr || scan_range_params_->empty();
   merge_splits_counter_ = ADD_COUNTER(runtime_profile(), "MergeSplits", TUnit::UNIT);
   merge_files_counter_ = ADD_COUNTER(runtime_profile(), "MergeFiles", TUnit::UNIT);
+  single_run_counter_ =
+      ADD_COUNTER(runtime_profile(), "MergeSingleRunFastPath", TUnit::UNIT);
 
   for (SlotDescriptor* slot : virtual_column_slots_) {
     if (slot->virtual_column_type() == TVirtualColumnType::INPUT_FILE_NAME) continue;
@@ -396,6 +398,7 @@ Status PaimonMorScanNode::OpenAssignedMergeUnits(RuntimeState* state) {
     merger_ = make_unique<PaimonMorMerger>(std::move(merge_fn));
     RETURN_IF_ERROR(merger_->Init({}));
   }
+  COUNTER_SET(single_run_counter_, merger_->single_run() ? 1 : 0);
   return Status::OK();
 }
 

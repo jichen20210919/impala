@@ -23,6 +23,20 @@
 
 namespace impala {
 
+namespace {
+
+/// priority_queue::top() is const; move the payload then pop.
+template <typename T, typename Container, typename Compare>
+T MovePriorityQueueTop(std::priority_queue<T, Container, Compare>* q) {
+  DCHECK(q != nullptr);
+  DCHECK(!q->empty());
+  T out = std::move(const_cast<T&>(q->top()));
+  q->pop();
+  return out;
+}
+
+} // namespace
+
 PaimonMorMerger::PaimonMorMerger(unique_ptr<PaimonMergeFunction> merge_fn)
   : merge_fn_(merge_fn != nullptr ? std::move(merge_fn) :
                 make_unique<PaimonDedupMergeFunction>()) {}
@@ -32,8 +46,11 @@ Status PaimonMorMerger::Init(std::vector<std::unique_ptr<PaimonRunReader>> reade
   batches_.resize(readers_.size());
   batch_pos_.assign(readers_.size(), 0);
   reader_eos_.assign(readers_.size(), false);
-  for (size_t i = 0; i < readers_.size(); ++i) {
-    RETURN_IF_ERROR(AdvanceHeap(i));
+  single_run_ = readers_.size() <= 1;
+  if (!single_run_) {
+    for (size_t i = 0; i < readers_.size(); ++i) {
+      RETURN_IF_ERROR(AdvanceHeap(i));
+    }
   }
   inited_ = true;
   return Status::OK();
@@ -53,6 +70,19 @@ Status PaimonMorMerger::Refill(size_t reader_idx) {
     reader_eos_[reader_idx] = false;
   }
   // When eos with rows, next Refill after drain will get empty+eos.
+  return Status::OK();
+}
+
+Status PaimonMorMerger::EnsureCurrent(size_t reader_idx) {
+  DCHECK_LT(reader_idx, readers_.size());
+  while (batch_pos_[reader_idx] >= batches_[reader_idx].rows.size()) {
+    if (reader_eos_[reader_idx]) return Status::OK();
+    RETURN_IF_ERROR(Refill(reader_idx));
+    if (batches_[reader_idx].rows.empty()) {
+      reader_eos_[reader_idx] = true;
+      return Status::OK();
+    }
+  }
   return Status::OK();
 }
 
@@ -91,21 +121,60 @@ Status PaimonMorMerger::GetNext(PaimonKeyValue* out, bool* eos) {
   DCHECK(inited_);
   DCHECK(out != nullptr);
   DCHECK(eos != nullptr);
+  if (single_run_) return GetNextSingleRun(out, eos);
+  return GetNextMultiRun(out, eos);
+}
+
+Status PaimonMorMerger::GetNextSingleRun(PaimonKeyValue* out, bool* eos) {
+  *eos = false;
+  if (readers_.empty()) {
+    *eos = true;
+    return Status::OK();
+  }
+  constexpr size_t kIdx = 0;
+  while (true) {
+    RETURN_IF_ERROR(EnsureCurrent(kIdx));
+    if (batch_pos_[kIdx] >= batches_[kIdx].rows.size()) {
+      *eos = true;
+      return Status::OK();
+    }
+    // Take ownership of the first row of this key group.
+    PaimonKeyValue first =
+        std::move(batches_[kIdx].rows[batch_pos_[kIdx]++]);
+    merge_fn_->Reset();
+    merge_fn_->Add(first);
+
+    while (true) {
+      RETURN_IF_ERROR(EnsureCurrent(kIdx));
+      if (batch_pos_[kIdx] >= batches_[kIdx].rows.size()) break;
+      PaimonKeyValue& peek = batches_[kIdx].rows[batch_pos_[kIdx]];
+      if (cmp_.CompareKeys(peek, first) != 0) break;
+      PaimonKeyValue same = std::move(batches_[kIdx].rows[batch_pos_[kIdx]++]);
+      merge_fn_->Add(same);
+    }
+
+    auto result = merge_fn_->Result();
+    RETURN_IF_ERROR(merge_fn_->GetError());
+    if (!result.has_value()) continue; // Logical delete — next key.
+    *out = std::move(*result);
+    return Status::OK();
+  }
+}
+
+Status PaimonMorMerger::GetNextMultiRun(PaimonKeyValue* out, bool* eos) {
   *eos = false;
   while (true) {
     if (heap_.empty()) {
       *eos = true;
       return Status::OK();
     }
-    HeapEntry top = heap_.top();
-    heap_.pop();
+    HeapEntry top = MovePriorityQueueTop(&heap_);
     merge_fn_->Reset();
     merge_fn_->Add(top.kv);
     RETURN_IF_ERROR(AdvanceHeap(top.reader_idx));
 
     while (!heap_.empty() && cmp_.CompareKeys(heap_.top().kv, top.kv) == 0) {
-      HeapEntry same = heap_.top();
-      heap_.pop();
+      HeapEntry same = MovePriorityQueueTop(&heap_);
       merge_fn_->Add(same.kv);
       RETURN_IF_ERROR(AdvanceHeap(same.reader_idx));
     }

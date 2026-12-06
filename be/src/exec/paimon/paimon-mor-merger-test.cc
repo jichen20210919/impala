@@ -107,6 +107,7 @@ TEST(PaimonMorMergerTest, StreamingDedupAcrossRuns) {
 
   PaimonMorMerger merger;
   ASSERT_OK(merger.Init(std::move(readers)));
+  EXPECT_FALSE(merger.single_run());
 
   vector<PaimonKeyValue> out;
   while (true) {
@@ -121,6 +122,45 @@ TEST(PaimonMorMergerTest, StreamingDedupAcrossRuns) {
   EXPECT_EQ(out[0].value, "new2");
   EXPECT_EQ(out[1].key, "3");
   EXPECT_EQ(out[1].value, "v3");
+  merger.Close(nullptr);
+}
+
+TEST(PaimonMorMergerTest, SingleRunFastPathDedups) {
+  vector<unique_ptr<PaimonRunReader>> readers;
+  readers.push_back(MakeReader({
+      Kv("1", 1, PAIMON_KIND_INSERT, "old", 0),
+      Kv("1", 5, PAIMON_KIND_UPDATE_AFTER, "new", 1),
+      Kv("2", 1, PAIMON_KIND_INSERT, "v2", 2),
+      Kv("2", 2, PAIMON_KIND_DELETE, "", 3),
+  }));
+  for (auto& r : readers) ASSERT_OK(r->Open(nullptr));
+
+  PaimonMorMerger merger;
+  ASSERT_OK(merger.Init(std::move(readers)));
+  EXPECT_TRUE(merger.single_run());
+
+  vector<PaimonKeyValue> out;
+  while (true) {
+    PaimonKeyValue kv;
+    bool eos = false;
+    ASSERT_OK(merger.GetNext(&kv, &eos));
+    if (eos) break;
+    out.push_back(std::move(kv));
+  }
+  ASSERT_EQ(out.size(), 1);
+  EXPECT_EQ(out[0].key, "1");
+  EXPECT_EQ(out[0].value, "new");
+  merger.Close(nullptr);
+}
+
+TEST(PaimonMorMergerTest, EmptyReadersIsSingleRunEos) {
+  PaimonMorMerger merger;
+  ASSERT_OK(merger.Init({}));
+  EXPECT_TRUE(merger.single_run());
+  PaimonKeyValue kv;
+  bool eos = false;
+  ASSERT_OK(merger.GetNext(&kv, &eos));
+  EXPECT_TRUE(eos);
   merger.Close(nullptr);
 }
 
