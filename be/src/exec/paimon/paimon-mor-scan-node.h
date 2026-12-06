@@ -36,6 +36,9 @@ class PaimonMorScanPlanNode : public HdfsScanPlanNode {
  public:
   Status Init(const TPlanNode& tnode, FragmentState* state) override;
   Status CreateExecNode(RuntimeState* state, ExecNode** node) const override;
+  /// Skip HdfsColumnarScanner codegen so residual predicates are not baked into
+  /// ordered-run ProcessScratchBatch (must evaluate only after merge).
+  void Codegen(FragmentState* state) override;
   ~PaimonMorScanPlanNode() override {}
 };
 

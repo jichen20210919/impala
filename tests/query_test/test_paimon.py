@@ -199,6 +199,39 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     explain = '\n'.join(self._explain(sql, 'native_mor'))
     assert 'SCAN PAIMON MOR' in explain
 
+  def test_differential_mor_value_predicate_after_merge(self, vector):
+    """Value predicates must apply after merge, not inside overlapping runs.
+
+    Uses partial-update so Impala-written upserts stay NATIVE_MOR-eligible even
+    when splits are raw-convertible (dedup would reject all-raw).
+    """
+    tbl = 'functional_parquet.paimon_mor_pred_diff'
+    self.execute_query('drop table if exists %s purge' % tbl)
+    self.execute_query(
+        "create table %s (id int, amount bigint, primary key(id)) "
+        "stored as paimon tblproperties ('bucket'='1', "
+        "'merge-engine'='partial-update')" % tbl)
+    self.execute_query("insert into %s values (1, 10)" % tbl)
+    self.execute_query("insert into %s values (1, 20)" % tbl)
+    try:
+      # Stale amount=10 must not survive once merged to 20.
+      sql = ('select id, amount from %s where amount = 10 order by id' % tbl)
+      jni = self._query_rows(sql, 'jni')
+      native = self._query_rows(sql, 'native_mor')
+      assert jni == native
+      assert jni == []
+      explain = '\n'.join(self._explain(sql, 'native_mor'))
+      assert 'SCAN PAIMON MOR' in explain
+      assert 'predicates (after merge):' in explain
+      # Narrow projection: PK forced for merge even when not selected.
+      sql2 = ('select amount from %s order by amount' % tbl)
+      jni2 = self._query_rows(sql2, 'jni')
+      native2 = self._query_rows(sql2, 'native_mor')
+      assert jni2 == native2
+      assert native2 == ['20']
+    finally:
+      self.execute_query('drop table if exists %s purge' % tbl)
+
   def test_differential_mor_aggregation_vs_jni(self, vector):
     """Aggregation merge-engine (sum BIGINT) parity vs JNI."""
     sql = ('select id, amount from functional_parquet.paimon_aggregation_pk '

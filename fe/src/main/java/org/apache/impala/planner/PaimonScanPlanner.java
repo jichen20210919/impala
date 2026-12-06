@@ -161,7 +161,7 @@ public class PaimonScanPlanner {
     // Expose _sequence_number / _value_kind on the concrete catalog table.
     table_.enableMorSystemColumns();
     PaimonMorScanNode scan = new PaimonMorScanNode(
-        ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, table_, splits);
+        ctx_.getNextNodeId(), tblRef_, conjuncts_, table_, splits);
     scan.init(analyzer_);
     LOG.info("Paimon scan of {} uses Impala-native MOR", table_.getFullName());
     return scan;

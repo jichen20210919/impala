@@ -121,7 +121,7 @@ PLAN-ROOT SINK
 00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
    merge units: 3
    merge engine: deduplicate
-   row-size=0B cardinality=unavailable
+   row-size=17B cardinality=unavailable
 ====
 # NATIVE_MOR plans SCAN PAIMON MOR for eligible dedup tables.
 select * from functional_parquet.paimon_pk_mor;
@@ -133,7 +133,7 @@ PLAN-ROOT SINK
 00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
    merge units: 3
    merge engine: deduplicate
-   row-size=28B cardinality=unavailable
+   row-size=37B cardinality=unavailable
 ====
 # AUTO select * also uses SCAN PAIMON MOR (same as NATIVE_MOR).
 select * from functional_parquet.paimon_pk_mor;
@@ -145,7 +145,7 @@ PLAN-ROOT SINK
 00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
    merge units: 3
    merge engine: deduplicate
-   row-size=28B cardinality=unavailable
+   row-size=37B cardinality=unavailable
 ====
 # NATIVE_MOR plans SCAN PAIMON MOR for eligible ORC dedup tables.
 select * from functional_parquet.paimon_compat_w210_t3_pk_mor_orc;

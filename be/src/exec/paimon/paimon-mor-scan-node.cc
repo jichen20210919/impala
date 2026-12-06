@@ -151,6 +151,16 @@ Status PaimonMorScanPlanNode::CreateExecNode(
   return Status::OK();
 }
 
+void PaimonMorScanPlanNode::Codegen(FragmentState* state) {
+  DCHECK(state->ShouldCodegen());
+  // Codegen EvalConjuncts for the post-merge GetNext path only. Do not invoke
+  // HdfsScanPlanNode::Codegen — that embeds ScanNode conjuncts into Parquet/ORC
+  // ProcessScratchBatch and would filter overlapping versions before merge.
+  PlanNode::Codegen(state);
+  AddCodegenStatus(
+      Status("Paimon MOR skips run-scanner conjunct codegen (post-merge only)"));
+}
+
 PaimonMorScanNode::PaimonMorScanNode(ObjectPool* pool,
     const PaimonMorScanPlanNode& pnode, const DescriptorTbl& descs)
   : HdfsScanNodeBase(pool, pnode, pnode.tnode_->hdfs_scan_node, descs) {}
@@ -159,6 +169,13 @@ PaimonMorScanNode::~PaimonMorScanNode() = default;
 
 Status PaimonMorScanNode::Prepare(RuntimeState* state) {
   RETURN_IF_ERROR(HdfsScanNodeBase::Prepare(state));
+  // HdfsScanNodeBase wires ExecNode conjunct_evals into conjunct_evals_map_ so
+  // Parquet/ORC scanners would apply them per-run. Clear the scan-tuple entry so
+  // ordered-run readers keep every version; GetNext still uses conjunct_evals().
+  auto conjunct_it = conjunct_evals_map_.find(tuple_desc_->id());
+  if (conjunct_it != conjunct_evals_map_.end()) conjunct_it->second.clear();
+  thrift_dict_filter_conjuncts_map_ = nullptr;
+
   // Snapshot before Open: empty assignment uses a Prepare-scoped default that
   // does not outlive FragmentInstanceState::Prepare().
   no_merge_units_ =

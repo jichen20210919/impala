@@ -204,8 +204,10 @@ Status PaimonColumnarRunReader::OpenScanner(RuntimeState* state) {
 
   int64_t reservation = mor_host->BufferPoolClientForRun()->GetReservation();
   ScanRange* footer_range = nullptr;
+  // Empty runtime filters: value/runtime filters are unsafe on overlapping runs.
+  static const vector<FilterContext> kNoFilters;
   RETURN_IF_ERROR(mor_host->StartNextScanRangeForRun(
-      host_->filter_ctxs(), &reservation, &footer_range));
+      kNoFilters, &reservation, &footer_range));
   if (footer_range == nullptr) {
     return Status(Substitute(
         "Paimon columnar run '$0' missing footer scan range after IssueInitialRanges",
@@ -214,7 +216,7 @@ Status PaimonColumnarRunReader::OpenScanner(RuntimeState* state) {
   scan_range_ = footer_range;
 
   scanner_ctx_.reset(new ScannerContext(state, host_, mor_host->BufferPoolClientForRun(),
-      reservation, partition, host_->filter_ctxs(), host_->expr_results_pool()));
+      reservation, partition, kNoFilters, host_->expr_results_pool()));
   scanner_ctx_->AddStream(scan_range_, reservation);
   RETURN_IF_ERROR(mor_host->OpenColumnarScanner(scanner_ctx_.get(), &scanner_));
   row_batch_.reset(new RowBatch(

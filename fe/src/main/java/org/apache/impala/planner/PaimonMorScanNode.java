@@ -25,6 +25,7 @@ import com.google.common.collect.Sets;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.Path;
+import org.apache.impala.analysis.TableRef;
 import org.apache.impala.analysis.TupleDescriptor;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.StructField;
@@ -60,6 +61,7 @@ import org.apache.paimon.io.DataFileMeta;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.DataSplit;
+import org.apache.paimon.table.source.DeletionFile;
 import org.apache.paimon.table.source.Split;
 
 import java.nio.ByteBuffer;
@@ -83,6 +85,8 @@ public class PaimonMorScanNode extends ScanNode {
   private final List<ByteBuffer> mergeSplits_ = Lists.newArrayList();
   /** First data file per merge unit; used for scheduling {@link THdfsFileSplit}. */
   private final List<FileAnchor> firstFiles_ = Lists.newArrayList();
+  /** True when any merge-unit file carries a Paimon deletion vector. */
+  private final boolean hasDeletionVectors_;
 
   private static final class FileAnchor {
     final String absPath;
@@ -95,11 +99,12 @@ public class PaimonMorScanNode extends ScanNode {
     }
   }
 
-  public PaimonMorScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
+  public PaimonMorScanNode(PlanNodeId id, TableRef tblRef, List<Expr> conjuncts,
       FePaimonTable table, List<PaimonSplit> splits) {
-    super(id, desc, "SCAN PAIMON MOR", new ScanNodeHelperImpl());
+    super(id, tblRef.getDesc(), "SCAN PAIMON MOR", new ScanNodeHelperImpl());
     Preconditions.checkNotNull(table);
     Preconditions.checkNotNull(splits);
+    Preconditions.checkNotNull(tblRef);
     table_ = table;
     Table api = table_.getPaimonApiTable();
     Preconditions.checkState(api instanceof DataTable);
@@ -112,15 +117,25 @@ public class PaimonMorScanNode extends ScanNode {
     mergeEngine_ = engine;
     conjuncts_ = conjuncts;
     long splitId = 0;
+    boolean hasDv = false;
     for (PaimonSplit paimonSplit : splits) {
       for (Split split : paimonSplit.getSplit()) {
         Preconditions.checkState(split instanceof DataSplit);
         DataSplit dataSplit = (DataSplit) split;
+        if (!hasDv && dataSplit.deletionFiles().isPresent()) {
+          for (DeletionFile del : dataSplit.deletionFiles().get()) {
+            if (del != null) {
+              hasDv = true;
+              break;
+            }
+          }
+        }
         mergeSplits_.add(PaimonUtil.createFbPaimonMergeSplit(
             api, dataSplit, splitId++));
         firstFiles_.add(anchorFromDataSplit(dataSplit));
       }
     }
+    hasDeletionVectors_ = hasDv;
     Preconditions.checkState(mergeSplits_.size() == firstFiles_.size());
   }
 
@@ -145,21 +160,22 @@ public class PaimonMorScanNode extends ScanNode {
   public void init(Analyzer analyzer) throws ImpalaException {
     conjuncts_ = orderConjunctsByCost(conjuncts_);
     if (!conjuncts_.isEmpty()) analyzer.materializeSlots(conjuncts_);
-    // PK Parquet files store merge metadata as physical _SEQUENCE_NUMBER /
-    // _VALUE_KIND columns; force them into the scan tuple for BE dedup.
-    materializeMorSystemSlots(analyzer);
+    // Merge-aware projection: keep output/conjunct slots from analysis, then force
+    // only fields required for ordered merge (PKs, system cols, DV position,
+    // sequence-group columns). Unused value columns stay non-materialized.
+    materializeMorRequiredSlots(analyzer);
     computeScanRangeLocations(analyzer);
     computeMemLayout(analyzer);
     computeStats(analyzer);
   }
 
   /**
-   * Force PK-file system columns into the scan tuple. The catalog StructType does
-   * not include them (shared across queries), so extend a TupleDescriptor-local
-   * copy before Path resolution; {@link FePaimonTable#getColumn} still supplies
-   * the Column (field id) via {@link PaimonMorSystemColumns}.
+   * Force merge-required slots into the scan tuple without reading every value
+   * column. Catalog StructType is shared across queries, so system columns are
+   * appended on a TupleDescriptor-local copy before Path resolution.
    */
-  private void materializeMorSystemSlots(Analyzer analyzer) throws AnalysisException {
+  private void materializeMorRequiredSlots(Analyzer analyzer)
+      throws AnalysisException {
     StructType original = desc_.getType();
     Preconditions.checkNotNull(original);
     List<PaimonColumn> sysCols =
@@ -174,11 +190,41 @@ public class PaimonMorScanNode extends ScanNode {
     }
     desc_.setType(extended);
     for (PaimonColumn sys : sysCols) {
-      Path path = new Path(desc_, Lists.newArrayList(sys.getName()));
-      Preconditions.checkState(path.resolve(),
-          "failed to resolve MOR system column %s", sys.getName());
-      analyzer.registerSlotRef(path).setIsMaterialized(true);
+      materializeColumn(analyzer, sys.getName());
     }
+    Table api = table_.getPaimonApiTable();
+    if (api.primaryKeys() != null) {
+      for (String pk : api.primaryKeys()) {
+        materializeColumn(analyzer, pk);
+      }
+    }
+    if ("partial-update".equals(mergeEngine_) && api instanceof DataTable) {
+      DataTable dataTable = (DataTable) api;
+      Map<String, String> options = dataTable.options() == null
+          ? Collections.emptyMap() : dataTable.options();
+      for (Map.Entry<String, List<String>> e :
+          PaimonMorEligibility.parseSequenceGroups(options).entrySet()) {
+        for (String seq : e.getKey().split(",")) {
+          materializeColumn(analyzer, seq.trim());
+        }
+        for (String col : e.getValue()) materializeColumn(analyzer, col);
+      }
+      for (String col : PaimonMorEligibility.removeRecordOnSequenceGroup(dataTable)) {
+        materializeColumn(analyzer, col);
+      }
+    }
+    // FILE__POSITION is optional: FePaimonTable lacks INPUT__FILE__NAME, so we do
+    // not call PaimonDeleteNode.addDataVirtualPositionSlots. Ordered full-file
+    // runs use sequential positions when the virtual slot is absent.
+  }
+
+  private void materializeColumn(Analyzer analyzer, String colName)
+      throws AnalysisException {
+    if (colName == null || colName.isEmpty()) return;
+    Path path = new Path(desc_, Lists.newArrayList(colName));
+    Preconditions.checkState(path.resolve(),
+        "failed to resolve MOR required column %s", colName);
+    analyzer.registerSlotRef(path).setIsMaterialized(true);
   }
 
   private void computeScanRangeLocations(Analyzer analyzer) {
@@ -308,8 +354,12 @@ public class PaimonMorScanNode extends ScanNode {
           .append("merge units: ").append(mergeSplits_.size()).append("\n");
       output.append(detailPrefix).append("merge engine: ").append(mergeEngine_)
           .append("\n");
+      if (hasDeletionVectors_) {
+        output.append(detailPrefix).append("deletion vectors: present\n");
+      }
       if (!conjuncts_.isEmpty()) {
-        output.append(detailPrefix).append("predicates: ")
+        output.append(detailPrefix)
+            .append("predicates (after merge): ")
             .append(Expr.getExplainString(conjuncts_, detailLevel)).append("\n");
       }
     }
