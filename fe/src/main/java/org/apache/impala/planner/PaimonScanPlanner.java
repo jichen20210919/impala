@@ -30,6 +30,7 @@ import org.apache.impala.catalog.paimon.PaimonSearchTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.planner.paimon.PaimonHdfsEligibility;
+import org.apache.impala.planner.paimon.PaimonMorEligibility;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TPaimonScanTypeMode;
 import org.apache.paimon.table.DataTable;
@@ -113,6 +114,19 @@ public class PaimonScanPlanner {
     if (failIfIneligible) {
       throw new AnalysisException(
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
+    }
+    // Phase M1: non-raw dedup tables are MOR candidates; Impala-native merge is
+    // not wired yet, so AUTO keeps paimon-cpp/JNI with an explicit pending reason.
+    if ("not-raw-convertible".equals(reason)
+        && table_.getPaimonApiTable() instanceof DataTable) {
+      List<PaimonSplit> splits = planSplits(table_.getPaimonApiTable());
+      String morReason = PaimonMorEligibility.ineligibleReason(
+          (DataTable) table_.getPaimonApiTable(), splits);
+      if (morReason == null) {
+        LOG.info("Paimon AUTO scan of {} skips NATIVE_HDFS ({}); MOR candidate ({})",
+            table_.getFullName(), reason, PaimonMorEligibility.nativeMorPendingReason());
+        return null;
+      }
     }
     LOG.info("Paimon AUTO scan of {} skips NATIVE_HDFS ({})",
         table_.getFullName(), reason);
