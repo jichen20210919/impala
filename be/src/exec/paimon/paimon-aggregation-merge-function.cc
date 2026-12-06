@@ -96,7 +96,7 @@ void PaimonAggregationMergeFunction::Add(const PaimonKeyValue& kv) {
         current_.value = std::to_string(-ParseInt64(kv.value));
       }
     } else if (retract) {
-      current_.tuple_data.assign(tuple_desc_->byte_size(), '\0');
+      current_.SetOwnedTuple(nullptr, tuple_desc_->byte_size());
       Tuple* acc = reinterpret_cast<Tuple*>(&current_.tuple_data[0]);
       Tuple::ClearNullBits(acc, tuple_desc_->null_bytes_offset(),
           tuple_desc_->num_null_bytes());
@@ -139,12 +139,11 @@ void PaimonAggregationMergeFunction::AggregateValueString(
 void PaimonAggregationMergeFunction::AggregateSlots(
     const PaimonKeyValue& kv, bool retract) {
   DCHECK(tuple_desc_ != nullptr);
-  DCHECK_EQ(kv.tuple_data.size(), tuple_desc_->byte_size());
-  if (current_.tuple_data.size() != tuple_desc_->byte_size()) {
-    current_.tuple_data = kv.tuple_data;
-  }
+  const Tuple* in = kv.GetTuple();
+  DCHECK(in != nullptr);
+  DCHECK_EQ(kv.TupleByteSize(), tuple_desc_->byte_size());
+  current_.EnsureOwnedTuple(tuple_desc_->byte_size());
   Tuple* acc = reinterpret_cast<Tuple*>(&current_.tuple_data[0]);
-  const Tuple* in = reinterpret_cast<const Tuple*>(kv.tuple_data.data());
   for (const PaimonAggColumnSpec& col : cols_) {
     const SlotDescriptor* slot = col.slot;
     DCHECK(slot != nullptr);

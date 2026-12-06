@@ -77,7 +77,7 @@ class PaimonColumnarRunReader : public PaimonRunReader {
   boost::scoped_ptr<HdfsScanner> scanner_;
   io::ScanRange* scan_range_ = nullptr;
   std::unique_ptr<RowBatch> row_batch_;
-  /// Owns deep-copied varlen slot data referenced by KeyValue::tuple_data.
+  /// Owns DeepCopy'd Tuples borrowed by KeyValue::tuple_ptr through merge.
   std::unique_ptr<MemPool> varlen_pool_;
   bool opened_ = false;
   bool closed_ = false;

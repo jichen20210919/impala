@@ -260,12 +260,12 @@ Status PaimonColumnarRunReader::ConvertBatch(
     } else {
       kv.value_kind = PAIMON_KIND_INSERT;
     }
-    // Deep-copy fixed + varlen slots so KeyValues outlive the scanner RowBatch
-    // (ORC strings live in the batch pool; Parquet dict strings often outlive
-    // Reset, but deep-copy keeps both formats correct through merge).
+    // Deep-copy fixed + varlen into the run-reader pool, then borrow that Tuple
+    // (avoid a second memcpy into KeyValue::tuple_data). Borrow stays valid
+    // until Close()/FreeAll on varlen_pool_.
     DCHECK(varlen_pool_ != nullptr);
     Tuple* copy = tuple->DeepCopy(*tuple_desc, varlen_pool_.get());
-    kv.tuple_data.assign(reinterpret_cast<char*>(copy), tuple_size);
+    kv.SetBorrowedTuple(copy, tuple_size);
     out->rows.push_back(std::move(kv));
   }
   return Status::OK();

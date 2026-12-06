@@ -163,12 +163,11 @@ void PaimonPartialUpdateMergeFunction::SetSlotNull(
 
 void PaimonPartialUpdateMergeFunction::CoverNonNullSlots(const PaimonKeyValue& kv) {
   DCHECK(tuple_desc_ != nullptr);
-  DCHECK_EQ(kv.tuple_data.size(), tuple_desc_->byte_size());
-  if (current_.tuple_data.size() != tuple_desc_->byte_size()) {
-    current_.tuple_data = kv.tuple_data;
-  }
+  const Tuple* in = kv.GetTuple();
+  DCHECK(in != nullptr);
+  DCHECK_EQ(kv.TupleByteSize(), tuple_desc_->byte_size());
+  current_.EnsureOwnedTuple(tuple_desc_->byte_size());
   Tuple* acc = reinterpret_cast<Tuple*>(&current_.tuple_data[0]);
-  const Tuple* in = reinterpret_cast<const Tuple*>(kv.tuple_data.data());
   for (const SlotDescriptor* slot : value_slots_) {
     DCHECK(slot != nullptr);
     if (in->IsNull(slot->null_indicator_offset())) continue;
@@ -205,13 +204,12 @@ int PaimonPartialUpdateMergeFunction::CompareSequenceGroup(
 void PaimonPartialUpdateMergeFunction::UpdateWithSequenceGroup(
     const PaimonKeyValue& kv) {
   DCHECK(tuple_desc_ != nullptr);
-  DCHECK_EQ(kv.tuple_data.size(), tuple_desc_->byte_size());
-  if (current_.tuple_data.size() != tuple_desc_->byte_size()) {
-    current_.tuple_data = kv.tuple_data;
-    return;
-  }
+  const Tuple* in = kv.GetTuple();
+  DCHECK(in != nullptr);
+  DCHECK_EQ(kv.TupleByteSize(), tuple_desc_->byte_size());
+  // Seed from borrow/owned accumulator, then apply covers in place.
+  current_.EnsureOwnedTuple(tuple_desc_->byte_size());
   Tuple* acc = reinterpret_cast<Tuple*>(&current_.tuple_data[0]);
-  const Tuple* in = reinterpret_cast<const Tuple*>(kv.tuple_data.data());
 
   // Ungrouped value slots: non-null cover (same as thin partial-update).
   for (const SlotDescriptor* slot : value_slots_) {
@@ -233,13 +231,11 @@ void PaimonPartialUpdateMergeFunction::UpdateWithSequenceGroup(
 void PaimonPartialUpdateMergeFunction::RetractWithSequenceGroup(
     const PaimonKeyValue& kv) {
   DCHECK(tuple_desc_ != nullptr);
-  if (kv.tuple_data.size() != tuple_desc_->byte_size()) return;
-  if (current_.tuple_data.size() != tuple_desc_->byte_size()) {
-    current_.tuple_data = kv.tuple_data;
-    has_ = true;
-  }
+  const Tuple* in = kv.GetTuple();
+  if (in == nullptr || kv.TupleByteSize() != tuple_desc_->byte_size()) return;
+  current_.EnsureOwnedTuple(tuple_desc_->byte_size());
+  has_ = true;
   Tuple* acc = reinterpret_cast<Tuple*>(&current_.tuple_data[0]);
-  const Tuple* in = reinterpret_cast<const Tuple*>(kv.tuple_data.data());
 
   for (const PaimonSequenceGroupSpec& g : sequence_groups_) {
     if (IsEmptySequenceGroup(in, g)) continue;

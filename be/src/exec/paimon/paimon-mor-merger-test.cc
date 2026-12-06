@@ -153,6 +153,36 @@ TEST(PaimonMorMergerTest, SingleRunFastPathDedups) {
   merger.Close(nullptr);
 }
 
+TEST(PaimonMorMergerTest, BorrowedTupleSurvivesSingleRunDedup) {
+  // Simulate columnar-run-reader borrow: tuple bytes live outside KeyValue.
+  string owned_a(8, '\x1');
+  string owned_b(8, '\x2');
+  PaimonKeyValue a = Kv("1", 1, PAIMON_KIND_INSERT, "old", 0);
+  a.SetBorrowedTuple(reinterpret_cast<const Tuple*>(owned_a.data()), 8);
+  PaimonKeyValue b = Kv("1", 2, PAIMON_KIND_UPDATE_AFTER, "new", 1);
+  b.SetBorrowedTuple(reinterpret_cast<const Tuple*>(owned_b.data()), 8);
+
+  vector<unique_ptr<PaimonRunReader>> readers;
+  readers.push_back(MakeReader({a, b}));
+  for (auto& r : readers) ASSERT_OK(r->Open(nullptr));
+
+  PaimonMorMerger merger;
+  ASSERT_OK(merger.Init(std::move(readers)));
+  EXPECT_TRUE(merger.single_run());
+
+  PaimonKeyValue out;
+  bool eos = false;
+  ASSERT_OK(merger.GetNext(&out, &eos));
+  EXPECT_FALSE(eos);
+  EXPECT_EQ(out.key, "1");
+  EXPECT_EQ(out.value, "new");
+  ASSERT_TRUE(out.HasTuple());
+  EXPECT_EQ(out.GetTuple(), reinterpret_cast<const Tuple*>(owned_b.data()));
+  ASSERT_OK(merger.GetNext(&out, &eos));
+  EXPECT_TRUE(eos);
+  merger.Close(nullptr);
+}
+
 TEST(PaimonMorMergerTest, EmptyReadersIsSingleRunEos) {
   PaimonMorMerger merger;
   ASSERT_OK(merger.Init({}));

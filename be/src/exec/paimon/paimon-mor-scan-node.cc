@@ -446,10 +446,10 @@ Status PaimonMorScanNode::GetNext(
 
 Status PaimonMorScanNode::MaterializeKeyValue(
     const PaimonKeyValue& kv, Tuple* tuple, MemPool* pool) {
-  if (!kv.tuple_data.empty()) {
-    DCHECK_EQ(kv.tuple_data.size(), tuple_desc_->byte_size());
+  const Tuple* src = kv.GetTuple();
+  if (src != nullptr) {
+    DCHECK_EQ(kv.TupleByteSize(), tuple_desc_->byte_size());
     DCHECK(pool != nullptr);
-    const Tuple* src = reinterpret_cast<const Tuple*>(kv.tuple_data.data());
     // Copy into 'tuple' and deep-copy varlen into the output RowBatch pool so
     // strings outlive the run-reader MemPool (closed after GetNext finishes).
     src->DeepCopy(tuple, *tuple_desc_, pool);
