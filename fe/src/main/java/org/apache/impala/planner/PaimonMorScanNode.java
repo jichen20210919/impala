@@ -229,7 +229,9 @@ public class PaimonMorScanNode extends ScanNode {
     hdfs.addToFile_formats(HdfsFileFormat.PARQUET.toThrift());
     hdfs.addToFile_formats(HdfsFileFormat.ORC.toThrift());
     msg.setHdfs_scan_node(hdfs);
-    TPaimonMorScanNode mor = new TPaimonMorScanNode();
+    // Always set merge_splits (required thrift field), including empty lists for
+    // empty snapshots so serialization does not leave the field unset.
+    TPaimonMorScanNode mor = new TPaimonMorScanNode(Lists.newArrayList());
     for (ByteBuffer split : mergeSplits_) {
       mor.addToMerge_splits(split.duplicate());
     }
@@ -252,6 +254,8 @@ public class PaimonMorScanNode extends ScanNode {
       } else if ("partial-update".equals(mergeEngine_)) {
         mor.setRemove_record_on_delete(
             PaimonMorEligibility.partialUpdateRemoveRecordOnDelete(dataTable));
+        mor.setIgnore_delete(PaimonMorEligibility.ignoreDelete(dataTable));
+      } else if ("first-row".equals(mergeEngine_)) {
         mor.setIgnore_delete(PaimonMorEligibility.ignoreDelete(dataTable));
       }
     }

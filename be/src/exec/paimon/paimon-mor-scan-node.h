@@ -97,6 +97,9 @@ class PaimonMorScanNode : public HdfsScanNodeBase {
   const SlotDescriptor* value_kind_slot_ = nullptr;
   const SlotDescriptor* file_pos_slot_ = nullptr;
   string merge_engine_ = "deduplicate";
+  /// Captured in Prepare while scan_range_params_ is still valid. Empty MOR
+  /// plans may leave that pointer dangling by Open (FindWithDefault default).
+  bool no_merge_units_ = false;
 
   RuntimeProfile::Counter* merge_splits_counter_ = nullptr;
   RuntimeProfile::Counter* merge_files_counter_ = nullptr;

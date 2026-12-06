@@ -34,8 +34,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Gates for Impala-native MOR (deduplicate, aggregation, and thin
- * partial-update without sequence-group). A null return means the split set may
+ * Gates for Impala-native MOR (deduplicate, aggregation, thin partial-update
+ * without sequence-group, and first-row). A null return means the split set may
  * use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR} or
  * {@code AUTO} when HDFS-raw is ineligible.
  *
@@ -68,6 +68,8 @@ public final class PaimonMorEligibility {
     } else if ("partial-update".equals(engine)) {
       String puReason = ineligiblePartialUpdateReason(options);
       if (puReason != null) return puReason;
+    } else if ("first-row".equals(engine)) {
+      // ok; retracts require ignore-delete at runtime (same as Paimon)
     } else {
       return "merge-engine:" + engine;
     }
@@ -79,7 +81,8 @@ public final class PaimonMorEligibility {
       return "format:" + format.toLowerCase(Locale.ROOT);
     }
 
-    if (splits == null || splits.isEmpty()) return "no-splits";
+    // Empty snapshot → empty MOR plan (matches JNI). Do not reject no-splits.
+    if (splits == null || splits.isEmpty()) return null;
     boolean sawNonRaw = false;
     boolean sawAny = false;
     for (PaimonSplit paimonSplit : splits) {
@@ -100,12 +103,13 @@ public final class PaimonMorEligibility {
         if (fileReason != null) return fileReason;
       }
     }
-    if (!sawAny) return "no-splits";
+    if (!sawAny) return null;
     if (!sawNonRaw) {
       // Dedup raw splits belong on NATIVE_HDFS under AUTO. Aggregation /
-      // partial-update may still use NATIVE_MOR (often a single already-merged
-      // file after writer-side upsert).
-      if ("aggregation".equals(engine) || "partial-update".equals(engine)) {
+      // partial-update / first-row may still use NATIVE_MOR (often a single
+      // already-merged file after writer-side upsert).
+      if ("aggregation".equals(engine) || "partial-update".equals(engine)
+          || "first-row".equals(engine)) {
         return null;
       }
       return "all-raw-convertible";
@@ -267,7 +271,7 @@ public final class PaimonMorEligibility {
     // Engine-scoped aliases used by some table options.
     for (String key : new String[] {
              "ignore-delete", "partial-update.ignore-delete",
-             "deduplicate.ignore-delete"}) {
+             "deduplicate.ignore-delete", "first-row.ignore-delete"}) {
       String v = options.get(key);
       if (v != null && Boolean.parseBoolean(v)) return true;
     }

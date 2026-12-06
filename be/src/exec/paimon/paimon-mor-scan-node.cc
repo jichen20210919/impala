@@ -29,6 +29,7 @@
 #include "exec/paimon/paimon-aggregation-merge-function.h"
 #include "exec/paimon/paimon-columnar-run-reader.h"
 #include "exec/paimon/paimon-dedup-merge-function.h"
+#include "exec/paimon/paimon-first-row-merge-function.h"
 #include "exec/paimon/paimon-native-util.h"
 #include "exec/paimon/paimon-partial-update-merge-function.h"
 #include "gen-cpp/PlanNodes_types.h"
@@ -70,10 +71,10 @@ Status ValidateMergeSplit(const FbPaimonMergeSplit* split, int index) {
   }
   string engine = ToLower(split->merge_engine()->str());
   if (engine != "deduplicate" && engine != "aggregation"
-      && engine != "partial-update") {
+      && engine != "partial-update" && engine != "first-row") {
     return Status(Substitute(
         "Paimon NATIVE_MOR only supports merge engines 'deduplicate', "
-        "'aggregation', and 'partial-update', got '$0'",
+        "'aggregation', 'partial-update', and 'first-row', got '$0'",
         split->merge_engine()->str()));
   }
   if (split->files() == nullptr) return Status::OK();
@@ -157,6 +158,10 @@ PaimonMorScanNode::~PaimonMorScanNode() = default;
 
 Status PaimonMorScanNode::Prepare(RuntimeState* state) {
   RETURN_IF_ERROR(HdfsScanNodeBase::Prepare(state));
+  // Snapshot before Open: empty assignment uses a Prepare-scoped default that
+  // does not outlive FragmentInstanceState::Prepare().
+  no_merge_units_ =
+      scan_range_params_ == nullptr || scan_range_params_->empty();
   merge_splits_counter_ = ADD_COUNTER(runtime_profile(), "MergeSplits", TUnit::UNIT);
   merge_files_counter_ = ADD_COUNTER(runtime_profile(), "MergeFiles", TUnit::UNIT);
 
@@ -244,6 +249,10 @@ Status PaimonMorScanNode::CreateMergeFunction(
         merge_varlen_pool_.get());
     return Status::OK();
   }
+  if (merge_engine_ == "first-row") {
+    *out = make_unique<PaimonFirstRowMergeFunction>(ignore_delete);
+    return Status::OK();
+  }
   if (merge_engine_ != "aggregation") {
     return Status(Substitute(
         "Paimon NATIVE_MOR unsupported merge_engine '$0'", merge_engine_));
@@ -297,36 +306,40 @@ Status PaimonMorScanNode::OpenAssignedMergeUnits(RuntimeState* state) {
   auto submissions_trigger = MakeScopeExitTrigger(
       [&]() { UpdateRemainingScanRangeSubmissions(-1); });
 
-  for (const ScanRangeParamsPB& params : *scan_range_params_) {
-    if (!params.scan_range().has_file_metadata()) continue;
-    const string& meta = params.scan_range().file_metadata();
-    const FbPaimonMergeSplit* split =
-        flatbuffers::GetRoot<FbPaimonMergeSplit>(meta.data());
-    RETURN_IF_ERROR(ValidateMergeSplit(split, num_splits));
-    ++num_splits;
-    if (split->files() == nullptr || split->files()->size() == 0) continue;
-    vector<unique_ptr<PaimonRunReader>> readers;
-    for (flatbuffers::uoffset_t i = 0; i < split->files()->size(); ++i) {
-      const FbPaimonMergeFile* file = split->files()->Get(i);
-      ++num_files;
-      vector<SlotDescriptor*> keys;
-      for (const SlotDescriptor* s : key_slots_) {
-        keys.push_back(const_cast<SlotDescriptor*>(s));
+  // Empty snapshots: skip scan_range_params_ (may be dangling after Prepare).
+  if (!no_merge_units_) {
+    for (const ScanRangeParamsPB& params : *scan_range_params_) {
+      if (!params.scan_range().has_file_metadata()) continue;
+      const string& meta = params.scan_range().file_metadata();
+      const FbPaimonMergeSplit* split =
+          flatbuffers::GetRoot<FbPaimonMergeSplit>(meta.data());
+      RETURN_IF_ERROR(ValidateMergeSplit(split, num_splits));
+      ++num_splits;
+      if (split->files() == nullptr || split->files()->size() == 0) continue;
+      vector<unique_ptr<PaimonRunReader>> readers;
+      for (flatbuffers::uoffset_t i = 0; i < split->files()->size(); ++i) {
+        const FbPaimonMergeFile* file = split->files()->Get(i);
+        ++num_files;
+        vector<SlotDescriptor*> keys;
+        for (const SlotDescriptor* s : key_slots_) {
+          keys.push_back(const_cast<SlotDescriptor*>(s));
+        }
+        auto reader = make_unique<PaimonColumnarRunReader>(
+            this, state, file, keys, sequence_slot_, value_kind_slot_,
+            file_pos_slot_);
+        RETURN_IF_ERROR(reader->Open(state));
+        readers.push_back(std::move(reader));
       }
-      auto reader = make_unique<PaimonColumnarRunReader>(this, state, file, keys,
-          sequence_slot_, value_kind_slot_, file_pos_slot_);
-      RETURN_IF_ERROR(reader->Open(state));
-      readers.push_back(std::move(reader));
-    }
-    if (merger_ == nullptr) {
-      unique_ptr<PaimonMergeFunction> merge_fn;
-      RETURN_IF_ERROR(CreateMergeFunction(&merge_fn));
-      merger_ = make_unique<PaimonMorMerger>(std::move(merge_fn));
-      RETURN_IF_ERROR(merger_->Init(std::move(readers)));
-    } else {
-      return Status(
-          "Paimon NATIVE_MOR: multiple merge units per fragment instance are not "
-          "yet supported; increase executors or reduce split count");
+      if (merger_ == nullptr) {
+        unique_ptr<PaimonMergeFunction> merge_fn;
+        RETURN_IF_ERROR(CreateMergeFunction(&merge_fn));
+        merger_ = make_unique<PaimonMorMerger>(std::move(merge_fn));
+        RETURN_IF_ERROR(merger_->Init(std::move(readers)));
+      } else {
+        return Status(
+            "Paimon NATIVE_MOR: multiple merge units per fragment instance are "
+            "not yet supported; increase executors or reduce split count");
+      }
     }
   }
   COUNTER_SET(merge_splits_counter_, num_splits);

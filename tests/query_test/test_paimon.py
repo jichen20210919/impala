@@ -234,6 +234,33 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     finally:
       self.execute_query('drop table if exists %s purge' % tbl)
 
+  def test_differential_mor_first_row_vs_jni(self, vector):
+    """First-row merge-engine plans NATIVE_MOR; parity vs JNI.
+
+    Impala first-row writes currently often yield 0 readable rows (known write
+    visibility gap). Still require a MOR plan and result parity with JNI.
+    """
+    tbl = 'functional_parquet.paimon_first_row_diff'
+    self.execute_query('drop table if exists %s purge' % tbl)
+    # deletion-vectors must be off for first-row tables in Paimon 2.1.
+    self.execute_query(
+        "create table %s (id int, name string, primary key(id)) "
+        "stored as paimon tblproperties ('bucket'='1', "
+        "'merge-engine'='first-row', 'deletion-vectors.enabled'='false', "
+        "'ignore-delete'='true')" % tbl)
+    self.execute_query("insert into %s values (1, 'old')" % tbl)
+    self.execute_query("insert into %s values (1, 'new')" % tbl)
+    try:
+      sql = 'select id, name from %s order by id' % tbl
+      jni = self._query_rows(sql, 'jni')
+      native = self._query_rows(sql, 'native_mor')
+      assert jni == native
+      explain = '\n'.join(self._explain(sql, 'native_mor'))
+      assert 'SCAN PAIMON MOR' in explain
+      assert 'merge engine: first-row' in explain
+    finally:
+      self.execute_query('drop table if exists %s purge' % tbl)
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):

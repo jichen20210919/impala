@@ -72,6 +72,21 @@ public class PaimonMorEligibilityTest {
   }
 
   @Test
+  public void testFirstRowEligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.FIRST_ROW.toString())
+        .option("deletion-vectors.enabled", "false")
+        .build();
+    assertNull(check(schema, nonRawSplit()));
+  }
+
+  @Test
   public void testPartialUpdateEligible() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
