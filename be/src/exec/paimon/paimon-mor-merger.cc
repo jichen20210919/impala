@@ -1,0 +1,123 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+#include "exec/paimon/paimon-mor-merger.h"
+
+#include "common/logging.h"
+
+#include "common/names.h"
+
+namespace impala {
+
+Status PaimonMorMerger::Init(std::vector<std::unique_ptr<PaimonRunReader>> readers) {
+  readers_ = std::move(readers);
+  batches_.resize(readers_.size());
+  batch_pos_.assign(readers_.size(), 0);
+  reader_eos_.assign(readers_.size(), false);
+  for (size_t i = 0; i < readers_.size(); ++i) {
+    RETURN_IF_ERROR(AdvanceHeap(i));
+  }
+  inited_ = true;
+  return Status::OK();
+}
+
+Status PaimonMorMerger::Refill(size_t reader_idx) {
+  DCHECK_LT(reader_idx, readers_.size());
+  batches_[reader_idx].Clear();
+  batch_pos_[reader_idx] = 0;
+  if (reader_eos_[reader_idx]) return Status::OK();
+  bool eos = false;
+  RETURN_IF_ERROR(readers_[reader_idx]->Next(&batches_[reader_idx], &eos));
+  if (eos && batches_[reader_idx].rows.empty()) {
+    reader_eos_[reader_idx] = true;
+  } else if (eos) {
+    // Last non-empty batch; mark eos after it is drained in AdvanceHeap.
+    reader_eos_[reader_idx] = false;
+  }
+  // When eos with rows, next Refill after drain will get empty+eos.
+  return Status::OK();
+}
+
+Status PaimonMorMerger::AdvanceHeap(size_t reader_idx) {
+  while (true) {
+    if (batch_pos_[reader_idx] < batches_[reader_idx].rows.size()) {
+      HeapEntry e;
+      e.kv = std::move(batches_[reader_idx].rows[batch_pos_[reader_idx]++]);
+      e.reader_idx = reader_idx;
+      heap_.push(std::move(e));
+      return Status::OK();
+    }
+    // Need another batch from this reader.
+    if (reader_eos_[reader_idx]
+        && batch_pos_[reader_idx] >= batches_[reader_idx].rows.size()
+        && batches_[reader_idx].rows.empty()) {
+      return Status::OK();
+    }
+    // If we just drained a non-empty final batch, try one more Next.
+    bool was_empty = batches_[reader_idx].rows.empty()
+        && batch_pos_[reader_idx] == 0;
+    RETURN_IF_ERROR(Refill(reader_idx));
+    if (batches_[reader_idx].rows.empty()) {
+      reader_eos_[reader_idx] = true;
+      return Status::OK();
+    }
+    // Avoid infinite loop if Refill returned the same empty state.
+    if (was_empty && batches_[reader_idx].rows.empty()) {
+      reader_eos_[reader_idx] = true;
+      return Status::OK();
+    }
+  }
+}
+
+Status PaimonMorMerger::GetNext(PaimonKeyValue* out, bool* eos) {
+  DCHECK(inited_);
+  DCHECK(out != nullptr);
+  DCHECK(eos != nullptr);
+  *eos = false;
+  while (true) {
+    if (heap_.empty()) {
+      *eos = true;
+      return Status::OK();
+    }
+    HeapEntry top = heap_.top();
+    heap_.pop();
+    merge_fn_.Reset();
+    merge_fn_.Add(top.kv);
+    RETURN_IF_ERROR(AdvanceHeap(top.reader_idx));
+
+    while (!heap_.empty() && cmp_.CompareKeys(heap_.top().kv, top.kv) == 0) {
+      HeapEntry same = heap_.top();
+      heap_.pop();
+      merge_fn_.Add(same.kv);
+      RETURN_IF_ERROR(AdvanceHeap(same.reader_idx));
+    }
+    auto result = merge_fn_.Result();
+    if (!result.has_value()) continue; // Logical delete — next key.
+    *out = std::move(*result);
+    return Status::OK();
+  }
+}
+
+void PaimonMorMerger::Close(RuntimeState* state) {
+  for (auto& r : readers_) {
+    if (r != nullptr) r->Close(state);
+  }
+  readers_.clear();
+  while (!heap_.empty()) heap_.pop();
+}
+
+} // namespace impala

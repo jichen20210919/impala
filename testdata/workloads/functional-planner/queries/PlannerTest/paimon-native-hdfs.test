@@ -107,7 +107,7 @@ PLAN-ROOT SINK
    HDFS partitions=1/1 files=2 size=917B
    row-size=20B cardinality=0
 ====
-# AUTO falls back for non-raw MOR (paimon-cpp / JNI), not SCAN HDFS.
+# AUTO falls back for non-raw MOR (paimon-cpp / JNI), not SCAN HDFS / MOR.
 select count(*) from functional_parquet.paimon_pk_mor;
 ---- QUERYOPTIONS
 paimon_scan_type=auto
@@ -122,4 +122,16 @@ PLAN-ROOT SINK
    scan type: native
    count(*) optimization: enabled (count reader)
    row-size=8B cardinality=3
+====
+# NATIVE_MOR plans SCAN PAIMON MOR for eligible dedup tables.
+select * from functional_parquet.paimon_pk_mor;
+---- QUERYOPTIONS
+paimon_scan_type=native_mor
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+   merge units: 3
+   merge engine: deduplicate
+   row-size=28B cardinality=unavailable
 ====

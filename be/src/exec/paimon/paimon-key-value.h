@@ -45,6 +45,10 @@ struct PaimonKeyValue {
 
   /// True when a DV removed this record before merge.
   bool physically_deleted = false;
+
+  /// Deep-copied tuple bytes for materializing a surviving merge result.
+  /// Empty for unit-test KeyValues that only carry key/value strings.
+  std::string tuple_data;
 };
 
 inline constexpr int8_t PAIMON_KIND_INSERT = 0;

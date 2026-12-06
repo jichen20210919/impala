@@ -20,15 +20,20 @@ package org.apache.impala.planner;
 
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
+import com.google.common.collect.Sets;
 
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TExplainLevel;
+import org.apache.impala.thrift.THdfsCompression;
+import org.apache.impala.thrift.THdfsFileSplit;
+import org.apache.impala.thrift.THdfsScanNode;
 import org.apache.impala.thrift.TNetworkAddress;
 import org.apache.impala.thrift.TPaimonMorScanNode;
 import org.apache.impala.thrift.TPlanNode;
@@ -38,6 +43,11 @@ import org.apache.impala.thrift.TScanRange;
 import org.apache.impala.thrift.TScanRangeLocation;
 import org.apache.impala.thrift.TScanRangeLocationList;
 import org.apache.impala.thrift.TScanRangeSpec;
+import org.apache.impala.util.BitUtil;
+import org.apache.impala.service.BackendConfig;
+import org.apache.paimon.io.DataFileMeta;
+import org.apache.paimon.table.DataTable;
+import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.Split;
 
@@ -47,12 +57,29 @@ import java.util.List;
 /**
  * Impala-native Paimon merge-on-read scan ({@code PAIMON_SCAN_TYPE=NATIVE_MOR}).
  * Each planned {@link DataSplit} stays one merge unit encoded as
- * {@code FbPaimonMergeSplit}; files are ordered runs, not independent HDFS scans.
- * Dedup-only in Phase M1. Physical DVs are attached per file for BE run filtering.
+ * {@code FbPaimonMergeSplit} on {@code TScanRange.file_metadata}. Files are ordered
+ * runs, not independent HDFS scans. Dedup-only in Phase M1. BE hosts
+ * {@code HdfsParquetScanner} via synthetic {@code hdfs_scan_node} fields.
  */
 public class PaimonMorScanNode extends ScanNode {
+  private static final long SYNTHETIC_PARTITION_ID = 0L;
+
   private final FePaimonTable table_;
+  private final String tableLocation_;
   private final List<ByteBuffer> mergeSplits_ = Lists.newArrayList();
+  /** First data file per merge unit; used for scheduling {@link THdfsFileSplit}. */
+  private final List<FileAnchor> firstFiles_ = Lists.newArrayList();
+
+  private static final class FileAnchor {
+    final String absPath;
+    final String relPath;
+    final long fileSize;
+    FileAnchor(String absPath, String relPath, long fileSize) {
+      this.absPath = absPath;
+      this.relPath = relPath;
+      this.fileSize = fileSize;
+    }
+  }
 
   public PaimonMorScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       FePaimonTable table, List<PaimonSplit> splits) {
@@ -60,15 +87,38 @@ public class PaimonMorScanNode extends ScanNode {
     Preconditions.checkNotNull(table);
     Preconditions.checkNotNull(splits);
     table_ = table;
+    Table api = table_.getPaimonApiTable();
+    Preconditions.checkState(api instanceof DataTable);
+    tableLocation_ = ((DataTable) api).location().toString();
     conjuncts_ = conjuncts;
     long splitId = 0;
     for (PaimonSplit paimonSplit : splits) {
       for (Split split : paimonSplit.getSplit()) {
         Preconditions.checkState(split instanceof DataSplit);
+        DataSplit dataSplit = (DataSplit) split;
         mergeSplits_.add(PaimonUtil.createFbPaimonMergeSplit(
-            table_.getPaimonApiTable(), (DataSplit) split, splitId++));
+            api, dataSplit, splitId++));
+        firstFiles_.add(anchorFromDataSplit(dataSplit));
       }
     }
+    Preconditions.checkState(mergeSplits_.size() == firstFiles_.size());
+  }
+
+  private FileAnchor anchorFromDataSplit(DataSplit dataSplit) {
+    List<DataFileMeta> files = dataSplit.dataFiles();
+    Preconditions.checkState(files != null && !files.isEmpty(),
+        "NATIVE_MOR merge unit requires at least one data file");
+    DataFileMeta meta = files.get(0);
+    String path = meta.fileName();
+    if (dataSplit.bucketPath() != null) {
+      path = dataSplit.bucketPath() + "/" + meta.fileName();
+    }
+    String relPath = path;
+    if (path.startsWith(tableLocation_)) {
+      relPath = path.substring(tableLocation_.length());
+      if (relPath.startsWith("/")) relPath = relPath.substring(1);
+    }
+    return new FileAnchor(path, relPath, meta.fileSize());
   }
 
   @Override
@@ -82,12 +132,21 @@ public class PaimonMorScanNode extends ScanNode {
 
   private void computeScanRangeLocations(Analyzer analyzer) {
     scanRangeSpecs_ = new TScanRangeSpec();
-    // One scheduling range per merge unit so fragments distribute whole splits.
     TNetworkAddress local = new TNetworkAddress("localhost", -1);
     int hostIdx = analyzer.getHostIndex().getOrAddIndex(local);
+    int pathHash = tableLocation_.hashCode();
     for (int i = 0; i < mergeSplits_.size(); ++i) {
+      FileAnchor anchor = firstFiles_.get(i);
       TScanRange scanRange = new TScanRange();
-      // Empty hdfs_file_split; BE reads merge_splits from the plan node.
+      // Scheduling stub: first file of the merge unit. BE reads FbPaimonMergeSplit
+      // from file_metadata and opens every run file itself.
+      THdfsFileSplit hdfsSplit = new THdfsFileSplit(anchor.relPath, /* offset */ 0L,
+          Math.max(anchor.fileSize, 0L), SYNTHETIC_PARTITION_ID,
+          Math.max(anchor.fileSize, 0L), THdfsCompression.NONE,
+          /* mtime */ 1L, pathHash);
+      hdfsSplit.setAbsolute_path(anchor.absPath);
+      scanRange.setHdfs_file_split(hdfsSplit);
+      scanRange.setFile_metadata(mergeSplits_.get(i).duplicate());
       TScanRangeLocationList locs = new TScanRangeLocationList();
       locs.setScan_range(scanRange);
       locs.addToLocations(new TScanRangeLocation(hostIdx));
@@ -114,6 +173,11 @@ public class PaimonMorScanNode extends ScanNode {
   @Override
   protected void toThrift(TPlanNode msg) {
     msg.node_type = TPlanNodeType.PAIMON_MOR_SCAN_NODE;
+    // Synthetic HdfsScanNode fields so BE can host HdfsParquetScanner.
+    msg.hdfs_scan_node = new THdfsScanNode(desc_.getId().asInt(), Sets.newHashSet());
+    msg.hdfs_scan_node.setUse_mt_scan_node(true);
+    msg.hdfs_scan_node.setIs_partition_key_scan(false);
+    msg.hdfs_scan_node.addToFile_formats(HdfsFileFormat.PARQUET.toThrift());
     TPaimonMorScanNode mor = new TPaimonMorScanNode();
     for (ByteBuffer split : mergeSplits_) {
       mor.addToMerge_splits(split.duplicate());
@@ -128,7 +192,14 @@ public class PaimonMorScanNode extends ScanNode {
 
   @Override
   public void computeNodeResourceProfile(TQueryOptions queryOptions) {
-    nodeResourceProfile_ = ResourceProfile.noReservation(0);
+    // Parquet ordered-run readers need I/O buffers (MT GetNext path).
+    long ioBuffer = BitUtil.roundUpToPowerOf2(BackendConfig.INSTANCE.getReadSize());
+    long minReservation = ioBuffer * 2;
+    nodeResourceProfile_ = new ResourceProfileBuilder()
+        .setMemEstimateBytes(minReservation * 2)
+        .setMinMemReservationBytes(minReservation)
+        .setThreadReservation(0)
+        .build();
   }
 
   @Override

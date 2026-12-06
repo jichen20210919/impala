@@ -99,6 +99,27 @@ public class PaimonMorEligibilityTest {
     assertEquals("all-raw-convertible", check(schema, rawSplit()));
   }
 
+  @Test
+  public void testNonParquetFileIneligible() throws Exception {
+    Schema schema = dedupSchema();
+    assertEquals("format:orc", check(schema, nonRawSplit("data-1.orc")));
+  }
+
+  @Test
+  public void testMixedSchemaIdIneligible() throws Exception {
+    Schema schema = dedupSchema();
+    DataFileMeta a = metaWithSchema("data-1.parquet", /* schemaId */ 0L);
+    DataFileMeta b = metaWithSchema("data-2.parquet", /* schemaId */ 1L);
+    PaimonSplit split = new PaimonSplit(DataSplit.builder()
+        .withSnapshot(1L)
+        .withPartition(BinaryRow.EMPTY_ROW)
+        .withBucket(0)
+        .withBucketPath("bucket-0")
+        .withDataFiles(java.util.Arrays.asList(a, b))
+        .build());
+    assertEquals("mixed-schema-id", check(schema, split));
+  }
+
   private static String check(Schema schema, PaimonSplit split) throws Exception {
     try (Env env = Env.open()) {
       DataTable table = env.create(schema, "t");
@@ -107,8 +128,24 @@ public class PaimonMorEligibilityTest {
     }
   }
 
+  private static Schema dedupSchema() {
+    return Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.DEDUPLICATE.toString())
+        .build();
+  }
+
   private static PaimonSplit nonRawSplit() {
-    return new PaimonSplit(dataSplitBuilder("data-1.parquet").build());
+    return nonRawSplit("data-1.parquet");
+  }
+
+  private static PaimonSplit nonRawSplit(String fileName) {
+    return new PaimonSplit(dataSplitBuilder(fileName).build());
   }
 
   private static PaimonSplit rawSplit() {
@@ -117,15 +154,21 @@ public class PaimonMorEligibilityTest {
   }
 
   private static DataSplit.Builder dataSplitBuilder(String fileName) {
-    DataFileMeta meta = DataFileMeta.forAppend(fileName, 1L, 1L,
-        SimpleStats.EMPTY_STATS, 0L, 0L, 0L, Collections.emptyList(), null,
-        FileSource.APPEND, null, null, null, null);
     return DataSplit.builder()
         .withSnapshot(1L)
         .withPartition(BinaryRow.EMPTY_ROW)
         .withBucket(0)
         .withBucketPath("bucket-0")
-        .withDataFiles(Collections.singletonList(meta));
+        .withDataFiles(Collections.singletonList(metaWithSchema(fileName, 0L)));
+  }
+
+  private static DataFileMeta metaWithSchema(String fileName, long schemaId) {
+    return DataFileMeta.create(fileName, 1L, 1L, BinaryRow.EMPTY_ROW,
+        BinaryRow.EMPTY_ROW, SimpleStats.EMPTY_STATS, SimpleStats.EMPTY_STATS,
+        /* minSequenceNumber */ 0L, /* maxSequenceNumber */ 0L, schemaId,
+        /* level */ 0, Collections.emptyList(), /* deleteRowCount */ null,
+        /* embeddedIndex */ null, FileSource.APPEND, /* valueStatsCols */ null,
+        /* externalPath */ null, /* firstRowId */ null, /* writeCols */ null);
   }
 
   private static final class Env implements AutoCloseable {

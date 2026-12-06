@@ -1009,10 +1009,9 @@ public class PaimonUtil {
 
     Options options = Options.fromMap(table.options());
 
-    InternalRowPartitionComputer computer =
-        new InternalRowPartitionComputer(options.get(PARTITION_DEFAULT_NAME),
-            table.rowType(), table.partitionKeys().toArray(new String[0]),
-            options.get(PARTITION_GENERATE_LEGACY_NAME));
+    List<String> showPartKeys = table.partitionKeys();
+    InternalRowPartitionComputer computer = showPartKeys == null || showPartKeys.isEmpty()
+        ? null : partitionComputer(table, showPartKeys, options);
 
     for (Split split : plan.splits()) {
       if (!(split instanceof DataSplit)) continue;
@@ -1023,7 +1022,7 @@ public class PaimonUtil {
           TResultRowBuilder builder = new TResultRowBuilder();
           builder.add(rawFile.path());
           builder.add(PrintUtils.printBytes(rawFile.fileSize()));
-          builder.add(
+          builder.add(computer == null ? "" :
               partitionSpecToString(computer.generatePartValues(dataSplit.partition())));
           builder.add(FileSystemUtil.getErasureCodingPolicy(
               new org.apache.hadoop.fs.Path(rawFile.path())));
@@ -1037,7 +1036,7 @@ public class PaimonUtil {
           TResultRowBuilder builder = new TResultRowBuilder();
           builder.add(deletionFile.path());
           builder.add(PrintUtils.printBytes(deletionFile.length()));
-          builder.add(
+          builder.add(computer == null ? "" :
               partitionSpecToString(computer.generatePartValues(dataSplit.partition())));
           builder.add(FileSystemUtil.getErasureCodingPolicy(
               new org.apache.hadoop.fs.Path(deletionFile.path())));
@@ -1141,6 +1140,19 @@ public class PaimonUtil {
   }
 
   /**
+   * Builds a partition-value computer for {@link DataSplit#partition()} rows.
+   * {@code DataSplit.partition()} is partition-column-only, so the computer must
+   * use the projected partition {@link RowType} (not the full table row type).
+   */
+  private static InternalRowPartitionComputer partitionComputer(
+      Table table, List<String> partKeys, Options options) {
+    RowType partType = table.rowType().project(partKeys);
+    return new InternalRowPartitionComputer(options.get(PARTITION_DEFAULT_NAME),
+        partType, partKeys.toArray(new String[0]),
+        options.get(PARTITION_GENERATE_LEGACY_NAME));
+  }
+
+  /**
    * FlatBuffer {@link FbSplitFileMetadata} with identity partition values for a
    * Paimon {@link DataSplit}. Empty when the table is unpartitioned. Values are
    * UTF-8 literals for BE {@code TextConverter}; field ids match
@@ -1155,9 +1167,8 @@ public class PaimonUtil {
       return emptyPaimonSplitFileMetadata();
     }
     Options options = Options.fromMap(table.options());
-    InternalRowPartitionComputer computer = new InternalRowPartitionComputer(
-        options.get(PARTITION_DEFAULT_NAME), table.rowType(),
-        partKeys.toArray(new String[0]), options.get(PARTITION_GENERATE_LEGACY_NAME));
+    InternalRowPartitionComputer computer =
+        partitionComputer(table, partKeys, options);
     java.util.LinkedHashMap<String, String> partMap =
         computer.generatePartValues(dataSplit.partition());
     FlatBufferBuilder fbb = new FlatBufferBuilder();
@@ -1253,9 +1264,8 @@ public class PaimonUtil {
     List<String> partKeys = table.partitionKeys();
     if (partKeys != null && !partKeys.isEmpty()) {
       Options options = Options.fromMap(table.options());
-      InternalRowPartitionComputer computer = new InternalRowPartitionComputer(
-          options.get(PARTITION_DEFAULT_NAME), table.rowType(),
-          partKeys.toArray(new String[0]), options.get(PARTITION_GENERATE_LEGACY_NAME));
+      InternalRowPartitionComputer computer =
+          partitionComputer(table, partKeys, options);
       java.util.LinkedHashMap<String, String> partMap =
           computer.generatePartValues(dataSplit.partition());
       int[] valueOffsets = new int[partKeys.size()];

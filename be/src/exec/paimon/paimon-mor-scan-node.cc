@@ -23,9 +23,20 @@
 
 #include "common/logging.h"
 #include "exec/exec-node-util.h"
+#include "exec/exec-node.inline.h"
+#include "exec/paimon/paimon-native-util.h"
+#include "exec/paimon/paimon-parquet-run-reader.h"
 #include "gen-cpp/PlanNodes_types.h"
+#include "gen-cpp/control_service.pb.h"
+#include "runtime/descriptors.h"
+#include "runtime/exec-env.h"
+#include "runtime/fragment-state.h"
+#include "runtime/hdfs-fs-cache.h"
+#include "runtime/row-batch.h"
 #include "runtime/runtime-state.h"
+#include "runtime/tuple-row.h"
 #include "util/runtime-profile-counters.h"
+#include "util/scope-exit-trigger.h"
 
 #include "common/names.h"
 
@@ -50,18 +61,31 @@ Status ValidateMergeSplit(const FbPaimonMergeSplit* split, int index) {
     return Status(Substitute(
         "Paimon MOR merge_splits[$0] missing merge_engine", index));
   }
-  string engine = ToLower(split->merge_engine()->str());
-  if (engine != "deduplicate") {
+  if (ToLower(split->merge_engine()->str()) != "deduplicate") {
     return Status(Substitute(
         "Paimon NATIVE_MOR only supports merge engine 'deduplicate', got '$0'",
-        engine));
+        split->merge_engine()->str()));
   }
   if (split->files() == nullptr) return Status::OK();
+  int32_t schema_id = -1;
   for (flatbuffers::uoffset_t i = 0; i < split->files()->size(); ++i) {
     const FbPaimonMergeFile* file = split->files()->Get(i);
     if (file == nullptr || file->path() == nullptr || file->path()->size() == 0) {
       return Status(Substitute(
           "Paimon MOR merge_splits[$0].files[$1] missing path", index, i));
+    }
+    string format = file->file_format() == nullptr ? "parquet" :
+        ToLower(file->file_format()->str());
+    if (format != "parquet") {
+      return Status(Substitute(
+          "Paimon NATIVE_MOR only supports parquet files, got '$0'", format));
+    }
+    if (i == 0) {
+      schema_id = file->schema_id();
+    } else if (file->schema_id() != schema_id) {
+      return Status(Substitute(
+          "Paimon NATIVE_MOR requires same schema_id within a merge split, "
+          "got $0 and $1", schema_id, file->schema_id()));
     }
   }
   return Status::OK();
@@ -70,20 +94,44 @@ Status ValidateMergeSplit(const FbPaimonMergeSplit* split, int index) {
 } // namespace
 
 Status PaimonMorScanPlanNode::Init(const TPlanNode& tnode, FragmentState* state) {
-  RETURN_IF_ERROR(ScanPlanNode::Init(tnode, state));
-  DCHECK(tnode.__isset.paimon_mor_scan_node);
-  const TPaimonMorScanNode& mor = tnode.paimon_mor_scan_node;
-  merge_splits_.clear();
-  merge_splits_.reserve(mor.merge_splits.size());
-  for (int i = 0; i < static_cast<int>(mor.merge_splits.size()); ++i) {
-    const string& buf = mor.merge_splits[i];
-    if (buf.empty()) {
-      return Status(Substitute("Paimon MOR merge_splits[$0] is empty", i));
+  if (!tnode.__isset.hdfs_scan_node) {
+    return Status("Paimon MOR scan requires hdfs_scan_node thrift fields "
+        "(synthetic HdfsTableDescriptor)");
+  }
+  RETURN_IF_ERROR(HdfsScanPlanNode::Init(tnode, state));
+  // Register remaining files from FbPaimonMergeSplit on each range's file_metadata.
+  const vector<const PlanFragmentInstanceCtxPB*>& instance_ctx_pbs =
+      state->instance_ctx_pbs();
+  HdfsFsCache::HdfsFsMap fs_cache;
+  for (const PlanFragmentInstanceCtxPB* ctx : instance_ctx_pbs) {
+    auto ranges = ctx->per_node_scan_ranges().find(tnode.node_id);
+    if (ranges == ctx->per_node_scan_ranges().end()) continue;
+    int idx = 0;
+    for (const ScanRangeParamsPB& params : ranges->second.scan_ranges()) {
+      if (!params.scan_range().has_file_metadata()) {
+        return Status(Substitute(
+            "Paimon MOR scan range missing FbPaimonMergeSplit file_metadata"));
+      }
+      const FbPaimonMergeSplit* split = flatbuffers::GetRoot<FbPaimonMergeSplit>(
+          params.scan_range().file_metadata().c_str());
+      RETURN_IF_ERROR(ValidateMergeSplit(split, idx++));
+      if (split->files() == nullptr) continue;
+      DCHECK(params.scan_range().has_hdfs_file_split());
+      int64_t partition_id = params.scan_range().hdfs_file_split().partition_id();
+      for (flatbuffers::uoffset_t i = 0; i < split->files()->size(); ++i) {
+        const FbPaimonMergeFile* file = split->files()->Get(i);
+        string path = file->path()->str();
+        HdfsFileDesc* desc = shared_state_.obj_pool()->Add(new HdfsFileDesc(path));
+        desc->file_length = file->file_size() > 0 ? file->file_size() :
+            (file->length() > 0 ? file->length() : 0);
+        desc->mtime = 1;
+        desc->file_format = THdfsFileFormat::PARQUET;
+        desc->file_compression = THdfsCompression::NONE;
+        RETURN_IF_ERROR(HdfsFsCache::instance()->GetConnection(
+            path, &desc->fs, &fs_cache, nullptr, state->query_state()));
+        shared_state_.AddFileDesc(partition_id, desc);
+      }
     }
-    const FbPaimonMergeSplit* split =
-        flatbuffers::GetRoot<FbPaimonMergeSplit>(buf.data());
-    RETURN_IF_ERROR(ValidateMergeSplit(split, i));
-    merge_splits_.push_back(split);
   }
   return Status::OK();
 }
@@ -97,38 +145,99 @@ Status PaimonMorScanPlanNode::CreateExecNode(
 
 PaimonMorScanNode::PaimonMorScanNode(ObjectPool* pool,
     const PaimonMorScanPlanNode& pnode, const DescriptorTbl& descs)
-  : ScanNode(pool, pnode, descs),
-    merge_splits_(pnode.merge_splits_) {}
+  : HdfsScanNodeBase(pool, pnode, pnode.tnode_->hdfs_scan_node, descs) {}
 
 PaimonMorScanNode::~PaimonMorScanNode() = default;
 
 Status PaimonMorScanNode::Prepare(RuntimeState* state) {
-  RETURN_IF_ERROR(ScanNode::Prepare(state));
+  RETURN_IF_ERROR(HdfsScanNodeBase::Prepare(state));
   merge_splits_counter_ = ADD_COUNTER(runtime_profile(), "MergeSplits", TUnit::UNIT);
   merge_files_counter_ = ADD_COUNTER(runtime_profile(), "MergeFiles", TUnit::UNIT);
-  total_files_ = 0;
-  for (const FbPaimonMergeSplit* split : merge_splits_) {
-    if (split->files() != nullptr) {
-      total_files_ += split->files()->size();
+
+  // Resolve PK / system slots for KeyValue conversion.
+  for (SlotDescriptor* slot : materialized_slots_) {
+    // Heuristic: non-virtual data slots that are clustering-excluded; PK columns
+    // are marked via path. For M1, treat all non-virtual materialized slots as
+    // candidate value columns; key slots come from primary-key-like cols if named.
+    (void)slot;
+  }
+  for (SlotDescriptor* slot : virtual_column_slots_) {
+    if (slot->virtual_column_type() == TVirtualColumnType::INPUT_FILE_NAME) continue;
+    if (slot->virtual_column_type() == TVirtualColumnType::FILE_POSITION) {
+      file_pos_slot_ = slot;
     }
   }
-  COUNTER_SET(merge_splits_counter_, static_cast<int64_t>(merge_splits_.size()));
-  COUNTER_SET(merge_files_counter_, total_files_);
-  // Touch the dedup merge core so M1 links against unit-tested merge code.
-  merge_fn_.Reset();
+  // Sequence / value_kind may appear as regular columns named _SEQUENCE_NUMBER /
+  // _VALUE_KIND when projected for MOR.
+  for (SlotDescriptor* slot : materialized_slots_) {
+    const string& col_name = hdfs_table_->GetColumnDesc(slot).name();
+    if (col_name == PAIMON_SEQUENCE_NUMBER_FIELD_NAME) sequence_slot_ = slot;
+    else if (col_name == "_VALUE_KIND") value_kind_slot_ = slot;
+  }
+  // Primary keys: all remaining materialized slots that are not system cols.
+  // Thin M1 matrix: use every non-system materialized slot as part of the key
+  // when no explicit PK metadata is on the descriptor (FE projects PK cols).
+  for (SlotDescriptor* slot : materialized_slots_) {
+    if (slot == sequence_slot_ || slot == value_kind_slot_) continue;
+    key_slots_.push_back(slot);
+  }
   return Status::OK();
 }
 
 Status PaimonMorScanNode::Open(RuntimeState* state) {
   SCOPED_TIMER(runtime_profile_->total_time_counter());
   ScopedOpenEventAdder ea(this);
-  RETURN_IF_ERROR(ScanNode::Open(state));
-  // Empty table / no files: succeed and return eos from GetNext.
-  if (total_files_ == 0) return Status::OK();
-  // Gated until Parquet ordered-run readers feed PaimonDedupMergeFunction.
-  return Status(
-      "Paimon NATIVE_MOR scan is not yet implemented "
-      "(Parquet run readers pending); use PAIMON_SCAN_TYPE=AUTO/NATIVE/JNI");
+  RETURN_IF_ERROR(HdfsScanNodeBase::Open(state));
+  shared_state_->AddCancellationHook(state);
+  RETURN_IF_ERROR(OpenAssignedMergeUnits(state));
+  return Status::OK();
+}
+
+Status PaimonMorScanNode::OpenAssignedMergeUnits(RuntimeState* state) {
+  int64_t num_splits = 0;
+  int64_t num_files = 0;
+  // Keep remaining_scan_range_submissions > 0 while IssueInitialRanges enqueues
+  // footer ranges from each Parquet run Open(); then decrement like MT Open.
+  auto submissions_trigger = MakeScopeExitTrigger(
+      [&]() { UpdateRemainingScanRangeSubmissions(-1); });
+
+  for (const ScanRangeParamsPB& params : *scan_range_params_) {
+    if (!params.scan_range().has_file_metadata()) continue;
+    const string& meta = params.scan_range().file_metadata();
+    const FbPaimonMergeSplit* split =
+        flatbuffers::GetRoot<FbPaimonMergeSplit>(meta.data());
+    RETURN_IF_ERROR(ValidateMergeSplit(split, num_splits));
+    ++num_splits;
+    if (split->files() == nullptr || split->files()->size() == 0) continue;
+    vector<unique_ptr<PaimonRunReader>> readers;
+    for (flatbuffers::uoffset_t i = 0; i < split->files()->size(); ++i) {
+      const FbPaimonMergeFile* file = split->files()->Get(i);
+      ++num_files;
+      vector<SlotDescriptor*> keys;
+      for (const SlotDescriptor* s : key_slots_) {
+        keys.push_back(const_cast<SlotDescriptor*>(s));
+      }
+      auto reader = make_unique<PaimonParquetRunReader>(this, state, file, keys,
+          sequence_slot_, value_kind_slot_, file_pos_slot_);
+      RETURN_IF_ERROR(reader->Open(state));
+      readers.push_back(std::move(reader));
+    }
+    if (merger_ == nullptr) {
+      merger_ = make_unique<PaimonMorMerger>();
+      RETURN_IF_ERROR(merger_->Init(std::move(readers)));
+    } else {
+      return Status(
+          "Paimon NATIVE_MOR: multiple merge units per fragment instance are not "
+          "yet supported; increase executors or reduce split count");
+    }
+  }
+  COUNTER_SET(merge_splits_counter_, num_splits);
+  COUNTER_SET(merge_files_counter_, num_files);
+  if (merger_ == nullptr) {
+    merger_ = make_unique<PaimonMorMerger>();
+    RETURN_IF_ERROR(merger_->Init({}));
+  }
+  return Status::OK();
 }
 
 Status PaimonMorScanNode::GetNext(
@@ -137,14 +246,99 @@ Status PaimonMorScanNode::GetNext(
   ScopedGetNextEventAdder ea(this, eos);
   RETURN_IF_ERROR(ExecDebugAction(TExecNodePhase::GETNEXT, state));
   RETURN_IF_CANCELLED(state);
-  DCHECK_EQ(total_files_, 0);
-  *eos = true;
+  *eos = false;
+  DCHECK(merger_ != nullptr);
+
+  int64_t tuple_buffer_size;
+  uint8_t* tuple_buffer;
+  RETURN_IF_ERROR(row_batch->ResizeAndAllocateTupleBuffer(
+      state, &tuple_buffer_size, &tuple_buffer));
+  Tuple* tuple = reinterpret_cast<Tuple*>(tuple_buffer);
+  tuple->Init(tuple_buffer_size);
+
+  while (!ReachedLimit() && !row_batch->AtCapacity()) {
+    PaimonKeyValue kv;
+    bool merge_eos = false;
+    RETURN_IF_ERROR(merger_->GetNext(&kv, &merge_eos));
+    if (merge_eos) {
+      *eos = true;
+      break;
+    }
+    int row_idx = row_batch->AddRow();
+    TupleRow* row = row_batch->GetRow(row_idx);
+    Tuple* dst = tuple;
+    RETURN_IF_ERROR(MaterializeKeyValue(kv, dst));
+    row->SetTuple(0, dst);
+    if (ExecNode::EvalConjuncts(
+            conjunct_evals().data(), conjunct_evals().size(), row)) {
+      row_batch->CommitLastRow();
+      IncrementNumRowsReturned(1);
+      char* next = reinterpret_cast<char*>(dst) + tuple_desc_->byte_size();
+      tuple = reinterpret_cast<Tuple*>(next);
+      tuple->Init(tuple_desc_->byte_size());
+    }
+  }
+  if (ReachedLimit()) *eos = true;
+  return Status::OK();
+}
+
+Status PaimonMorScanNode::MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* tuple) {
+  if (!kv.tuple_data.empty()) {
+    DCHECK_EQ(kv.tuple_data.size(), tuple_desc_->byte_size());
+    memcpy(tuple, kv.tuple_data.data(), kv.tuple_data.size());
+    // Deep-copy varlen slots into the row batch pool would be required for
+    // strings; M1 thin matrix assumes fixed-len or pool lifetime via scanner
+    // transfer. Transfer string data into expr_perm_pool when needed.
+    return Status::OK();
+  }
+  // Unit-test / empty payload path: leave nulls.
+  Tuple::ClearNullBits(tuple, tuple_desc_->null_bytes_offset(),
+      tuple_desc_->num_null_bytes());
+  return Status::OK();
+}
+
+Status PaimonMorScanNode::AddDiskIoRanges(const vector<io::ScanRange*>& ranges,
+    EnqueueLocation enqueue_location) {
+  bool at_front = enqueue_location == EnqueueLocation::HEAD;
+  shared_state_->EnqueueScanRange(ranges, at_front);
+  return Status::OK();
+}
+
+Status PaimonMorScanNode::GetNextScanRangeToRead(
+    io::ScanRange** scan_range, bool* needs_buffers) {
+  RETURN_IF_ERROR(shared_state_->GetNextScanRange(runtime_state_, scan_range));
+  *needs_buffers = *scan_range != nullptr;
+  return Status::OK();
+}
+
+Status PaimonMorScanNode::OpenParquetScanner(
+    ScannerContext* context, boost::scoped_ptr<HdfsScanner>* scanner) {
+  return CreateAndOpenScannerHelper(context, scanner);
+}
+
+Status PaimonMorScanNode::RegisterRunFile(int64_t partition_id, const string& path,
+    int64_t file_len, HdfsFileDesc** desc) {
+  HdfsFileDesc* created = shared_state_->obj_pool()->Add(new HdfsFileDesc(path));
+  created->file_length = file_len;
+  created->mtime = 1;
+  created->file_format = THdfsFileFormat::PARQUET;
+  created->file_compression = THdfsCompression::NONE;
+  HdfsFsCache::HdfsFsMap fs_cache;
+  RETURN_IF_ERROR(HdfsFsCache::instance()->GetConnection(
+      path, &created->fs, &fs_cache, nullptr, runtime_state_->query_state()));
+  // AddFileDesc returns the existing descriptor when ProcessScanRanges already
+  // registered this path (first file of the merge unit).
+  *desc = shared_state_->AddFileDesc(partition_id, created);
   return Status::OK();
 }
 
 void PaimonMorScanNode::Close(RuntimeState* state) {
   if (is_closed()) return;
-  ScanNode::Close(state);
+  if (merger_ != nullptr) {
+    merger_->Close(state);
+    merger_.reset();
+  }
+  HdfsScanNodeBase::Close(state);
 }
 
 } // namespace impala

@@ -85,7 +85,7 @@ public class PaimonScanPlanner {
       return mor;
     }
     // AUTO prefers Impala HDFS readers when eligible; NATIVE/JNI keep paimon-cpp/JNI.
-    // Eligible MOR stays on paimon-cpp/JNI until Parquet run readers land.
+    // Eligible MOR stays on paimon-cpp/JNI until differential harness asserts parity.
     if (mode == TPaimonScanTypeMode.AUTO) {
       PlanNode hdfs = tryCreateHdfsScanPlan(/* failIfIneligible */ false);
       if (hdfs != null) return hdfs;
@@ -123,7 +123,7 @@ public class PaimonScanPlanner {
           "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason);
     }
     // Phase M1: non-raw dedup tables are MOR candidates; AUTO keeps paimon-cpp/JNI
-    // until Parquet run readers land (NATIVE_MOR plans PaimonMorScanNode).
+    // (NATIVE_MOR plans PaimonMorScanNode for forced mode).
     if ("not-raw-convertible".equals(reason)
         && table_.getPaimonApiTable() instanceof DataTable) {
       List<PaimonSplit> splits = planSplits(table_.getPaimonApiTable());
@@ -165,6 +165,8 @@ public class PaimonScanPlanner {
       return null;
     }
     Preconditions.checkNotNull(splits);
+    // Synthetic HdfsTable so BE Parquet scanners resolve physical field IDs.
+    table_.enableNativeHdfsDescriptor();
     PaimonMorScanNode scan = new PaimonMorScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, table_, splits);
     scan.init(analyzer_);

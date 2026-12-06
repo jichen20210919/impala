@@ -213,6 +213,11 @@ class ScanRangeSharedState {
   /// Transfers all memory from 'pool' to 'template_pool_'.
   void TransferToSharedStatePool(MemPool* pool);
 
+  /// Registers 'desc' for (partition_id, desc->filename). No-op if already present.
+  /// Returns the registered descriptor (existing or 'desc'). Used by Paimon MOR to
+  /// register additional merge-unit files after HdfsScanPlanNode::Init().
+  HdfsFileDesc* AddFileDesc(int64_t partition_id, HdfsFileDesc* desc);
+
  private:
   friend class HdfsScanPlanNode;
 
@@ -226,7 +231,8 @@ class ScanRangeSharedState {
   std::unique_ptr<MemPool> template_pool_;
 
   /// partition_id, File path => file descriptor (which includes the file's splits).
-  /// Populated in HdfsScanPlanNode::Init() after which it is never modified.
+  /// Populated in HdfsScanPlanNode::Init(). Paimon MOR may register additional
+  /// merge-unit files via AddFileDesc() before scanners open.
   HdfsFileDesc::FileDescMap file_descs_;
 
   /// Scanner specific per file metadata (e.g. header information) and associated lock.

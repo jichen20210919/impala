@@ -31,8 +31,8 @@ import java.util.Map;
 /**
  * Phase M1 gates for Impala-native MOR (dedup-only). A null return means the
  * split set may use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR}.
- * {@code AUTO} still routes eligible MOR to paimon-cpp/JNI until Parquet run
- * readers land; use {@link #nativeMorPendingReason()} in AUTO logs.
+ * {@code AUTO} still routes eligible MOR to paimon-cpp/JNI until differential
+ * harness coverage; use {@link #nativeMorPendingReason()} in AUTO logs.
  *
  * Physical DVs must be applied inside each ordered run before merge (see BE
  * {@code PaimonDedupMergeFunction}).
@@ -76,9 +76,35 @@ public final class PaimonMorEligibility {
         if (dataSplit.isStreaming()) return "streaming-split";
         if (dataSplit.rawConvertible()) continue;
         sawNonRaw = true;
+        String fileReason = ineligibleFilesReason(dataSplit);
+        if (fileReason != null) return fileReason;
       }
     }
     if (!sawNonRaw) return "all-raw-convertible";
+    return null;
+  }
+
+  /**
+   * Thin M1 matrix: Parquet-only files with a single schema_id inside each
+   * non-raw merge unit. Null when the DataSplit files look eligible.
+   */
+  static String ineligibleFilesReason(DataSplit dataSplit) {
+    if (dataSplit.dataFiles() == null || dataSplit.dataFiles().isEmpty()) {
+      return "empty-merge-unit";
+    }
+    Integer schemaId = null;
+    for (org.apache.paimon.io.DataFileMeta meta : dataSplit.dataFiles()) {
+      if (meta == null) return "null-data-file";
+      String fmt = meta.fileFormat();
+      if (fmt != null && !fmt.isEmpty() && !"parquet".equalsIgnoreCase(fmt)) {
+        return "format:" + fmt.toLowerCase(Locale.ROOT);
+      }
+      if (schemaId == null) {
+        schemaId = (int) meta.schemaId();
+      } else if (schemaId != (int) meta.schemaId()) {
+        return "mixed-schema-id";
+      }
+    }
     return null;
   }
 }

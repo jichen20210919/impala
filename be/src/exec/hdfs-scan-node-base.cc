@@ -267,7 +267,9 @@ Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* stat
       DCHECK(params.scan_range().has_hdfs_file_split());
       const HdfsFileSplitPB& split = params.scan_range().hdfs_file_split();
       const org::apache::impala::fb::FbSplitFileMetadata* file_metadata = nullptr;
-      if (params.scan_range().has_file_metadata()) {
+      // Paimon MOR puts FbPaimonMergeSplit in file_metadata (not FbSplitFileMetadata).
+      if (params.scan_range().has_file_metadata()
+          && tnode_->node_type != TPlanNodeType::PAIMON_MOR_SCAN_NODE) {
         file_metadata =
             flatbuffers::GetRoot<org::apache::impala::fb::FbSplitFileMetadata>(
                 params.scan_range().file_metadata().c_str());
@@ -293,6 +295,11 @@ Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* stat
 
       filesystem::path file_path;
       if (hdfs_table_->IsIcebergTable() && split.relative_path().empty()) {
+        file_path.append(split.absolute_path(), filesystem::path::codecvt());
+      } else if (hdfs_table_->IsPaimonHdfsTable() && split.has_absolute_path()
+          && !split.absolute_path().empty()
+          && (split.relative_path().empty()
+              || split.relative_path() == split.absolute_path())) {
         file_path.append(split.absolute_path(), filesystem::path::codecvt());
       } else {
         file_path.append(partition_desc->location(), filesystem::path::codecvt())
@@ -1324,6 +1331,17 @@ const HdfsFileDesc* ScanRangeSharedState::GetFileDesc(
   auto file_desc_map_key = make_pair(partition_id, filename);
   DCHECK(file_descs_.find(file_desc_map_key) != file_descs_.end());
   return file_descs_[file_desc_map_key];
+}
+
+HdfsFileDesc* ScanRangeSharedState::AddFileDesc(
+    int64_t partition_id, HdfsFileDesc* desc) {
+  DCHECK(desc != nullptr);
+  auto key = make_pair(partition_id, desc->filename);
+  auto it = file_descs_.find(key);
+  if (it != file_descs_.end()) return it->second;
+  file_descs_[key] = desc;
+  per_type_files_[desc->file_format].push_back(desc);
+  return desc;
 }
 
 void ScanRangeSharedState::SetFileMetadata(

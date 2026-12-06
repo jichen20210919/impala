@@ -17,33 +17,30 @@
 
 #pragma once
 
-#include <string>
+#include <deque>
+#include <memory>
 #include <vector>
 
-#include "exec/paimon/paimon-dedup-merge-function.h"
-#include "exec/scan-node.h"
+#include "exec/hdfs-scan-node-base.h"
+#include "exec/paimon/paimon-mor-merger.h"
 #include "gen-cpp/PaimonObjects_generated.h"
 
 namespace impala {
 
-class RuntimeState;
-class Status;
+class SlotDescriptor;
 
-/// Plan-time state for Impala-native Paimon MOR (Phase M1 scaffolding).
-/// Parses FbPaimonMergeSplit payloads; Parquet run readers are not wired yet.
-class PaimonMorScanPlanNode : public ScanPlanNode {
+/// Plan-time state for Impala-native Paimon MOR. Extends HdfsScanPlanNode so
+/// Parquet ordered-run readers can host HdfsParquetScanner (MT GetNext path).
+class PaimonMorScanPlanNode : public HdfsScanPlanNode {
  public:
   Status Init(const TPlanNode& tnode, FragmentState* state) override;
   Status CreateExecNode(RuntimeState* state, ExecNode** node) const override;
   ~PaimonMorScanPlanNode() override {}
-
-  /// Validated FlatBuffer roots owned by 'tnode' binary buffers.
-  std::vector<const org::apache::impala::fb::FbPaimonMergeSplit*> merge_splits_;
 };
 
-/// Gated MOR scan: validates merge-split metadata and links the dedup merge
-/// core. Open() fails closed when any split has files until run readers land.
-class PaimonMorScanNode : public ScanNode {
+/// Native MOR scan: one merge unit per assigned scan range (FbPaimonMergeSplit in
+/// file_metadata). Sequential Parquet run readers + DV-before-merge + dedup heap.
+class PaimonMorScanNode : public HdfsScanNodeBase {
  public:
   PaimonMorScanNode(ObjectPool* pool, const PaimonMorScanPlanNode& pnode,
       const DescriptorTbl& descs);
@@ -54,12 +51,41 @@ class PaimonMorScanNode : public ScanNode {
   Status GetNext(RuntimeState* state, RowBatch* row_batch, bool* eos) override;
   void Close(RuntimeState* state) override;
 
+  bool HasRowBatchQueue() const override { return false; }
+
+  Status AddDiskIoRanges(const std::vector<io::ScanRange*>& ranges,
+      EnqueueLocation enqueue_location = EnqueueLocation::TAIL) override;
+
+  /// Exposed for PaimonParquetRunReader to open HdfsParquetScanner.
+  Status OpenParquetScanner(
+      ScannerContext* context, boost::scoped_ptr<HdfsScanner>* scanner);
+
+  /// Registers a Parquet data file for ordered-run reading.
+  Status RegisterRunFile(int64_t partition_id, const string& path, int64_t file_len,
+      HdfsFileDesc** desc);
+
+  /// Wrappers for protected HdfsScanNodeBase / ExecNode helpers used by run readers.
+  Status StartNextScanRangeForRun(const std::vector<FilterContext>& filter_ctxs,
+      int64_t* reservation, io::ScanRange** scan_range) {
+    return StartNextScanRange(filter_ctxs, reservation, scan_range);
+  }
+  BufferPool::ClientHandle* BufferPoolClientForRun() { return buffer_pool_client(); }
+
+ protected:
+  Status GetNextScanRangeToRead(io::ScanRange** scan_range, bool* needs_buffers)
+      override;
+
  private:
-  const std::vector<const org::apache::impala::fb::FbPaimonMergeSplit*>&
-      merge_splits_;
-  /// Instantiated so M1 links against the dedup merge unit core.
-  PaimonDedupMergeFunction merge_fn_;
-  int64_t total_files_ = 0;
+  Status OpenAssignedMergeUnits(RuntimeState* state);
+  Status MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* tuple);
+
+  std::deque<io::ScanRange*> pending_ranges_;
+  std::unique_ptr<PaimonMorMerger> merger_;
+  std::vector<const SlotDescriptor*> key_slots_;
+  const SlotDescriptor* sequence_slot_ = nullptr;
+  const SlotDescriptor* value_kind_slot_ = nullptr;
+  const SlotDescriptor* file_pos_slot_ = nullptr;
+
   RuntimeProfile::Counter* merge_splits_counter_ = nullptr;
   RuntimeProfile::Counter* merge_files_counter_ = nullptr;
 };
