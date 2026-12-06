@@ -22,27 +22,37 @@ import org.apache.paimon.CoreOptions;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.Split;
+import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.DataTypeRoot;
+import org.apache.paimon.types.RowType;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Gates for Impala-native MOR (dedup-only). A null return means the split set
- * may use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR}
- * or {@code AUTO} when HDFS-raw is ineligible.
+ * Gates for Impala-native MOR (deduplicate + aggregation with a thin aggregator
+ * matrix). A null return means the split set may use {@code PaimonMorScanNode}
+ * under {@code PAIMON_SCAN_TYPE=NATIVE_MOR} or {@code AUTO} when HDFS-raw is
+ * ineligible.
  *
  * Physical DVs must be applied inside each ordered run before merge (see BE
- * {@code PaimonDedupMergeFunction}).
+ * {@code PaimonDedupMergeFunction} / {@code PaimonAggregationMergeFunction}).
  */
 public final class PaimonMorEligibility {
+  private static final String FIELD_AGG_PREFIX = "fields.";
+  private static final String FIELD_AGG_SUFFIX = ".aggregate-function";
+  private static final String FIELDS_DEFAULT_AGG = "fields.default-aggregate-function";
+
   private PaimonMorEligibility() {}
 
   /**
- * Null when the table/splits look like dedup-only Parquet/ORC MOR candidates.
- * Non-null is a short ineligibility reason (merge engine, format, raw, etc.).
- */
+   * Null when the table/splits look like native MOR candidates. Non-null is a
+   * short ineligibility reason (merge engine, unsupported agg, format, raw).
+   */
   public static String ineligibleReason(DataTable table, List<PaimonSplit> splits) {
     Map<String, String> options =
         table.options() == null ? Collections.emptyMap() : table.options();
@@ -51,8 +61,14 @@ public final class PaimonMorEligibility {
     }
     CoreOptions core = new CoreOptions(options);
     String engine = core.mergeEngine().toString().toLowerCase(Locale.ROOT);
-    // Dedup-only for M1; partial-update / aggregation stay on JNI.
-    if (!"deduplicate".equals(engine)) return "merge-engine:" + engine;
+    if ("deduplicate".equals(engine)) {
+      // ok
+    } else if ("aggregation".equals(engine)) {
+      String aggReason = ineligibleAggregationReason(table, options);
+      if (aggReason != null) return aggReason;
+    } else {
+      return "merge-engine:" + engine;
+    }
 
     String format = core.fileFormatString();
     if (format != null && !format.isEmpty()
@@ -77,6 +93,125 @@ public final class PaimonMorEligibility {
     }
     if (!sawNonRaw) return "all-raw-convertible";
     return null;
+  }
+
+  /**
+   * Thin aggregation matrix: primary_key / last_value / last_non_null_value /
+   * sum(BIGINT). Null when every non-PK value column is supported.
+   */
+  static String ineligibleAggregationReason(
+      DataTable table, Map<String, String> options) {
+    Set<String> pks = new HashSet<>();
+    for (String pk : table.primaryKeys()) {
+      pks.add(pk.toLowerCase(Locale.ROOT));
+    }
+    Set<String> sequenceFields = new HashSet<>();
+    String seqOpt = options.get("sequence.field");
+    if (seqOpt != null && !seqOpt.isEmpty()) {
+      for (String s : seqOpt.split(",")) {
+        sequenceFields.add(s.trim().toLowerCase(Locale.ROOT));
+      }
+    }
+    String defaultAgg = options.get(FIELDS_DEFAULT_AGG);
+    if (defaultAgg == null || defaultAgg.isEmpty()) {
+      defaultAgg = "last_non_null_value";
+    }
+    RowType rowType = table.rowType();
+    for (DataField field : rowType.getFields()) {
+      String name = field.name();
+      String lower = name.toLowerCase(Locale.ROOT);
+      String agg;
+      if (pks.contains(lower)) {
+        agg = "primary_key";
+      } else if (sequenceFields.contains(lower)) {
+        agg = "last_value";
+      } else {
+        String key = FIELD_AGG_PREFIX + name + FIELD_AGG_SUFFIX;
+        agg = options.get(key);
+        if (agg == null || agg.isEmpty()) {
+          // Also try lowercase field name (Impala identifiers).
+          agg = options.get(FIELD_AGG_PREFIX + lower + FIELD_AGG_SUFFIX);
+        }
+        if (agg == null || agg.isEmpty()) agg = defaultAgg;
+      }
+      String normalized = normalizeAgg(agg);
+      if (normalized == null) {
+        return "agg-function:" + lower + "=" + agg.toLowerCase(Locale.ROOT);
+      }
+      if ("sum".equals(normalized)
+          && field.type().getTypeRoot() != DataTypeRoot.BIGINT) {
+        return "agg-sum-type:" + lower;
+      }
+    }
+    return null;
+  }
+
+  /** Null when the name is outside the supported thin matrix. */
+  static String normalizeAgg(String agg) {
+    if (agg == null) return null;
+    String n = agg.toLowerCase(Locale.ROOT).trim();
+    switch (n) {
+      case "sum":
+      case "last_value":
+      case "last_non_null_value":
+      case "last_non_null":
+      case "primary_key":
+        return "last_non_null".equals(n) ? "last_non_null_value" : n;
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Resolves per-column aggregators for thrift (lowercase names). Primary keys
+   * are included as {@code primary_key}. Defaults match Paimon.
+   */
+  public static java.util.LinkedHashMap<String, String> resolveAggColumns(
+      DataTable table) {
+    Map<String, String> options =
+        table.options() == null ? Collections.emptyMap() : table.options();
+    java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
+    Set<String> pks = new HashSet<>();
+    for (String pk : table.primaryKeys()) {
+      pks.add(pk.toLowerCase(Locale.ROOT));
+    }
+    Set<String> sequenceFields = new HashSet<>();
+    String seqOpt = options.get("sequence.field");
+    if (seqOpt != null && !seqOpt.isEmpty()) {
+      for (String s : seqOpt.split(",")) {
+        sequenceFields.add(s.trim().toLowerCase(Locale.ROOT));
+      }
+    }
+    String defaultAgg = options.get(FIELDS_DEFAULT_AGG);
+    if (defaultAgg == null || defaultAgg.isEmpty()) {
+      defaultAgg = "last_non_null_value";
+    }
+    for (DataField field : table.rowType().getFields()) {
+      String lower = field.name().toLowerCase(Locale.ROOT);
+      String agg;
+      if (pks.contains(lower)) {
+        agg = "primary_key";
+      } else if (sequenceFields.contains(lower)) {
+        agg = "last_value";
+      } else {
+        String key = FIELD_AGG_PREFIX + field.name() + FIELD_AGG_SUFFIX;
+        agg = options.get(key);
+        if (agg == null || agg.isEmpty()) {
+          agg = options.get(FIELD_AGG_PREFIX + lower + FIELD_AGG_SUFFIX);
+        }
+        if (agg == null || agg.isEmpty()) agg = defaultAgg;
+      }
+      String normalized = normalizeAgg(agg);
+      out.put(lower, normalized != null ? normalized : "last_non_null_value");
+    }
+    return out;
+  }
+
+  public static boolean aggregationRemoveRecordOnDelete(DataTable table) {
+    Map<String, String> options =
+        table.options() == null ? Collections.emptyMap() : table.options();
+    String v = options.get("aggregation.remove-record-on-delete");
+    return v != null && Boolean.parseBoolean(v);
   }
 
   /**

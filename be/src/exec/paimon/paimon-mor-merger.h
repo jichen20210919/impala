@@ -24,18 +24,24 @@
 #include "common/status.h"
 #include "exec/paimon/paimon-dedup-merge-function.h"
 #include "exec/paimon/paimon-key-comparator.h"
+#include "exec/paimon/paimon-merge-function.h"
 #include "exec/paimon/paimon-run-reader.h"
 
 namespace impala {
 
 class RuntimeState;
 
-/// Streaming k-way dedup merge over opened PaimonRunReaders.
-/// Callers Open() readers first; DV filtering happens inside each reader.
+/// Streaming k-way merge over opened PaimonRunReaders. Dedup or aggregation
+/// behavior is supplied via {@link PaimonMergeFunction}. Callers Open()
+/// readers first; DV filtering happens inside each reader.
 class PaimonMorMerger {
  public:
+  /// Defaults to deduplicate when merge_fn is null.
+  explicit PaimonMorMerger(
+      std::unique_ptr<PaimonMergeFunction> merge_fn = nullptr);
+
   Status Init(std::vector<std::unique_ptr<PaimonRunReader>> readers);
-  /// Returns the next surviving KeyValue after dedup. Sets *eos when done.
+  /// Returns the next surviving KeyValue after merge. Sets *eos when done.
   Status GetNext(PaimonKeyValue* out, bool* eos);
   void Close(RuntimeState* state);
 
@@ -60,7 +66,7 @@ class PaimonMorMerger {
   std::vector<size_t> batch_pos_;
   std::vector<bool> reader_eos_;
   std::priority_queue<HeapEntry, std::vector<HeapEntry>, HeapGreater> heap_;
-  PaimonDedupMergeFunction merge_fn_;
+  std::unique_ptr<PaimonMergeFunction> merge_fn_;
   PaimonKeyComparator cmp_;
   bool inited_ = false;
 };

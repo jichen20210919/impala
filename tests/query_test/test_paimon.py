@@ -199,6 +199,18 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     explain = '\n'.join(self._explain(sql, 'native_mor'))
     assert 'SCAN PAIMON MOR' in explain
 
+  def test_differential_mor_aggregation_vs_jni(self, vector):
+    """Aggregation merge-engine (sum BIGINT) parity vs JNI."""
+    sql = ('select id, amount from functional_parquet.paimon_aggregation_pk '
+           'order by id')
+    jni = self._query_rows(sql, 'jni')
+    native = self._query_rows(sql, 'native_mor')
+    assert jni == native
+    assert len(native) == 2
+    explain = '\n'.join(self._explain(sql, 'native_mor'))
+    assert 'SCAN PAIMON MOR' in explain
+    assert 'merge engine: aggregation' in explain
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):

@@ -159,3 +159,15 @@ PLAN-ROOT SINK
    merge engine: deduplicate
    row-size=33B cardinality=unavailable
 ====
+# NATIVE_MOR plans SCAN PAIMON MOR for aggregation (sum BIGINT) tables.
+select id, amount from functional_parquet.paimon_aggregation_pk;
+---- QUERYOPTIONS
+paimon_scan_type=native_mor
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_aggregation_pk]
+   merge units: 1
+   merge engine: aggregation
+   row-size=21B cardinality=unavailable
+====

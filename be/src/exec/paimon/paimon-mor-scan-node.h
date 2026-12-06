@@ -84,14 +84,19 @@ class PaimonMorScanNode : public HdfsScanNodeBase {
   Status OpenAssignedMergeUnits(RuntimeState* state);
   Status MaterializeKeyValue(
       const PaimonKeyValue& kv, Tuple* tuple, MemPool* pool);
+  /// Builds dedup or aggregation merge function from thrift metadata.
+  Status CreateMergeFunction(std::unique_ptr<PaimonMergeFunction>* out);
 
   /// Per-instance footer/scan ranges from IssueInitialRanges (not shared MT queue).
   std::deque<io::ScanRange*> pending_ranges_;
   std::unique_ptr<PaimonMorMerger> merger_;
+  /// Owns varlen copies produced while aggregating string columns.
+  std::unique_ptr<MemPool> merge_varlen_pool_;
   std::vector<const SlotDescriptor*> key_slots_;
   const SlotDescriptor* sequence_slot_ = nullptr;
   const SlotDescriptor* value_kind_slot_ = nullptr;
   const SlotDescriptor* file_pos_slot_ = nullptr;
+  string merge_engine_ = "deduplicate";
 
   RuntimeProfile::Counter* merge_splits_counter_ = nullptr;
   RuntimeProfile::Counter* merge_files_counter_ = nullptr;

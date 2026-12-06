@@ -130,8 +130,9 @@ public class PaimonScanPlanner {
   }
 
   /**
-   * Builds {@link PaimonMorScanNode} for dedup-only non-raw splits. Returns null when
-   * ineligible and {@code failIfIneligible} is false; throws when force mode fails.
+   * Builds {@link PaimonMorScanNode} for eligible non-raw splits (deduplicate /
+   * aggregation). Returns null when ineligible and {@code failIfIneligible} is
+   * false; throws when force mode fails.
    */
   private PlanNode tryCreateMorScanPlan(boolean failIfIneligible)
       throws ImpalaException {
@@ -161,8 +162,7 @@ public class PaimonScanPlanner {
     PaimonMorScanNode scan = new PaimonMorScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, table_, splits);
     scan.init(analyzer_);
-    LOG.info("Paimon scan of {} uses Impala-native MOR (deduplicate)",
-        table_.getFullName());
+    LOG.info("Paimon scan of {} uses Impala-native MOR", table_.getFullName());
     return scan;
   }
 

@@ -22,18 +22,19 @@
 
 #include "exec/paimon/paimon-key-comparator.h"
 #include "exec/paimon/paimon-key-value.h"
+#include "exec/paimon/paimon-merge-function.h"
 
 namespace impala {
 
 /// Deduplicating merge: fold versions older→newer; final DELETE emits no row.
 /// Callers must feed only records that survived per-run DV filtering.
-class PaimonDedupMergeFunction {
+class PaimonDedupMergeFunction : public PaimonMergeFunction {
  public:
-  void Reset();
-  void Add(const PaimonKeyValue& kv);
+  void Reset() override;
+  void Add(const PaimonKeyValue& kv) override;
 
   /// Nullopt when the key is deleted or no versions were added.
-  std::optional<PaimonKeyValue> Result() const;
+  std::optional<PaimonKeyValue> Result() const override;
 
   /// K-way merge of pre-sorted runs (each run sorted by PaimonKeyComparator).
   /// Physically deleted records (DV) are skipped before folding.

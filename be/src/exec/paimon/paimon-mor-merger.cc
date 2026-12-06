@@ -23,6 +23,10 @@
 
 namespace impala {
 
+PaimonMorMerger::PaimonMorMerger(unique_ptr<PaimonMergeFunction> merge_fn)
+  : merge_fn_(merge_fn != nullptr ? std::move(merge_fn) :
+                make_unique<PaimonDedupMergeFunction>()) {}
+
 Status PaimonMorMerger::Init(std::vector<std::unique_ptr<PaimonRunReader>> readers) {
   readers_ = std::move(readers);
   batches_.resize(readers_.size());
@@ -95,17 +99,17 @@ Status PaimonMorMerger::GetNext(PaimonKeyValue* out, bool* eos) {
     }
     HeapEntry top = heap_.top();
     heap_.pop();
-    merge_fn_.Reset();
-    merge_fn_.Add(top.kv);
+    merge_fn_->Reset();
+    merge_fn_->Add(top.kv);
     RETURN_IF_ERROR(AdvanceHeap(top.reader_idx));
 
     while (!heap_.empty() && cmp_.CompareKeys(heap_.top().kv, top.kv) == 0) {
       HeapEntry same = heap_.top();
       heap_.pop();
-      merge_fn_.Add(same.kv);
+      merge_fn_->Add(same.kv);
       RETURN_IF_ERROR(AdvanceHeap(same.reader_idx));
     }
-    auto result = merge_fn_.Result();
+    auto result = merge_fn_->Result();
     if (!result.has_value()) continue; // Logical delete — next key.
     *out = std::move(*result);
     return Status::OK();

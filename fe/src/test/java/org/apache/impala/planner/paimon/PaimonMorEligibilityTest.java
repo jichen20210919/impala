@@ -43,7 +43,7 @@ import java.nio.file.Files;
 import java.util.Collections;
 
 /**
- * Coverage for {@link PaimonMorEligibility} dedup-only Parquet/ORC gates.
+ * Coverage for {@link PaimonMorEligibility} dedup/aggregation Parquet/ORC gates.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
@@ -83,6 +83,51 @@ public class PaimonMorEligibilityTest {
             CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
         .build();
     assertEquals("merge-engine:partial-update", check(schema, nonRawSplit()));
+  }
+
+  @Test
+  public void testAggregationSumBigintEligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("amount", DataTypes.BIGINT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.amount.aggregate-function", "sum")
+        .build();
+    assertNull(check(schema, nonRawSplit()));
+  }
+
+  @Test
+  public void testAggregationSumNonBigintIneligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("amount", DataTypes.INT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.amount.aggregate-function", "sum")
+        .build();
+    assertEquals("agg-sum-type:amount", check(schema, nonRawSplit()));
+  }
+
+  @Test
+  public void testAggregationUnsupportedFuncIneligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.v.aggregate-function", "listagg")
+        .build();
+    assertEquals("agg-function:v=listagg", check(schema, nonRawSplit()));
   }
 
   @Test

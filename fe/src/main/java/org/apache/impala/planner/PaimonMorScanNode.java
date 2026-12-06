@@ -36,12 +36,14 @@ import org.apache.impala.catalog.paimon.PaimonStructField;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.paimon.PaimonMorEligibility;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.THdfsCompression;
 import org.apache.impala.thrift.THdfsFileSplit;
 import org.apache.impala.thrift.THdfsScanNode;
 import org.apache.impala.thrift.TNetworkAddress;
+import org.apache.impala.thrift.TPaimonAggColumn;
 import org.apache.impala.thrift.TPaimonMorScanNode;
 import org.apache.impala.thrift.TPlanNode;
 import org.apache.impala.thrift.TPlanNodeType;
@@ -50,6 +52,7 @@ import org.apache.impala.thrift.TScanRange;
 import org.apache.impala.thrift.TScanRangeLocation;
 import org.apache.impala.thrift.TScanRangeLocationList;
 import org.apache.impala.thrift.TScanRangeSpec;
+import org.apache.paimon.CoreOptions;
 import org.apache.impala.util.BitUtil;
 import org.apache.impala.service.BackendConfig;
 import org.apache.paimon.io.DataFileMeta;
@@ -65,14 +68,15 @@ import java.util.List;
  * Impala-native Paimon merge-on-read scan ({@code PAIMON_SCAN_TYPE=NATIVE_MOR}).
  * Each planned {@link DataSplit} stays one merge unit encoded as
  * {@code FbPaimonMergeSplit} on {@code TScanRange.file_metadata}. Files are ordered
- * runs, not independent HDFS scans. Dedup-only Parquet/ORC. BE hosts
- * Parquet/ORC scanners via synthetic {@code hdfs_scan_node} fields.
+ * runs, not independent HDFS scans. Deduplicate / aggregation Parquet/ORC. BE
+ * hosts Parquet/ORC scanners via synthetic {@code hdfs_scan_node} fields.
  */
 public class PaimonMorScanNode extends ScanNode {
   private static final long SYNTHETIC_PARTITION_ID = 0L;
 
   private final FePaimonTable table_;
   private final String tableLocation_;
+  private final String mergeEngine_;
   private final List<ByteBuffer> mergeSplits_ = Lists.newArrayList();
   /** First data file per merge unit; used for scheduling {@link THdfsFileSplit}. */
   private final List<FileAnchor> firstFiles_ = Lists.newArrayList();
@@ -97,6 +101,12 @@ public class PaimonMorScanNode extends ScanNode {
     Table api = table_.getPaimonApiTable();
     Preconditions.checkState(api instanceof DataTable);
     tableLocation_ = ((DataTable) api).location().toString();
+    String engine = "deduplicate";
+    if (api.options() != null) {
+      String opt = api.options().get(CoreOptions.MERGE_ENGINE.key());
+      if (opt != null && !opt.isEmpty()) engine = opt.toLowerCase();
+    }
+    mergeEngine_ = engine;
     conjuncts_ = conjuncts;
     long splitId = 0;
     for (PaimonSplit paimonSplit : splits) {
@@ -229,6 +239,16 @@ public class PaimonMorScanNode extends ScanNode {
         mor.addToPrimary_key_columns(pk.toLowerCase());
       }
     }
+    mor.setMerge_engine(mergeEngine_);
+    if ("aggregation".equals(mergeEngine_) && api instanceof DataTable) {
+      DataTable dataTable = (DataTable) api;
+      for (java.util.Map.Entry<String, String> e :
+          PaimonMorEligibility.resolveAggColumns(dataTable).entrySet()) {
+        mor.addToAgg_columns(new TPaimonAggColumn(e.getKey(), e.getValue()));
+      }
+      mor.setRemove_record_on_delete(
+          PaimonMorEligibility.aggregationRemoveRecordOnDelete(dataTable));
+    }
     msg.setPaimon_mor_scan_node(mor);
   }
 
@@ -258,7 +278,8 @@ public class PaimonMorScanNode extends ScanNode {
     if (detailLevel.ordinal() >= TExplainLevel.STANDARD.ordinal()) {
       output.append(detailPrefix)
           .append("merge units: ").append(mergeSplits_.size()).append("\n");
-      output.append(detailPrefix).append("merge engine: deduplicate\n");
+      output.append(detailPrefix).append("merge engine: ").append(mergeEngine_)
+          .append("\n");
       if (!conjuncts_.isEmpty()) {
         output.append(detailPrefix).append("predicates: ")
             .append(Expr.getExplainString(conjuncts_, detailLevel)).append("\n");

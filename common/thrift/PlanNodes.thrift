@@ -556,13 +556,28 @@ struct TPaimonDeleteNode {
   1: optional bool clear_file_path_slot
 }
 
+// Per-column aggregator for merge-engine=aggregation (and sequence-group
+// partial-update fields later). Names are lowercase Impala identifiers.
+struct TPaimonAggColumn {
+  1: required string column_name
+  // sum | last_non_null_value | last_value | primary_key
+  2: required string aggregate_function
+}
+
 // Impala-native Paimon MOR scan. Each element of merge_splits is a FlatBuffer
-// FbPaimonMergeSplit (one Paimon DataSplit). Dedup-only in M1.
+// FbPaimonMergeSplit (one Paimon DataSplit).
 struct TPaimonMorScanNode {
   1: required list<binary> merge_splits
   // Primary-key column names (lowercase) for KeyValue merge. Required for
-  // deduplicate; must match Paimon table.primaryKeys().
+  // deduplicate/aggregation; must match Paimon table.primaryKeys().
   2: optional list<string> primary_key_columns
+  // deduplicate | aggregation. Defaults to deduplicate when unset.
+  3: optional string merge_engine
+  // Non-PK value columns and their aggregators when merge_engine=aggregation.
+  // Omitted columns default to last_non_null_value (Paimon default).
+  4: optional list<TPaimonAggColumn> agg_columns
+  // Paimon aggregation.remove-record-on-delete (default false).
+  5: optional bool remove_record_on_delete
 }
 
 // Top-level struct for a join node. Elements that are shared between the different

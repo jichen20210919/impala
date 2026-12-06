@@ -27,6 +27,7 @@ add_library(ExecPaimon
  impala-paimon-memory-pool.cc
  impala-paimon-output-stream.cc
  paimon-async-read-completer.cc
+ paimon-aggregation-merge-function.cc
  paimon-dedup-merge-function.cc
  paimon-key-comparator.cc
  paimon-scan-node.cc
@@ -134,6 +135,7 @@ endif()
 add_library(ExecPaimonTests STATIC
   impala-paimon-input-stream-test.cc
   impala-paimon-memory-pool-test.cc
+  paimon-aggregation-merge-function-test.cc
   paimon-dedup-merge-function-test.cc
   paimon-deletion-vector-test.cc
   paimon-mor-merger-test.cc
@@ -144,6 +146,8 @@ add_dependencies(ExecPaimonTests gen-deps)
 
 ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-input-stream-test ImpalaPaimonInputStreamTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-memory-pool-test ImpalaPaimonMemoryPoolTest.*)
+ADD_UNIFIED_BE_LSAN_TEST(paimon-aggregation-merge-function-test
+  PaimonAggregationMergeFunctionTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-dedup-merge-function-test
   PaimonKeyComparatorTest.*:PaimonDedupMergeFunctionTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-deletion-vector-test PaimonDeletionVectorTest.*)
