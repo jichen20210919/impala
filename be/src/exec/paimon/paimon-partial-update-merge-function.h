@@ -19,6 +19,7 @@
 
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "exec/paimon/paimon-key-value.h"
@@ -28,29 +29,42 @@ namespace impala {
 
 class MemPool;
 class SlotDescriptor;
+class Tuple;
 class TupleDescriptor;
 
-/// Thin partial-update merge (no sequence-group): cover non-null fields from
-/// newer versions. Matches Paimon PartialUpdateMergeFunction without field
-/// sequence groups. Retracts: ignore_delete skips; remove_record_on_delete
-/// drops the key on DELETE; otherwise retracts are rejected (Result empty and
-/// error_message set).
+/// One fields.<seq>.sequence-group=<cols> binding. Sequence slots are compared
+/// ascending (null sequence group = empty / skipped). Protected slots update
+/// only when the incoming sequence is not older than the accumulator.
+struct PaimonSequenceGroupSpec {
+  std::vector<const SlotDescriptor*> sequence_slots;
+  std::vector<const SlotDescriptor*> protected_slots;
+  /// True when any sequence slot is listed in
+  /// partial-update.remove-record-on-sequence-group.
+  bool remove_record_on_delete = false;
+};
+
+/// Partial-update merge: non-null field cover, optional sequence-group gating,
+/// ignore-delete / remove-record-on-delete / remove-record-on-sequence-group.
+/// Thin matrix: no nested field aggregators inside sequence groups (cover /
+/// null-on-retract only). Sequence slots must be INT or BIGINT.
 class PaimonPartialUpdateMergeFunction : public PaimonMergeFunction {
  public:
   PaimonPartialUpdateMergeFunction() = default;
   PaimonPartialUpdateMergeFunction(const TupleDescriptor* tuple_desc,
       std::vector<const SlotDescriptor*> value_slots, bool remove_record_on_delete,
-      bool ignore_delete, MemPool* varlen_pool);
+      bool ignore_delete, MemPool* varlen_pool,
+      std::vector<PaimonSequenceGroupSpec> sequence_groups = {});
 
   void Reset() override;
   void Add(const PaimonKeyValue& kv) override;
   std::optional<PaimonKeyValue> Result() const override;
   Status GetError() const override;
 
-  /// Non-empty when a retract was seen without ignore/remove-on-delete.
+  /// Non-empty when a retract was seen without ignore/remove/sequence-group.
   const std::string& error_message() const { return error_message_; }
 
-  /// Unit-test helper: value-string last-non-null cover (empty = null).
+  /// Unit-test helper: value-string last-non-null cover (empty = null). No
+  /// sequence groups.
   static std::vector<PaimonKeyValue> MergeSortedRunsForTest(
       const std::vector<std::vector<PaimonKeyValue>>& runs,
       bool remove_record_on_delete = false, bool ignore_delete = false);
@@ -58,9 +72,21 @@ class PaimonPartialUpdateMergeFunction : public PaimonMergeFunction {
  private:
   void CoverNonNullSlots(const PaimonKeyValue& kv);
   void CoverValueString(const PaimonKeyValue& kv);
+  void UpdateWithSequenceGroup(const PaimonKeyValue& kv);
+  void RetractWithSequenceGroup(const PaimonKeyValue& kv);
+  void CopySlot(Tuple* acc, const Tuple* in, const SlotDescriptor* slot);
+  void SetSlotNull(Tuple* acc, const SlotDescriptor* slot);
+  /// Returns true when all sequence slots in the group are null on 'in'.
+  bool IsEmptySequenceGroup(const Tuple* in, const PaimonSequenceGroupSpec& g) const;
+  /// Compare incoming vs accumulator sequence fields. <0 / 0 / >0.
+  int CompareSequenceGroup(
+      const Tuple* in, const Tuple* acc, const PaimonSequenceGroupSpec& g) const;
 
   const TupleDescriptor* tuple_desc_ = nullptr;
   std::vector<const SlotDescriptor*> value_slots_;
+  std::vector<PaimonSequenceGroupSpec> sequence_groups_;
+  /// Slots that appear in any sequence group (update path uses groups).
+  std::unordered_set<const SlotDescriptor*> grouped_slots_;
   bool remove_record_on_delete_ = false;
   bool ignore_delete_ = false;
   MemPool* varlen_pool_ = nullptr;

@@ -234,6 +234,29 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     finally:
       self.execute_query('drop table if exists %s purge' % tbl)
 
+  def test_differential_mor_sequence_group_vs_jni(self, vector):
+    """Partial-update sequence-group parity vs JNI under NATIVE_MOR."""
+    tbl = 'functional_parquet.paimon_seq_group_diff'
+    self.execute_query('drop table if exists %s purge' % tbl)
+    self.execute_query(
+        "create table %s (id int, v string, sg int, primary key(id)) "
+        "stored as paimon tblproperties ('bucket'='1', "
+        "'merge-engine'='partial-update', "
+        "'fields.sg.sequence-group'='v')" % tbl)
+    self.execute_query("insert into %s values (1, 'a', 1)" % tbl)
+    self.execute_query("insert into %s values (1, 'b', 2)" % tbl)
+    self.execute_query("insert into %s values (1, 'old', 0)" % tbl)
+    try:
+      sql = 'select id, v, sg from %s order by id' % tbl
+      jni = self._query_rows(sql, 'jni')
+      native = self._query_rows(sql, 'native_mor')
+      assert jni == native
+      explain = '\n'.join(self._explain(sql, 'native_mor'))
+      assert 'SCAN PAIMON MOR' in explain
+      assert 'merge engine: partial-update' in explain
+    finally:
+      self.execute_query('drop table if exists %s purge' % tbl)
+
   def test_differential_mor_first_row_vs_jni(self, vector):
     """First-row merge-engine plans NATIVE_MOR; parity vs JNI.
 

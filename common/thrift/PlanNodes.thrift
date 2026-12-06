@@ -564,6 +564,15 @@ struct TPaimonAggColumn {
   2: required string aggregate_function
 }
 
+// One fields.<seq...>.sequence-group=<protected...> option.
+struct TPaimonSequenceGroup {
+  // Sequence field names (lowercase); usually one INT/BIGINT column.
+  1: required list<string> sequence_columns
+  // Columns updated only when this group's sequence is not older, including
+  // the sequence columns themselves.
+  2: required list<string> protected_columns
+}
+
 // Impala-native Paimon MOR scan. Each element of merge_splits is a FlatBuffer
 // FbPaimonMergeSplit (one Paimon DataSplit).
 struct TPaimonMorScanNode {
@@ -582,6 +591,11 @@ struct TPaimonMorScanNode {
   5: optional bool remove_record_on_delete
   // ignore-delete / partial-update.ignore-delete (default false).
   6: optional bool ignore_delete
+  // Partial-update sequence groups (fields.*.sequence-group).
+  7: optional list<TPaimonSequenceGroup> sequence_groups
+  // Sequence column names listed in
+  // partial-update.remove-record-on-sequence-group.
+  8: optional list<string> remove_record_on_sequence_group
 }
 
 // Top-level struct for a join node. Elements that are shared between the different

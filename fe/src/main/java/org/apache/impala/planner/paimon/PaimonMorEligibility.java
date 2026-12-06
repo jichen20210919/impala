@@ -35,9 +35,9 @@ import java.util.Set;
 
 /**
  * Gates for Impala-native MOR (deduplicate, aggregation, thin partial-update
- * without sequence-group, and first-row). A null return means the split set may
- * use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR} or
- * {@code AUTO} when HDFS-raw is ineligible.
+ * with INT/BIGINT sequence-group, and first-row). A null return means the split
+ * set may use {@code PaimonMorScanNode} under {@code PAIMON_SCAN_TYPE=NATIVE_MOR}
+ * or {@code AUTO} when HDFS-raw is ineligible.
  *
  * Physical DVs must be applied inside each ordered run before merge.
  */
@@ -66,7 +66,7 @@ public final class PaimonMorEligibility {
       String aggReason = ineligibleAggregationReason(table, options);
       if (aggReason != null) return aggReason;
     } else if ("partial-update".equals(engine)) {
-      String puReason = ineligiblePartialUpdateReason(options);
+      String puReason = ineligiblePartialUpdateReason(table, options);
       if (puReason != null) return puReason;
     } else if ("first-row".equals(engine)) {
       // ok; retracts require ignore-delete at runtime (same as Paimon)
@@ -237,23 +237,137 @@ public final class PaimonMorEligibility {
   }
 
   /**
-   * Thin partial-update: no {@code sequence-group} field options. Sequence-group
-   * retract/partial-delete stays on JNI.
+   * Thin partial-update including sequence-group: INT/BIGINT sequence fields,
+   * no nested field aggregators. Unsupported shapes stay on JNI.
    */
-  static String ineligiblePartialUpdateReason(Map<String, String> options) {
+  static String ineligiblePartialUpdateReason(
+      DataTable table, Map<String, String> options) {
     for (String key : options.keySet()) {
       if (key == null) continue;
       String lower = key.toLowerCase(Locale.ROOT);
-      if (lower.contains("sequence-group")) {
-        return "partial-update-sequence-group";
+      // Nested aggs inside sequence-group partial-update stay on JNI.
+      if (lower.startsWith("fields.") && lower.endsWith(".aggregate-function")) {
+        String agg = options.get(key);
+        if (agg != null && !agg.isEmpty()
+            && !"last_non_null_value".equalsIgnoreCase(agg)
+            && !"last_non_null".equalsIgnoreCase(agg)) {
+          return "partial-update-agg:" + agg.toLowerCase(Locale.ROOT);
+        }
+      }
+    }
+    String seqReason = ineligibleSequenceGroupReason(table, options);
+    if (seqReason != null) return seqReason;
+    return null;
+  }
+
+  /**
+   * Null when sequence-group options are absent or thin-eligible (INT/BIGINT
+   * sequence columns). Non-null is an ineligibility reason.
+   */
+  static String ineligibleSequenceGroupReason(
+      DataTable table, Map<String, String> options) {
+    java.util.LinkedHashMap<String, java.util.List<String>> groups =
+        parseSequenceGroups(options);
+    if (groups.isEmpty()) {
+      String removeOnSeq =
+          options.get("partial-update.remove-record-on-sequence-group");
+      if (removeOnSeq != null && !removeOnSeq.isEmpty()) {
+        return "partial-update-sequence-group-orphan-remove";
+      }
+      return null;
+    }
+    Map<String, DataField> fieldsByName = new java.util.HashMap<>();
+    for (DataField f : table.rowType().getFields()) {
+      fieldsByName.put(f.name().toLowerCase(Locale.ROOT), f);
+    }
+    for (Map.Entry<String, java.util.List<String>> e : groups.entrySet()) {
+      for (String seqCol : e.getKey().split(",")) {
+        String lower = seqCol.trim().toLowerCase(Locale.ROOT);
+        DataField field = fieldsByName.get(lower);
+        if (field == null) return "sequence-group-unknown:" + lower;
+        DataTypeRoot root = field.type().getTypeRoot();
+        if (root != DataTypeRoot.BIGINT && root != DataTypeRoot.INTEGER
+            && root != DataTypeRoot.SMALLINT && root != DataTypeRoot.TINYINT) {
+          return "sequence-group-type:" + lower;
+        }
+      }
+      for (String prot : e.getValue()) {
+        String lower = prot.toLowerCase(Locale.ROOT);
+        if (!fieldsByName.containsKey(lower)) {
+          return "sequence-group-unknown:" + lower;
+        }
       }
     }
     String removeOnSeq =
         options.get("partial-update.remove-record-on-sequence-group");
     if (removeOnSeq != null && !removeOnSeq.isEmpty()) {
-      return "partial-update-sequence-group";
+      Set<String> seqNames = new HashSet<>();
+      for (String seqKey : groups.keySet()) {
+        for (String s : seqKey.split(",")) {
+          seqNames.add(s.trim().toLowerCase(Locale.ROOT));
+        }
+      }
+      for (String s : removeOnSeq.split(",")) {
+        String lower = s.trim().toLowerCase(Locale.ROOT);
+        if (!lower.isEmpty() && !seqNames.contains(lower)) {
+          return "sequence-group-remove-unknown:" + lower;
+        }
+      }
     }
     return null;
+  }
+
+  /**
+   * Parses {@code fields.<seq...>.sequence-group=<protected...>} into a map of
+   * comma-joined lowercase sequence column key → protected column list
+   * (lowercase, including sequence columns).
+   */
+  public static java.util.LinkedHashMap<String, java.util.List<String>>
+      parseSequenceGroups(Map<String, String> options) {
+    java.util.LinkedHashMap<String, java.util.List<String>> out =
+        new java.util.LinkedHashMap<>();
+    if (options == null) return out;
+    final String prefix = "fields.";
+    final String suffix = ".sequence-group";
+    for (Map.Entry<String, String> entry : options.entrySet()) {
+      String key = entry.getKey();
+      if (key == null) continue;
+      String lower = key.toLowerCase(Locale.ROOT);
+      if (!lower.startsWith(prefix) || !lower.endsWith(suffix)) continue;
+      String seqPart = lower.substring(
+          prefix.length(), lower.length() - suffix.length());
+      if (seqPart.isEmpty()) continue;
+      java.util.List<String> seqCols = new java.util.ArrayList<>();
+      for (String s : seqPart.split(",")) {
+        String t = s.trim();
+        if (!t.isEmpty()) seqCols.add(t);
+      }
+      if (seqCols.isEmpty()) continue;
+      java.util.List<String> protectedCols = new java.util.ArrayList<>(seqCols);
+      String val = entry.getValue();
+      if (val != null) {
+        for (String s : val.split(",")) {
+          String t = s.trim().toLowerCase(Locale.ROOT);
+          if (!t.isEmpty() && !protectedCols.contains(t)) protectedCols.add(t);
+        }
+      }
+      out.put(String.join(",", seqCols), protectedCols);
+    }
+    return out;
+  }
+
+  public static java.util.List<String> removeRecordOnSequenceGroup(
+      DataTable table) {
+    Map<String, String> options =
+        table.options() == null ? Collections.emptyMap() : table.options();
+    String v = options.get("partial-update.remove-record-on-sequence-group");
+    java.util.List<String> out = new java.util.ArrayList<>();
+    if (v == null || v.isEmpty()) return out;
+    for (String s : v.split(",")) {
+      String t = s.trim().toLowerCase(Locale.ROOT);
+      if (!t.isEmpty()) out.add(t);
+    }
+    return out;
   }
 
   public static boolean partialUpdateRemoveRecordOnDelete(DataTable table) {

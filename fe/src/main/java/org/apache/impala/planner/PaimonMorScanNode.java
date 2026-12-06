@@ -45,6 +45,7 @@ import org.apache.impala.thrift.THdfsScanNode;
 import org.apache.impala.thrift.TNetworkAddress;
 import org.apache.impala.thrift.TPaimonAggColumn;
 import org.apache.impala.thrift.TPaimonMorScanNode;
+import org.apache.impala.thrift.TPaimonSequenceGroup;
 import org.apache.impala.thrift.TPlanNode;
 import org.apache.impala.thrift.TPlanNodeType;
 import org.apache.impala.thrift.TQueryOptions;
@@ -62,7 +63,9 @@ import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.Split;
 
 import java.nio.ByteBuffer;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Impala-native Paimon merge-on-read scan ({@code PAIMON_SCAN_TYPE=NATIVE_MOR}).
@@ -255,6 +258,21 @@ public class PaimonMorScanNode extends ScanNode {
         mor.setRemove_record_on_delete(
             PaimonMorEligibility.partialUpdateRemoveRecordOnDelete(dataTable));
         mor.setIgnore_delete(PaimonMorEligibility.ignoreDelete(dataTable));
+        Map<String, String> options = dataTable.options() == null
+            ? Collections.emptyMap() : dataTable.options();
+        for (Map.Entry<String, List<String>> e :
+            PaimonMorEligibility.parseSequenceGroups(options).entrySet()) {
+          TPaimonSequenceGroup sg = new TPaimonSequenceGroup();
+          for (String seq : e.getKey().split(",")) {
+            sg.addToSequence_columns(seq.trim());
+          }
+          for (String col : e.getValue()) sg.addToProtected_columns(col);
+          mor.addToSequence_groups(sg);
+        }
+        for (String col :
+            PaimonMorEligibility.removeRecordOnSequenceGroup(dataTable)) {
+          mor.addToRemove_record_on_sequence_group(col);
+        }
       } else if ("first-row".equals(mergeEngine_)) {
         mor.setIgnore_delete(PaimonMorEligibility.ignoreDelete(dataTable));
       }

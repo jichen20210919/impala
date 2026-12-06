@@ -240,13 +240,59 @@ Status PaimonMorScanNode::CreateMergeFunction(
   }
   if (merge_engine_ == "partial-update") {
     vector<const SlotDescriptor*> value_slots;
+    unordered_map<string, const SlotDescriptor*> slot_by_name;
     for (SlotDescriptor* slot : materialized_slots_) {
       if (slot == sequence_slot_ || slot == value_kind_slot_) continue;
       value_slots.push_back(slot);
+      slot_by_name[ToLower(hdfs_table_->GetColumnDesc(slot).name())] = slot;
+    }
+    vector<PaimonSequenceGroupSpec> seq_groups;
+    unordered_set<string> remove_on_seq;
+    if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node) {
+      const TPaimonMorScanNode& mor = tnode->paimon_mor_scan_node;
+      if (mor.__isset.remove_record_on_sequence_group) {
+        for (const string& c : mor.remove_record_on_sequence_group) {
+          remove_on_seq.insert(ToLower(c));
+        }
+      }
+      if (mor.__isset.sequence_groups) {
+        for (const TPaimonSequenceGroup& tg : mor.sequence_groups) {
+          PaimonSequenceGroupSpec g;
+          for (const string& c : tg.sequence_columns) {
+            auto it = slot_by_name.find(ToLower(c));
+            if (it == slot_by_name.end()) {
+              return Status(Substitute(
+                  "Paimon sequence-group sequence column '$0' not in scan", c));
+            }
+            if (it->second->type().type != TYPE_BIGINT
+                && it->second->type().type != TYPE_INT
+                && it->second->type().type != TYPE_SMALLINT
+                && it->second->type().type != TYPE_TINYINT) {
+              return Status(Substitute(
+                  "Paimon sequence-group column '$0' must be an integer type",
+                  c));
+            }
+            g.sequence_slots.push_back(it->second);
+            if (remove_on_seq.count(ToLower(c)) > 0) {
+              g.remove_record_on_delete = true;
+            }
+          }
+          for (const string& c : tg.protected_columns) {
+            auto it = slot_by_name.find(ToLower(c));
+            if (it == slot_by_name.end()) {
+              return Status(Substitute(
+                  "Paimon sequence-group protected column '$0' not in scan",
+                  c));
+            }
+            g.protected_slots.push_back(it->second);
+          }
+          seq_groups.push_back(std::move(g));
+        }
+      }
     }
     *out = make_unique<PaimonPartialUpdateMergeFunction>(tuple_desc_,
         std::move(value_slots), remove_on_delete, ignore_delete,
-        merge_varlen_pool_.get());
+        merge_varlen_pool_.get(), std::move(seq_groups));
     return Status::OK();
   }
   if (merge_engine_ == "first-row") {

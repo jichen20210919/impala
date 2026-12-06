@@ -101,7 +101,7 @@ public class PaimonMorEligibilityTest {
   }
 
   @Test
-  public void testPartialUpdateSequenceGroupIneligible() throws Exception {
+  public void testPartialUpdateSequenceGroupEligible() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
@@ -113,7 +113,23 @@ public class PaimonMorEligibilityTest {
             CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
         .option("fields.sg.sequence-group", "v")
         .build();
-    assertEquals("partial-update-sequence-group", check(schema, nonRawSplit()));
+    assertNull(check(schema, nonRawSplit()));
+  }
+
+  @Test
+  public void testPartialUpdateSequenceGroupBadTypeIneligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .column("sg", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
+        .option("fields.sg.sequence-group", "v")
+        .build();
+    assertEquals("sequence-group-type:sg", check(schema, nonRawSplit()));
   }
 
   @Test
