@@ -70,7 +70,6 @@ Status ValidateMergeSplit(const FbPaimonMergeSplit* split, int index) {
         split->merge_engine()->str()));
   }
   if (split->files() == nullptr) return Status::OK();
-  int32_t schema_id = -1;
   for (flatbuffers::uoffset_t i = 0; i < split->files()->size(); ++i) {
     const FbPaimonMergeFile* file = split->files()->Get(i);
     if (file == nullptr || file->path() == nullptr || file->path()->size() == 0) {
@@ -83,13 +82,7 @@ Status ValidateMergeSplit(const FbPaimonMergeSplit* split, int index) {
       return Status(Substitute(
           "Paimon NATIVE_MOR only supports parquet/orc files, got '$0'", format));
     }
-    if (i == 0) {
-      schema_id = file->schema_id();
-    } else if (file->schema_id() != schema_id) {
-      return Status(Substitute(
-          "Paimon NATIVE_MOR requires same schema_id within a merge split, "
-          "got $0 and $1", schema_id, file->schema_id()));
-    }
+    // Mixed schema_id is OK: Parquet/ORC scanners project by Paimon field id.
   }
   return Status::OK();
 }

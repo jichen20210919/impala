@@ -43,7 +43,7 @@ import java.nio.file.Files;
 import java.util.Collections;
 
 /**
- * Coverage for {@link PaimonMorEligibility} dedup-only gates (Phase M1).
+ * Coverage for {@link PaimonMorEligibility} dedup-only Parquet/ORC gates.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
@@ -100,13 +100,20 @@ public class PaimonMorEligibilityTest {
   }
 
   @Test
-  public void testNonParquetFileIneligible() throws Exception {
+  public void testOrcFileEligible() throws Exception {
     Schema schema = dedupSchema();
-    assertEquals("format:orc", check(schema, nonRawSplit("data-1.orc")));
+    assertNull(check(schema, nonRawSplit("data-1.orc")));
   }
 
   @Test
-  public void testMixedSchemaIdIneligible() throws Exception {
+  public void testAvroFileIneligible() throws Exception {
+    Schema schema = dedupSchema();
+    assertEquals("format:avro", check(schema, nonRawSplit("data-1.avro")));
+  }
+
+  @Test
+  public void testMixedSchemaIdEligible() throws Exception {
+    // Field-id projection onto the current scan tuple covers thin evolution.
     Schema schema = dedupSchema();
     DataFileMeta a = metaWithSchema("data-1.parquet", /* schemaId */ 0L);
     DataFileMeta b = metaWithSchema("data-2.parquet", /* schemaId */ 1L);
@@ -117,7 +124,7 @@ public class PaimonMorEligibilityTest {
         .withBucketPath("bucket-0")
         .withDataFiles(java.util.Arrays.asList(a, b))
         .build());
-    assertEquals("mixed-schema-id", check(schema, split));
+    assertNull(check(schema, split));
   }
 
   private static String check(Schema schema, PaimonSplit split) throws Exception {

@@ -80,25 +80,21 @@ public final class PaimonMorEligibility {
   }
 
   /**
-   * Thin matrix: Parquet/ORC files with a single schema_id inside each non-raw
-   * merge unit. Null when the DataSplit files look eligible.
+   * Thin matrix: Parquet/ORC files inside each non-raw merge unit. Mixed
+   * {@code schema_id} within a unit is allowed; BE columnar scanners project by
+   * Paimon field id onto the current scan tuple (missing fields null). Null when
+   * the DataSplit files look eligible.
    */
   static String ineligibleFilesReason(DataSplit dataSplit) {
     if (dataSplit.dataFiles() == null || dataSplit.dataFiles().isEmpty()) {
       return "empty-merge-unit";
     }
-    Integer schemaId = null;
     for (org.apache.paimon.io.DataFileMeta meta : dataSplit.dataFiles()) {
       if (meta == null) return "null-data-file";
       String fmt = meta.fileFormat();
       if (fmt != null && !fmt.isEmpty() && !"parquet".equalsIgnoreCase(fmt)
           && !"orc".equalsIgnoreCase(fmt)) {
         return "format:" + fmt.toLowerCase(Locale.ROOT);
-      }
-      if (schemaId == null) {
-        schemaId = (int) meta.schemaId();
-      } else if (schemaId != (int) meta.schemaId()) {
-        return "mixed-schema-id";
       }
     }
     return null;

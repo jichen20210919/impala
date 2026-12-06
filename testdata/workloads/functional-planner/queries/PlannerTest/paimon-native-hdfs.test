@@ -147,3 +147,15 @@ PLAN-ROOT SINK
    merge engine: deduplicate
    row-size=28B cardinality=unavailable
 ====
+# NATIVE_MOR plans SCAN PAIMON MOR for eligible ORC dedup tables.
+select * from functional_parquet.paimon_compat_w210_t3_pk_mor_orc;
+---- QUERYOPTIONS
+paimon_scan_type=native_mor
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_compat_w210_t3_pk_mor_orc]
+   merge units: 2
+   merge engine: deduplicate
+   row-size=33B cardinality=unavailable
+====

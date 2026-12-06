@@ -178,6 +178,27 @@ class TestPaimonDifferentialHarness(ImpalaTestSuite):
     explain = '\n'.join(self._explain(sql, 'native_mor'))
     assert 'SCAN PAIMON MOR' in explain
 
+  def test_differential_mor_parquet_compat_vs_jni(self, vector):
+    sql = ('select f_id, f_name, f_amount '
+           'from functional_parquet.paimon_compat_w210_t3_pk_mor_parquet '
+           'order by f_id')
+    jni = self._query_rows(sql, 'jni')
+    native = self._query_rows(sql, 'native_mor')
+    assert jni == native
+    explain = '\n'.join(self._explain(sql, 'native_mor'))
+    assert 'SCAN PAIMON MOR' in explain
+
+  def test_differential_mor_partition_predicate(self, vector):
+    """Partitioned dedup MOR: predicate + projection parity vs JNI."""
+    sql = ('select id, name, part from functional_parquet.paimon_pk_mor '
+           'where part = 0 order by id')
+    jni = self._query_rows(sql, 'jni')
+    native = self._query_rows(sql, 'native_mor')
+    assert jni == native
+    assert len(native) >= 1
+    explain = '\n'.join(self._explain(sql, 'native_mor'))
+    assert 'SCAN PAIMON MOR' in explain
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):
