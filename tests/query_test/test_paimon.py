@@ -602,6 +602,94 @@ class TestPaimonNativeHdfsPredicates(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
+  """C08: forced NATIVE_HDFS reads ORC through HdfsOrcScanner. AUTO stays on
+  SCAN PAIMON. Avro remains fail-closed. Mixed Parquet/ORC is covered by
+  PaimonNativeHdfsMixedFormatTest because ALTER TABLE cannot change
+  file.format on an existing Paimon table.
+  """
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonNativeHdfsOrc, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def _rows(self, sql, options):
+    return sorted(self.execute_query(sql, options).data)
+
+  def _explain(self, sql, options):
+    return '\n'.join(self.execute_query_expect_success(
+        self.client, 'explain ' + sql, options).data)
+
+  def test_orc_forced_differential(self, vector, unique_database):
+    table = '%s.orc_t' % unique_database
+    self.client.execute(
+        'create table %s (id int, name string) stored as paimon '
+        "tblproperties('file.format'='orc')" % table)
+    self.client.execute(
+        "insert into %s values (1, 'a'), (2, 'b'), (3, 'c')" % table)
+    sql = 'select id, name from %s where id > 1 order by id' % table
+    hdfs = self._rows(sql, {'paimon_scan_type': 'native_hdfs'})
+    jni = self._rows(sql, {'paimon_scan_type': 'jni'})
+    native = self._rows(sql, {'paimon_scan_type': 'native'})
+    assert hdfs == jni
+    assert hdfs == native
+    explain = self._explain(sql, {'paimon_scan_type': 'native_hdfs'})
+    assert 'SCAN HDFS' in explain
+    assert 'predicates: id > 1' in explain or 'id > 1' in explain
+    auto = self._explain(sql, {'paimon_scan_type': 'auto'})
+    assert 'SCAN PAIMON' in auto
+    assert 'SCAN HDFS' not in auto
+
+  def test_orc_codegen_on_off(self, vector, unique_database):
+    table = '%s.orc_cg' % unique_database
+    self.client.execute(
+        'create table %s (id int) stored as paimon '
+        "tblproperties('file.format'='orc')" % table)
+    self.client.execute('insert into %s values (1), (2), (10)' % table)
+    sql = 'select count(*) from %s where id > 1' % table
+    on_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': False,
+        'disable_codegen_rows_threshold': 0,
+    }
+    off_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': True,
+    }
+    on_result = self.execute_query(sql, on_opts)
+    off_result = self.execute_query(sql, off_opts)
+    assert on_result.data == off_result.data
+    assert sorted(on_result.data) == self._rows(
+        sql, {'paimon_scan_type': 'jni'})
+    profile = on_result.runtime_profile
+    assert 'ORC Codegen Enabled' in profile, profile
+    assert 'Codegen Disabled' in off_result.runtime_profile \
+        or 'disable_codegen' in off_result.runtime_profile
+
+  def test_avro_forced_fails_auto_unchanged(self, vector, unique_database):
+    table = '%s.avro_t' % unique_database
+    self.client.execute(
+        'create table %s (id int) stored as paimon '
+        "tblproperties('file.format'='avro')" % table)
+    err = self.execute_query_expect_failure(
+        self.client, 'select count(*) from %s' % table,
+        {'paimon_scan_type': 'native_hdfs'})
+    message = str(err).lower()
+    assert 'not eligible' in message
+    assert 'avro' in message
+    auto = self._explain(
+        'select count(*) from %s' % table, {'paimon_scan_type': 'auto'})
+    assert 'SCAN PAIMON' in auto
+    assert 'SCAN HDFS' not in auto
+
+
+@SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):
   """Runs the routing-matrix queries (tables qm_*) with PAIMON_SCAN_TYPE=AUTO and JNI.
   Both modes are checked against the same expected rows, so the queries that AUTO
