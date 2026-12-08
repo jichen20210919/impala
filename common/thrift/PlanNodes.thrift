@@ -64,6 +64,9 @@ enum TPlanNodeType {
   SEQUENCE_NODE = 25
   CTE_CONSUMER_NODE = 26
   CTE_PRODUCER_NODE = 27
+  // Single-child filter over an HDFS scan. Drops rows present in a Paimon
+  // deletion vector carried on the child's file metadata.
+  PAIMON_DELETE_NODE = 28
 }
 
 // phases of an execution node
@@ -520,6 +523,14 @@ struct TNestedLoopJoinNode {
   1: optional list<Exprs.TExpr> join_conjuncts
 }
 
+// Single-child Paimon deletion-vector filter. The child is an HDFS scan.
+// Deletion vectors are read from FbPaimonSplitMetadata on each scan range.
+struct TPaimonDeleteNode {
+  // If true, the backend nulls INPUT__FILE__NAME after filtering. Set only
+  // when the planner materialized that slot and nothing above references it.
+  1: optional bool clear_file_path_slot
+}
+
 struct TIcebergDeleteNode {
   // equi-join predicates
   1: required list<TEqJoinCondition> eq_join_conjuncts
@@ -937,6 +948,7 @@ struct TPlanNode {
   // CTE plan nodes
   36: optional TCTEProducer cte_producer
   37: optional TCTEConsumer cte_consumer
+  38: optional TPaimonDeleteNode paimon_delete_node
 }
 
 // A flattened representation of a tree of PlanNodes, obtained by depth-first

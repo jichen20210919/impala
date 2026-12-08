@@ -368,7 +368,10 @@ SELECT * FROM paimon_tbl.branch_feature;
         that projects <codeph>INPUT__FILE__NAME</codeph> or
         <codeph>FILE__POSITION</codeph> materializes the data-file path and the
         file-global physical row position. That position survives scanner
-        predicates and runtime filters. Deletion vectors are not applied.
+        predicates and runtime filters. Forced <codeph>NATIVE_HDFS</codeph>
+        applies deletion vectors on raw Parquet and ORC by placing
+        <codeph>PAIMON DELETE</codeph> above the HDFS scan. Predicates stay on
+        the scan. <codeph>AUTO</codeph> does not select that path yet.
         <codeph>PAIMON_SCAN_OPTIONS</codeph> accepts semicolon- or comma-separated
         <codeph>key=value</codeph> overrides from the allow-list
         <codeph>scan.*</codeph>, <codeph>source.split.*</codeph>,

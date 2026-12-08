@@ -52,12 +52,24 @@ paimon_scan_type=native_hdfs
 ---- PLAN
 AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: REQUIRES_LSM_MERGE (native_hdfs_eligibility_reason=REQUIRES_LSM_MERGE; existing_table_state_route=deferred; final_backend=none)
 ====
-# Raw files with deletion vectors are not executed until DVs are wired.
+# Forced raw+DV is PAIMON DELETE over SCAN HDFS. Hidden position slots
+# disable count(*) metadata optimization. AUTO still does not select this.
 select count(*) from functional_parquet.paimon_append_dv;
 ---- QUERYOPTIONS
 paimon_scan_type=native_hdfs
 ---- PLAN
-AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: DELETION_VECTOR_SUPPORT_DISABLED:not-wired (native_hdfs_eligibility_reason=DELETION_VECTOR_SUPPORT_DISABLED:not-wired; existing_table_state_route=deferred; final_backend=none)
+PLAN-ROOT SINK
+|
+02:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+01:PAIMON DELETE
+|  row-size=16B cardinality=1
+|
+00:SCAN HDFS [functional_parquet.paimon_append_dv]
+   HDFS partitions=1/1 files=2 size=2.47KB
+   row-size=16B cardinality=1
 ====
 # AUTO selects SCAN HDFS for this raw Parquet table.
 select count(*) from functional_parquet.paimon_non_partitioned;
