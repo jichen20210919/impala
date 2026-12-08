@@ -61,18 +61,19 @@ import java.util.Optional;
  * {@code INPUT__FILE__NAME} or {@code FILE__POSITION} and there is no
  * deletion vector, those hidden slots are materialized on the scan.
  * {@code AUTO} selects the HDFS path for raw Parquet or ORC, with or without
- * deletion vectors. Avro stays on the table-state scanner under AUTO until
- * {@link #AUTO_RAW_AVRO_NO_DV} is set. Direct MOR is not selected.
+ * deletion vectors, and for wholly eligible Avro and mixed Parquet/ORC/Avro
+ * scans with no deletion vector. Direct MOR is not selected. Set
+ * {@link #AUTO_RAW_AVRO_NO_DV} false to restore the earlier AUTO route.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
 
   /**
    * Wholly eligible Avro and mixed Parquet/ORC/Avro scans with no deletion
-   * vector. Forced {@code NATIVE_HDFS} does not consult this flag. Leave this
+   * vector. Forced {@code NATIVE_HDFS} does not consult this flag. Set this
    * false to keep AUTO on the C09/C16 route for Avro.
    */
-  static final boolean AUTO_RAW_AVRO_NO_DV = false;
+  static final boolean AUTO_RAW_AVRO_NO_DV = true;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
@@ -102,8 +103,8 @@ public class PaimonScanPlanner {
     if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
       return createNativeHdfsScanPlan(true);
     }
-    // AUTO: wholly eligible raw Parquet/ORC, including supported DVs.
-    // Avro is included only when AUTO_RAW_AVRO_NO_DV is set.
+    // AUTO: wholly eligible raw Parquet/ORC, including supported DVs,
+    // plus Avro and mixed Parquet/ORC/Avro with no deletion vector.
     if (mode == TPaimonScanTypeMode.AUTO) {
       PlanNode hdfs = createNativeHdfsScanPlan(false);
       if (hdfs != null) return hdfs;
@@ -182,7 +183,7 @@ public class PaimonScanPlanner {
    * Execution is raw Parquet, ORC, or Avro. Parquet and ORC may carry deletion
    * vectors. Avro with a deletion vector is already ineligible. Other outcomes
    * stay fail-closed for forced mode and delegate under AUTO. {@code autoRoute}
-   * keeps Avro on the table-state scanner until {@link #AUTO_RAW_AVRO_NO_DV}.
+   * selects Avro when {@link #AUTO_RAW_AVRO_NO_DV} is set.
    */
   private static String executionBlockReason(DataTable table,
       PaimonScanPlanContext planCtx, boolean autoRoute) {

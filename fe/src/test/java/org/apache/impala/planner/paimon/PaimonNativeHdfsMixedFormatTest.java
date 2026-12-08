@@ -132,9 +132,9 @@ public class PaimonNativeHdfsMixedFormatTest {
 
   /**
    * Parquet, ORC, and Avro in one append snapshot stay raw-no-DV. Avro keeps
-   * the scan from being all-columnar. AUTO still refuses Avro; forced does
-   * not. ALTER TABLE cannot change file.format, so there is no SQL fixture
-   * for this mix.
+   * the scan from being all-columnar. AUTO selects the mix because every
+   * file is raw and has no deletion vector. ALTER TABLE cannot change
+   * file.format, so there is no SQL fixture for this mix.
    */
   @Test
   public void testMixedParquetOrcAvroRawNoDv() throws Exception {
@@ -183,8 +183,7 @@ public class PaimonNativeHdfsMixedFormatTest {
       // Per-file routing. Parquet and ORC stay selected under AUTO.
       assertNull(PaimonScanPlanner.rawFormatBlock("parquet", true));
       assertNull(PaimonScanPlanner.rawFormatBlock("orc", true));
-      assertEquals("UNSUPPORTED_FILE_FORMAT:avro:not-wired",
-          PaimonScanPlanner.rawFormatBlock("avro", true));
+      assertNull(PaimonScanPlanner.rawFormatBlock("avro", true));
       assertNull(PaimonScanPlanner.rawFormatBlock("avro", false));
     }
   }

@@ -250,9 +250,8 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testAutoDoesNotSelectAvro() {
-    assertEquals("UNSUPPORTED_FILE_FORMAT:avro:not-wired",
-        PaimonScanPlanner.rawFormatBlock("avro", true));
+  public void testAutoSelectsRawAvroNoDv() {
+    assertNull(PaimonScanPlanner.rawFormatBlock("avro", true));
     assertNull(PaimonScanPlanner.rawFormatBlock("avro", false));
     assertNull(PaimonScanPlanner.rawFormatBlock("parquet", true));
     assertNull(PaimonScanPlanner.rawFormatBlock("orc", true));
