@@ -52,6 +52,8 @@ import org.apache.impala.common.PrintUtils;
 import org.apache.impala.compat.MetastoreShim;
 import org.apache.impala.fb.FbPaimonDataFileFormat;
 import org.apache.impala.fb.FbPaimonDeletionVector;
+import org.apache.impala.fb.FbPaimonMergeFile;
+import org.apache.impala.fb.FbPaimonMergeSplit;
 import org.apache.impala.fb.FbPaimonPartitionValue;
 import org.apache.impala.fb.FbPaimonSplitMetadata;
 import org.apache.impala.fb.FbSplitFileMetadata;
@@ -86,6 +88,7 @@ import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.fs.FileIO;
 import org.apache.paimon.fs.Path;
 import org.apache.paimon.hive.HiveCatalog;
+import org.apache.paimon.io.DataFileMeta;
 import org.apache.paimon.hive.LocationKeyExtractor;
 import org.apache.paimon.hive.utils.HiveUtils;
 import org.apache.paimon.options.CatalogOptions;
@@ -1282,6 +1285,68 @@ public class PaimonUtil {
           fbb, fieldId, valueVec, isNull);
     }
     return FbPaimonSplitMetadata.createPartitionValuesVector(fbb, valueOffsets);
+  }
+
+  /**
+   * {@link FbPaimonMergeSplit} for one {@link DataSplit}. File order and
+   * level are preserved. Level 0 files stay separate entries.
+   */
+  public static ByteBuffer createFbPaimonMergeSplit(
+      Table table, DataSplit dataSplit, long splitId) {
+    Preconditions.checkNotNull(table);
+    Preconditions.checkNotNull(dataSplit);
+    FlatBufferBuilder fbb = new FlatBufferBuilder();
+    List<DataFileMeta> files = dataSplit.dataFiles() == null
+        ? Lists.newArrayList() : dataSplit.dataFiles();
+    List<DeletionFile> dels = dataSplit.deletionFiles().orElse(null);
+    int[] fileOffsets = new int[files.size()];
+    for (int i = 0; i < files.size(); ++i) {
+      DataFileMeta meta = files.get(i);
+      String path = meta.fileName();
+      if (dataSplit.bucketPath() != null) {
+        path = dataSplit.bucketPath() + "/" + meta.fileName();
+      }
+      int pathOff = fbb.createString(path);
+      String format = meta.fileFormat() == null ? "parquet" : meta.fileFormat();
+      int formatOff = fbb.createString(format.toLowerCase(Locale.ROOT));
+      int dvOff = 0;
+      if (dels != null && i < dels.size() && dels.get(i) != null) {
+        DeletionFile del = dels.get(i);
+        long card = del.cardinality() == null ? 0L : del.cardinality();
+        int dvPath = fbb.createString(del.path());
+        dvOff = FbPaimonDeletionVector.createFbPaimonDeletionVector(
+            fbb, dvPath, del.offset(), del.length(), card);
+      }
+      FbPaimonMergeFile.startFbPaimonMergeFile(fbb);
+      FbPaimonMergeFile.addPath(fbb, pathOff);
+      FbPaimonMergeFile.addOffset(fbb, 0L);
+      FbPaimonMergeFile.addLength(fbb, meta.fileSize());
+      FbPaimonMergeFile.addFileSize(fbb, meta.fileSize());
+      FbPaimonMergeFile.addFileFormat(fbb, formatOff);
+      FbPaimonMergeFile.addSchemaId(fbb, (int) meta.schemaId());
+      FbPaimonMergeFile.addLevel(fbb, meta.level());
+      FbPaimonMergeFile.addFileIndex(fbb, i);
+      if (dvOff != 0) FbPaimonMergeFile.addDeletionVector(fbb, dvOff);
+      fileOffsets[i] = FbPaimonMergeFile.endFbPaimonMergeFile(fbb);
+    }
+    int filesVec = FbPaimonMergeSplit.createFilesVector(fbb, fileOffsets);
+    int partVec = partitionValuesOffset(fbb, table, dataSplit);
+    String engine = "deduplicate";
+    if (table.options() != null) {
+      String opt = table.options().get(CoreOptions.MERGE_ENGINE.key());
+      if (opt != null && !opt.isEmpty()) {
+        engine = opt.toLowerCase(Locale.ROOT);
+      }
+    }
+    int engineOff = fbb.createString(engine);
+    FbPaimonMergeSplit.startFbPaimonMergeSplit(fbb);
+    FbPaimonMergeSplit.addSplitId(fbb, splitId);
+    FbPaimonMergeSplit.addBucket(fbb, dataSplit.bucket());
+    FbPaimonMergeSplit.addMergeEngine(fbb, engineOff);
+    if (partVec != 0) FbPaimonMergeSplit.addPartitionValues(fbb, partVec);
+    FbPaimonMergeSplit.addFiles(fbb, filesVec);
+    fbb.finish(FbPaimonMergeSplit.endFbPaimonMergeSplit(fbb));
+    return finishedCopy(fbb);
   }
 
   private static ByteBuffer finishedCopy(FlatBufferBuilder fbb) {

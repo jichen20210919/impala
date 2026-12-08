@@ -35,6 +35,7 @@ add_library(ExecPaimon
  paimon-row-batch-converter.cc
  paimon-bucket-pruner.cc
  paimon-deletion-vector.cc
+ paimon-key-comparator.cc
  paimon-delete-node.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc
@@ -129,6 +130,7 @@ add_library(ExecPaimonTests STATIC
   impala-paimon-input-stream-test.cc
   impala-paimon-memory-pool-test.cc
   paimon-deletion-vector-test.cc
+  paimon-key-comparator-test.cc
   paimon-predicate-converter-test.cc
   paimon-row-batch-converter-test.cc
 )
@@ -137,5 +139,6 @@ add_dependencies(ExecPaimonTests gen-deps)
 ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-input-stream-test ImpalaPaimonInputStreamTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(impala-paimon-memory-pool-test ImpalaPaimonMemoryPoolTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-deletion-vector-test PaimonDeletionVectorTest.*)
+ADD_UNIFIED_BE_LSAN_TEST(paimon-key-comparator-test PaimonKeyComparatorTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-predicate-converter-test PaimonPredicateConverterTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-row-batch-converter-test PaimonRowBatchConverterTest.*)

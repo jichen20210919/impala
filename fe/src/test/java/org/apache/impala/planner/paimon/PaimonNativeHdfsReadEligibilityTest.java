@@ -148,6 +148,58 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
+  public void testDedupNonRawStillRequiresLsmMerge() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.DEDUPLICATE.toString())
+        .build();
+    assertEquals("REQUIRES_LSM_MERGE", checkWithSplits(schema,
+        new PaimonSplit(dataSplit("data-1.parquet"))));
+  }
+
+  @Test
+  public void testParkedMergeEngineUnsupported() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .build();
+    assertEquals("UNSUPPORTED_MERGE_ENGINE:aggregation", checkWithSplits(schema,
+        new PaimonSplit(dataSplit("data-1.parquet"))));
+    Schema partial = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
+        .build();
+    assertEquals("UNSUPPORTED_MERGE_ENGINE:partial-update", checkWithSplits(partial,
+        new PaimonSplit(dataSplit("data-1.parquet"))));
+    Schema first = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.FIRST_ROW.toString())
+        .build();
+    assertEquals("UNSUPPORTED_MERGE_ENGINE:first-row", checkWithSplits(first,
+        new PaimonSplit(dataSplit("data-1.parquet"))));
+  }
+
+  @Test
   public void testNotRawConvertibleIneligible() throws Exception {
     assertEquals("REQUIRES_LSM_MERGE", checkWithSplits(
         appendSchema(CoreOptions.FILE_FORMAT_PARQUET),

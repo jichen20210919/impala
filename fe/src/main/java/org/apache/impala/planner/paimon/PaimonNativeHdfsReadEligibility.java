@@ -43,6 +43,9 @@ import java.util.Set;
  * {@code NATIVE_HDFS}. Other outcomes stay on the table-state router under
  * AUTO, and fail closed when {@code NATIVE_HDFS} is forced. Full-file Avro
  * with a deletion vector is eligible. Partial or multi-range Avro+DV is not.
+ * Non-raw splits are not an execution route yet. Parked merge engines report
+ * {@code UNSUPPORTED_MERGE_ENGINE}. Other non-raw splits report
+ * {@code REQUIRES_LSM_MERGE}.
  */
 public final class PaimonNativeHdfsReadEligibility {
   /**
@@ -107,17 +110,23 @@ public final class PaimonNativeHdfsReadEligibility {
 
     boolean anyDv = false;
     boolean anyAvro = isAvro(fileFormat);
+    boolean anyNonRaw = false;
     if (splits != null) {
       for (PaimonSplit paimonSplit : splits) {
         if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
         for (Split split : paimonSplit.getSplit()) {
           SplitEval one = evaluateSplit(split);
+          if (one.nonRaw) {
+            anyNonRaw = true;
+            continue;
+          }
           if (!one.result.isEligible()) return one.result;
           if (one.result.getOutcome() == Outcome.NATIVE_HDFS_RAW_WITH_DV) anyDv = true;
           if (one.avro) anyAvro = true;
         }
       }
     }
+    if (anyNonRaw) return morResult(table, splits);
     String avroDv = PaimonAvroDvRangePolicy.rejection(splits);
     if (avroDv != null) return ineligible(avroDv);
     if (anyAvro) {
@@ -152,11 +161,11 @@ public final class PaimonNativeHdfsReadEligibility {
       return SplitEval.ineligible(STREAMING_SPLIT);
     }
     if (!dataSplit.rawConvertible()) {
-      return SplitEval.ineligible(REQUIRES_LSM_MERGE);
+      return SplitEval.nonRaw();
     }
     Optional<List<RawFile>> rawFiles = dataSplit.convertToRawFiles();
     if (!rawFiles.isPresent()) {
-      return SplitEval.ineligible(REQUIRES_LSM_MERGE);
+      return SplitEval.nonRaw();
     }
     boolean avro = false;
     for (RawFile rawFile : rawFiles.get()) {
@@ -177,7 +186,7 @@ public final class PaimonNativeHdfsReadEligibility {
     }
     return new SplitEval(new Result(
         hasDv ? Outcome.NATIVE_HDFS_RAW_WITH_DV : Outcome.NATIVE_HDFS_RAW_NO_DV, null),
-        avro);
+        avro, false);
   }
 
   private static String avroEvolutionRejection(
@@ -209,18 +218,43 @@ public final class PaimonNativeHdfsReadEligibility {
     return new Result(Outcome.NOT_NATIVE_HDFS_ELIGIBLE, reason);
   }
 
+  /**
+   * Non-raw classification. Parked engines fail with
+   * {@code UNSUPPORTED_MERGE_ENGINE}. Dedup that is not executable yet, and
+   * every other non-raw shape, fail with {@code REQUIRES_LSM_MERGE}.
+   */
+  private static Result morResult(DataTable table, List<PaimonSplit> splits) {
+    String detail = PaimonMorEligibility.ineligibleReason(table, splits);
+    if (detail != null && detail.startsWith("merge-engine:")) {
+      return ineligible(UNSUPPORTED_MERGE_ENGINE + ":"
+          + detail.substring("merge-engine:".length()));
+    }
+    if (detail == null && PaimonMorEligibility.EXECUTION_ENABLED) {
+      return new Result(Outcome.NATIVE_HDFS_MOR_NO_DV, null);
+    }
+    return ineligible(REQUIRES_LSM_MERGE);
+  }
+
   private static final class SplitEval {
     final Result result;
     final boolean avro;
+    final boolean nonRaw;
 
-    SplitEval(Result result, boolean avro) {
+    SplitEval(Result result, boolean avro, boolean nonRaw) {
       this.result = result;
       this.avro = avro;
+      this.nonRaw = nonRaw;
     }
 
     static SplitEval ineligible(String reason) {
       return new SplitEval(
-          new Result(Outcome.NOT_NATIVE_HDFS_ELIGIBLE, reason), false);
+          new Result(Outcome.NOT_NATIVE_HDFS_ELIGIBLE, reason), false, false);
+    }
+
+    static SplitEval nonRaw() {
+      return new SplitEval(
+          new Result(Outcome.NOT_NATIVE_HDFS_ELIGIBLE, REQUIRES_LSM_MERGE),
+          false, true);
     }
   }
 
