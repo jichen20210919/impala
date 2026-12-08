@@ -52,6 +52,7 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.ThriftSerializationCtx;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
 import org.apache.impala.planner.paimon.PaimonPredicateToThrift;
+import org.apache.impala.planner.paimon.PaimonScanPlanContext;
 import org.apache.impala.planner.paimon.PaimonScanRouter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.planner.paimon.PredicateExtractor;
@@ -163,6 +164,9 @@ public class PaimonScanNode extends ScanNode {
   private String topNExplain_ = null;
   // Parsed PAIMON_SCAN_OPTIONS overrides, or null when none were applied.
   private Map<String, String> scanOptionsExplain_ = null;
+  // Shared snapshot/split plan. Set during computeScanRangeLocations, or injected by
+  // PaimonScanPlanner so eligibility and execution consume one plan.
+  private PaimonScanPlanContext planContext_;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -467,6 +471,8 @@ public class PaimonScanNode extends ScanNode {
     pushedLimit_ = -1;
     try {
       hostIndexSet_.clear();
+      // Drop the cached shared plan so ReadBuilder.withTopN is applied.
+      planContext_ = null;
       computeScanRangeLocations(analyzer);
       if (countStarSlot_ != null) enableCountStarMetadataIfPossible();
       computePaimonStats(analyzer);
@@ -561,6 +567,8 @@ public class PaimonScanNode extends ScanNode {
     if (canPushLimitToPaimon() && pushedLimit_ != getLimit()) {
       try {
         hostIndexSet_.clear();
+        // Drop the cached shared plan so ReadBuilder.withLimit uses the new LIMIT.
+        planContext_ = null;
         computeScanRangeLocations(analyzer);
         if (countStarSlot_ != null) enableCountStarMetadataIfPossible();
       } catch (ImpalaRuntimeException e) {
@@ -681,6 +689,17 @@ public class PaimonScanNode extends ScanNode {
   }
 
   /**
+   * Accepts a shared plan built by {@link PaimonScanPlanner} so eligibility and the
+   * existing reader consume the same snapshot/split set. Must be called before
+   * {@link #init(Analyzer)}.
+   */
+  public void setPlanContext(PaimonScanPlanContext planContext) {
+    planContext_ = Preconditions.checkNotNull(planContext);
+  }
+
+  public PaimonScanPlanContext getPlanContext() { return planContext_; }
+
+  /**
    * Compute the scan range locations for the given table using the scan tokens.
    */
   private void computeScanRangeLocations(Analyzer analyzer)
@@ -688,29 +707,27 @@ public class PaimonScanNode extends ScanNode {
     scanRangeSpecs_ = new TScanRangeSpec();
     limitPushed_ = false;
     pushedLimit_ = -1;
-    if (table_ instanceof org.apache.impala.catalog.paimon.PaimonSearchTable) {
-      // Vector / full-text search TVF: plan scored IndexedSplits via Paimon search
-      // builders. Scored splits force the JNI path in PaimonScanRouter.
-      org.apache.impala.planner.paimon.PaimonSearchSpec searchSpec =
-          ((org.apache.impala.catalog.paimon.PaimonSearchTable) table_).getSearchSpec();
-      splits_ = org.apache.impala.planner.paimon.PaimonSearchPlanner.planSearchSplits(
-          paimonApiTable_, searchSpec);
-    } else {
-      ReadBuilder readBuilder = paimonApiTable_.newReadBuilder();
-      getEffectiveReadFilters().applyTo(paimonApiTable_, readBuilder);
-      if (pushedTopN_ != null) {
-        // withTopN prunes splits by file stats and is also applied by the JNI reader.
-        readBuilder.withTopN(pushedTopN_);
-      } else if (canPushLimitToPaimon()) {
-        // withLimit trims the split list during planning and is also applied by the
-        // JNI reader. Native scanners stop early using pushed_limit on the thrift node.
-        readBuilder.withLimit((int) getLimit());
-        limitPushed_ = true;
-        pushedLimit_ = getLimit();
+    if (planContext_ == null) {
+      if (table_ instanceof org.apache.impala.catalog.paimon.PaimonSearchTable) {
+        // Vector / full-text search TVF: plan scored IndexedSplits via Paimon search
+        // builders. Scored splits force the JNI path in PaimonScanRouter.
+        org.apache.impala.planner.paimon.PaimonSearchSpec searchSpec =
+            ((org.apache.impala.catalog.paimon.PaimonSearchTable) table_).getSearchSpec();
+        List<Split> searchSplits =
+            org.apache.impala.planner.paimon.PaimonSearchPlanner.planSearchSplits(
+                paimonApiTable_, searchSpec);
+        planContext_ = PaimonScanPlanContext.fromPlannedSplits(searchSplits,
+            getEffectiveReadFilters(), conjuncts_);
+      } else {
+        // One shared ReadBuilder plan: filters, optional TopN, else optional limit.
+        planContext_ = PaimonScanPlanContext.plan(paimonApiTable_,
+            getEffectiveReadFilters(), conjuncts_, pushedTopN_, getLimit(),
+            canPushLimitToPaimon());
       }
-      // Plan splits in 'Coordinator'.
-      splits_ = readBuilder.newScan().plan().splits();
     }
+    splits_ = planContext_.getSplits();
+    limitPushed_ = planContext_.isLimitPushed();
+    pushedLimit_ = planContext_.getPushedLimit();
 
     if (splits_.size() <= 0) {
       LOG.info("no paimon data available");
@@ -718,9 +735,7 @@ public class PaimonScanNode extends ScanNode {
       return;
     }
 
-    paimonSplits_ = splits_.stream()
-        .map(PaimonSplit::new)
-        .collect(Collectors.toList());
+    paimonSplits_ = planContext_.getPaimonSplits();
     for (PaimonSplit paimonSplit : paimonSplits_) {
       paimonSplit.stampRuntimeFilterMetadata(paimonApiTable_);
     }
