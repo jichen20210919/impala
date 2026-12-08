@@ -222,15 +222,15 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testAutoStillBlocksOrcAndMorDv() {
+  public void testAutoSelectsOrcAndMorDv() {
+    // Forced mode never consults the AUTO gate.
     assertNull(PaimonScanPlanner.morAutoBlock(false, true, true));
+    // Parquet dedup with no DV remains eligible under AUTO.
     assertNull(PaimonScanPlanner.morAutoBlock(true, false, false));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, true, false));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, false, true));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, true, true));
+    // C28: ORC and any deletion vector may select NATIVE_HDFS under AUTO.
+    assertNull(PaimonScanPlanner.morAutoBlock(true, true, false));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, false, true));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, true, true));
   }
 
   @Test
