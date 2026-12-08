@@ -21,6 +21,7 @@ package org.apache.impala.planner.paimon;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
 
+import org.apache.impala.catalog.paimon.PaimonAvroSchemas;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.globalindex.IndexedSplit;
 import org.apache.paimon.table.DataTable;
@@ -43,9 +44,12 @@ import java.util.Set;
  * under AUTO, and fail closed when {@code NATIVE_HDFS} is forced.
  */
 public final class PaimonNativeHdfsReadEligibility {
-  /** Formats eligible for the initial Parquet/ORC raw milestones (R1/D1). */
+  /**
+   * Parquet, ORC, and Avro. Avro with a deletion vector is rejected after
+   * the split walk; that path is a later milestone.
+   */
   private static final Set<String> HDFS_FORMATS =
-      ImmutableSet.of("parquet", "orc");
+      ImmutableSet.of("parquet", "orc", "avro");
 
   public enum Outcome {
     NATIVE_HDFS_RAW_NO_DV,
@@ -101,15 +105,26 @@ public final class PaimonNativeHdfsReadEligibility {
     if (formatReason != null) return ineligible(formatReason);
 
     boolean anyDv = false;
+    boolean anyAvro = isAvro(fileFormat);
     if (splits != null) {
       for (PaimonSplit paimonSplit : splits) {
         if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
         for (Split split : paimonSplit.getSplit()) {
-          Result one = evaluateSplit(split);
-          if (!one.isEligible()) return one;
-          if (one.getOutcome() == Outcome.NATIVE_HDFS_RAW_WITH_DV) anyDv = true;
+          SplitEval one = evaluateSplit(split);
+          if (!one.result.isEligible()) return one.result;
+          if (one.result.getOutcome() == Outcome.NATIVE_HDFS_RAW_WITH_DV) anyDv = true;
+          if (one.avro) anyAvro = true;
         }
       }
+    }
+    if (anyAvro && anyDv) {
+      return ineligible(UNSUPPORTED_DELETION_VECTOR + ":avro");
+    }
+    if (anyAvro) {
+      String schema = PaimonAvroSchemas.readerRejection(table);
+      if (schema != null) return ineligible(schema);
+      String evolved = avroEvolutionRejection(table, splits);
+      if (evolved != null) return ineligible(evolved);
     }
     return new Result(
         anyDv ? Outcome.NATIVE_HDFS_RAW_WITH_DV : Outcome.NATIVE_HDFS_RAW_NO_DV, null);
@@ -121,32 +136,34 @@ public final class PaimonNativeHdfsReadEligibility {
     return result.isEligible() ? null : result.getReason();
   }
 
-  private static Result evaluateSplit(Split split) {
+  private static SplitEval evaluateSplit(Split split) {
     if (split instanceof IndexedSplit) {
       IndexedSplit indexed = (IndexedSplit) split;
       if (indexed.scores() != null && indexed.scores().length > 0) {
-        return ineligible(UNKNOWN_SPLIT_TYPE + ":index-split:scores");
+        return SplitEval.ineligible(UNKNOWN_SPLIT_TYPE + ":index-split:scores");
       }
-      return ineligible(UNKNOWN_SPLIT_TYPE + ":index-split");
+      return SplitEval.ineligible(UNKNOWN_SPLIT_TYPE + ":index-split");
     }
     if (!(split instanceof DataSplit)) {
-      return ineligible(UNKNOWN_SPLIT_TYPE);
+      return SplitEval.ineligible(UNKNOWN_SPLIT_TYPE);
     }
     DataSplit dataSplit = (DataSplit) split;
     if (dataSplit.isStreaming()) {
-      return ineligible(STREAMING_SPLIT);
+      return SplitEval.ineligible(STREAMING_SPLIT);
     }
     if (!dataSplit.rawConvertible()) {
-      return ineligible(REQUIRES_LSM_MERGE);
+      return SplitEval.ineligible(REQUIRES_LSM_MERGE);
     }
     Optional<List<RawFile>> rawFiles = dataSplit.convertToRawFiles();
     if (!rawFiles.isPresent()) {
-      return ineligible(REQUIRES_LSM_MERGE);
+      return SplitEval.ineligible(REQUIRES_LSM_MERGE);
     }
+    boolean avro = false;
     for (RawFile rawFile : rawFiles.get()) {
       if (rawFile == null) continue;
       String reason = formatReason(rawFile.format());
-      if (reason != null) return ineligible(reason);
+      if (reason != null) return SplitEval.ineligible(reason);
+      if (isAvro(rawFile.format())) avro = true;
     }
     boolean hasDv = false;
     if (dataSplit.deletionFiles().isPresent()) {
@@ -158,12 +175,53 @@ public final class PaimonNativeHdfsReadEligibility {
         }
       }
     }
-    return new Result(
-        hasDv ? Outcome.NATIVE_HDFS_RAW_WITH_DV : Outcome.NATIVE_HDFS_RAW_NO_DV, null);
+    return new SplitEval(new Result(
+        hasDv ? Outcome.NATIVE_HDFS_RAW_WITH_DV : Outcome.NATIVE_HDFS_RAW_NO_DV, null),
+        avro);
+  }
+
+  private static String avroEvolutionRejection(
+      DataTable table, List<PaimonSplit> splits) {
+    if (splits == null) return null;
+    for (PaimonSplit paimonSplit : splits) {
+      if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
+      for (Split split : paimonSplit.getSplit()) {
+        if (!(split instanceof DataSplit)) continue;
+        DataSplit dataSplit = (DataSplit) split;
+        Optional<List<RawFile>> raws = dataSplit.convertToRawFiles();
+        if (!raws.isPresent()) continue;
+        for (RawFile raw : raws.get()) {
+          if (raw == null || !isAvro(raw.format())) continue;
+          String reason = PaimonAvroSchemas.fileEvolutionRejection(
+              table, raw.schemaId());
+          if (reason != null) return reason;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static boolean isAvro(String format) {
+    return format != null && "avro".equals(format.toLowerCase(Locale.ROOT));
   }
 
   private static Result ineligible(String reason) {
     return new Result(Outcome.NOT_NATIVE_HDFS_ELIGIBLE, reason);
+  }
+
+  private static final class SplitEval {
+    final Result result;
+    final boolean avro;
+
+    SplitEval(Result result, boolean avro) {
+      this.result = result;
+      this.avro = avro;
+    }
+
+    static SplitEval ineligible(String reason) {
+      return new SplitEval(
+          new Result(Outcome.NOT_NATIVE_HDFS_ELIGIBLE, reason), false);
+    }
   }
 
   private static boolean dataEvolutionEnabled(Map<String, String> options) {

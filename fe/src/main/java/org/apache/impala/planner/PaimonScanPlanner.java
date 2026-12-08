@@ -55,16 +55,24 @@ import java.util.Optional;
 /**
  * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
  * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} for raw
- * Parquet or ORC, including a mix of those formats. A raw scan with deletion
- * vectors is wrapped in {@link PaimonDeleteNode}. When the query references
+ * Parquet, ORC, or Avro, including a mix of those formats, when the scan has
+ * no Avro deletion vector. A raw Parquet or ORC scan with deletion vectors is
+ * wrapped in {@link PaimonDeleteNode}. When the query references
  * {@code INPUT__FILE__NAME} or {@code FILE__POSITION} and there is no
  * deletion vector, those hidden slots are materialized on the scan.
- * {@code AUTO} selects the HDFS path when every split is raw Parquet or ORC,
- * with or without deletion vectors. Any other shape keeps the table-state JNI
- * or paimon-cpp scanner.
+ * {@code AUTO} selects the HDFS path for raw Parquet or ORC, with or without
+ * deletion vectors. Avro stays on the table-state scanner under AUTO until
+ * {@link #AUTO_RAW_AVRO_NO_DV} is set. Direct MOR is not selected.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
+
+  /**
+   * Wholly eligible Avro and mixed Parquet/ORC/Avro scans with no deletion
+   * vector. Forced {@code NATIVE_HDFS} does not consult this flag. Leave this
+   * false to keep AUTO on the C09/C16 route for Avro.
+   */
+  static final boolean AUTO_RAW_AVRO_NO_DV = false;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
@@ -95,6 +103,7 @@ public class PaimonScanPlanner {
       return createNativeHdfsScanPlan(true);
     }
     // AUTO: wholly eligible raw Parquet/ORC, including supported DVs.
+    // Avro is included only when AUTO_RAW_AVRO_NO_DV is set.
     if (mode == TPaimonScanTypeMode.AUTO) {
       PlanNode hdfs = createNativeHdfsScanPlan(false);
       if (hdfs != null) return hdfs;
@@ -122,7 +131,7 @@ public class PaimonScanPlanner {
     PaimonScanPlanContext planCtx = PaimonScanPlanContext.plan(apiTable,
         PaimonJniReadFilter.empty(), Collections.emptyList(), /* topN */ null,
         /* limit */ -1, /* canPushLimit */ false);
-    String block = executionBlockReason((DataTable) apiTable, planCtx);
+    String block = executionBlockReason((DataTable) apiTable, planCtx, !failClosed);
     if (block != null) return blocked(failClosed, block);
     PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
         ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, planCtx);
@@ -138,7 +147,7 @@ public class PaimonScanPlanner {
     // File-global positions for queries that name the virtual columns.
     PaimonFilePositionSlots.materializeIfReferenced(analyzer_, tblRef_);
     scan.init(analyzer_);
-    LOG.info("Paimon scan of {} uses Impala HDFS Parquet/ORC readers",
+    LOG.info("Paimon scan of {} uses Impala HDFS readers",
         table_.getFullName());
     return scan;
   }
@@ -170,11 +179,13 @@ public class PaimonScanPlanner {
   }
 
   /**
-   * Execution is raw Parquet or ORC with or without deletion vectors. Other
-   * outcomes stay fail-closed for forced mode and delegate under AUTO.
+   * Execution is raw Parquet, ORC, or Avro. Parquet and ORC may carry deletion
+   * vectors. Avro with a deletion vector is already ineligible. Other outcomes
+   * stay fail-closed for forced mode and delegate under AUTO. {@code autoRoute}
+   * keeps Avro on the table-state scanner until {@link #AUTO_RAW_AVRO_NO_DV}.
    */
   private static String executionBlockReason(DataTable table,
-      PaimonScanPlanContext planCtx) {
+      PaimonScanPlanContext planCtx, boolean autoRoute) {
     List<PaimonSplit> splits = planCtx.getPaimonSplits();
     Result result = PaimonNativeHdfsReadEligibility.evaluate(table, splits);
     if (!result.isEligible()) return result.getReason();
@@ -183,23 +194,31 @@ public class PaimonScanPlanner {
       return "unsupported outcome " + result.getOutcome().name();
     }
     String tableFormat = new CoreOptions(table.options()).fileFormatString();
-    String formatBlock = unsupportedRawFormatReason(tableFormat);
+    String formatBlock = rawFormatBlock(tableFormat, autoRoute);
     if (formatBlock != null) return formatBlock;
-    return unsupportedRawFileReason(splits);
+    return unsupportedRawFileReason(splits, autoRoute);
   }
 
   /**
-   * Avro and other formats stay fail-closed. Null or empty format is Parquet.
-   * ORC is executed by {@code HdfsOrcScanner}.
+   * Null when this format is wired. Null or empty format is Parquet.
+   * AUTO passes {@code autoRoute} so Avro can stay unwired without changing
+   * the forced path. CSV and other formats stay fail-closed in both modes.
    */
-  private static String unsupportedRawFormatReason(String format) {
+  public static String rawFormatBlock(String format, boolean autoRoute) {
     if (format == null || format.isEmpty()) return null;
     String normalized = format.toLowerCase(Locale.ROOT);
     if ("parquet".equals(normalized) || "orc".equals(normalized)) return null;
+    if ("avro".equals(normalized)) {
+      if (autoRoute && !AUTO_RAW_AVRO_NO_DV) {
+        return "UNSUPPORTED_FILE_FORMAT:avro:not-wired";
+      }
+      return null;
+    }
     return "UNSUPPORTED_FILE_FORMAT:" + normalized + ":not-wired";
   }
 
-  private static String unsupportedRawFileReason(List<PaimonSplit> splits) {
+  private static String unsupportedRawFileReason(List<PaimonSplit> splits,
+      boolean autoRoute) {
     if (splits == null) return null;
     for (PaimonSplit paimonSplit : splits) {
       if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
@@ -210,7 +229,7 @@ public class PaimonScanPlanner {
         if (!raws.isPresent()) continue;
         for (RawFile raw : raws.get()) {
           if (raw == null) continue;
-          String block = unsupportedRawFormatReason(raw.format());
+          String block = rawFormatBlock(raw.format(), autoRoute);
           if (block != null) return block;
         }
       }

@@ -23,6 +23,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.paimon.PaimonAvroSchemas;
+import org.apache.impala.planner.PaimonScanPlanner;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
@@ -35,15 +38,19 @@ import org.apache.paimon.manifest.FileSource;
 import org.apache.paimon.options.CatalogOptions;
 import org.apache.paimon.options.Options;
 import org.apache.paimon.schema.Schema;
+import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.stats.SimpleStats;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.source.DataSplit;
+import org.apache.paimon.table.source.DeletionFile;
+import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataTypes;
 import org.apache.paimon.utils.Range;
 import org.junit.Test;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.Collections;
 
 /**
@@ -65,8 +72,10 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testAppendAvroIneligible() throws Exception {
-    assertEquals("UNSUPPORTED_FILE_FORMAT:avro", check(appendSchema(CoreOptions.FILE_FORMAT_AVRO)));
+  public void testAppendAvroEligible() throws Exception {
+    // No functional_parquet Avro Paimon table exists, so this is the planner-level
+    // coverage for a raw Avro append schema.
+    assertNull(check(appendSchema(CoreOptions.FILE_FORMAT_AVRO)));
   }
 
   @Test
@@ -154,10 +163,99 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testRawAvroFileIneligible() throws Exception {
-    assertEquals("UNSUPPORTED_FILE_FORMAT:avro", checkWithSplits(
-        appendSchema(CoreOptions.FILE_FORMAT_PARQUET),
+  public void testRawAvroFileEligible() throws Exception {
+    assertNull(checkWithSplits(appendSchema(CoreOptions.FILE_FORMAT_PARQUET),
         new PaimonSplit(rawDataSplit("data-1.avro"))));
+  }
+
+  @Test
+  public void testRawAvroWithDvIneligible() throws Exception {
+    DataSplit avroDv = dataSplitBuilder("data-1.avro")
+        .rawConvertible(true)
+        .withDataDeletionFiles(Collections.singletonList(
+            new DeletionFile("bucket-0/data-1.avro.dv", 0L, 8L, 1L)))
+        .build();
+    assertEquals("UNSUPPORTED_DELETION_VECTOR:avro", checkWithSplits(
+        appendSchema(CoreOptions.FILE_FORMAT_AVRO), new PaimonSplit(avroDv)));
+  }
+
+  @Test
+  public void testRawParquetWithDvStillEligible() throws Exception {
+    DataSplit parquetDv = dataSplitBuilder("data-1.parquet")
+        .rawConvertible(true)
+        .withDataDeletionFiles(Collections.singletonList(
+            new DeletionFile("bucket-0/data-1.parquet.dv", 0L, 8L, 1L)))
+        .build();
+    assertNull(checkWithSplits(appendSchema(CoreOptions.FILE_FORMAT_PARQUET),
+        new PaimonSplit(parquetDv)));
+  }
+
+  @Test
+  public void testAvroTimestampAndTinyintIneligible() throws Exception {
+    Schema timestamp = Schema.newBuilder()
+        .column("ts", DataTypes.TIMESTAMP())
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_AVRO)
+        .build();
+    assertEquals("UNSUPPORTED_PHYSICAL_TYPE:avro:timestamp_without_time_zone:ts",
+        check(timestamp));
+    Schema tiny = Schema.newBuilder()
+        .column("c", DataTypes.TINYINT())
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_AVRO)
+        .build();
+    assertEquals("UNSUPPORTED_PHYSICAL_TYPE:avro:tinyint:c", check(tiny));
+  }
+
+  @Test
+  public void testAvroRenameAndPromotion() {
+    TableSchema file = TableSchema.create(0L, Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("name", DataTypes.STRING())
+        .build());
+    TableSchema renamed = TableSchema.create(1L, Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("title", DataTypes.STRING())
+        .build());
+    assertEquals("UNSUPPORTED_FILE_SCHEMA:avro-rename:name",
+        PaimonAvroSchemas.evolutionReason(renamed, file));
+    TableSchema wider = TableSchema.create(1L, Schema.newBuilder()
+        .column("id", DataTypes.BIGINT())
+        .column("name", DataTypes.STRING())
+        .build());
+    assertNull(PaimonAvroSchemas.evolutionReason(wider, file));
+    assertEquals("UNSUPPORTED_FILE_SCHEMA:avro-promotion:id",
+        PaimonAvroSchemas.evolutionReason(file, wider));
+  }
+
+  @Test
+  public void testAvroAmbiguousName() {
+    TableSchema current = new TableSchema(1L,
+        Collections.singletonList(new DataField(2, "a", DataTypes.INT())),
+        2, Collections.emptyList(), Collections.emptyList(),
+        Collections.emptyMap(), null);
+    TableSchema file = new TableSchema(0L,
+        Collections.singletonList(new DataField(0, "a", DataTypes.INT())),
+        0, Collections.emptyList(), Collections.emptyList(),
+        Collections.emptyMap(), null);
+    assertEquals("UNSUPPORTED_FILE_SCHEMA:avro-ambiguous-name:a",
+        PaimonAvroSchemas.evolutionReason(current, file));
+  }
+
+  @Test
+  public void testReaderSchemaOmitsFieldIds() {
+    String json = PaimonAvroSchemas.recordJson(
+        Arrays.asList("ID"), Collections.singletonList(Type.INT));
+    assertTrue(json.contains("\"ID\""));
+    assertFalse(json.contains("field-id"));
+    assertFalse(json.contains("iceberg"));
+  }
+
+  @Test
+  public void testAutoDoesNotSelectAvro() {
+    assertEquals("UNSUPPORTED_FILE_FORMAT:avro:not-wired",
+        PaimonScanPlanner.rawFormatBlock("avro", true));
+    assertNull(PaimonScanPlanner.rawFormatBlock("avro", false));
+    assertNull(PaimonScanPlanner.rawFormatBlock("parquet", true));
+    assertNull(PaimonScanPlanner.rawFormatBlock("orc", true));
   }
 
   private static String check(Schema schema) throws Exception {
