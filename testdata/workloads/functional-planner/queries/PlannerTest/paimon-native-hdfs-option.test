@@ -1,6 +1,6 @@
 ####
-# C03/C06: forced NATIVE_HDFS. Raw Parquet with no DV uses SCAN HDFS.
-# MOR and raw+DV stay fail-closed. AUTO still uses SCAN PAIMON.
+# C03/C06/C09: raw Parquet with no DV uses SCAN HDFS when forced and under AUTO.
+# MOR and raw+DV stay fail-closed. Forced JNI stays on SCAN PAIMON.
 ####
 # Unpartitioned append: forced NATIVE_HDFS reads Parquet directly.
 select count(*) from functional_parquet.paimon_non_partitioned;
@@ -50,16 +50,16 @@ select count(*) from functional_parquet.paimon_pk_mor;
 ---- QUERYOPTIONS
 paimon_scan_type=native_hdfs
 ---- PLAN
-AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: REQUIRES_LSM_MERGE
+AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: REQUIRES_LSM_MERGE (native_hdfs_eligibility_reason=REQUIRES_LSM_MERGE; existing_table_state_route=deferred; final_backend=none)
 ====
 # Raw files with deletion vectors are not executed until DVs are wired.
 select count(*) from functional_parquet.paimon_append_dv;
 ---- QUERYOPTIONS
 paimon_scan_type=native_hdfs
 ---- PLAN
-AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: DELETION_VECTOR_SUPPORT_DISABLED:not-wired
+AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: DELETION_VECTOR_SUPPORT_DISABLED:not-wired (native_hdfs_eligibility_reason=DELETION_VECTOR_SUPPORT_DISABLED:not-wired; existing_table_state_route=deferred; final_backend=none)
 ====
-# AUTO still uses the existing table-state paimon-cpp route.
+# AUTO selects SCAN HDFS for this raw Parquet table.
 select count(*) from functional_parquet.paimon_non_partitioned;
 ---- QUERYOPTIONS
 paimon_scan_type=auto
@@ -70,10 +70,9 @@ PLAN-ROOT SINK
 |  output: sum_init_zero(functional_parquet.paimon_non_partitioned.stats: num_rows)
 |  row-size=8B cardinality=1
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   count(*) optimization: enabled (metadata)
-   row-size=8B cardinality=1
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=8B cardinality=5
 ====
 # Forced JNI unchanged.
 select count(*) from functional_parquet.paimon_non_partitioned;

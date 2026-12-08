@@ -55,7 +55,8 @@ import java.util.Optional;
  * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
  * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} for raw
  * Parquet or ORC with no deletion vector, including a mix of those formats.
- * {@code AUTO} still uses the table-state router.
+ * {@code AUTO} selects that path only when every split is the same raw shape.
+ * Any other shape keeps the table-state JNI or paimon-cpp scanner.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -89,9 +90,13 @@ public class PaimonScanPlanner {
   public PlanNode createPaimonScanPlan() throws ImpalaException {
     TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
-    // AUTO must not select NATIVE_HDFS (that is a later routing commit).
     if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
-      return createNativeHdfsScanPlan();
+      return createNativeHdfsScanPlan(true);
+    }
+    // AUTO: wholly eligible raw Parquet/ORC with no DV. Anything else delegates.
+    if (mode == TPaimonScanTypeMode.AUTO) {
+      PlanNode hdfs = createNativeHdfsScanPlan(false);
+      if (hdfs != null) return hdfs;
     }
     PaimonScanNode ret = new PaimonScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, aggInfo_, table_);
@@ -103,21 +108,33 @@ public class PaimonScanPlanner {
     return ret;
   }
 
-  private PlanNode createNativeHdfsScanPlan() throws ImpalaException {
+  /**
+   * Plans an HDFS scan of the whole snapshot (no predicate pruning) so eligibility
+   * sees every file. {@code failClosed} throws for forced {@code NATIVE_HDFS}.
+   * AUTO passes false and keeps the table-state scanner when this returns null.
+   * Planning failures still propagate.
+   */
+  private PlanNode createNativeHdfsScanPlan(boolean failClosed) throws ImpalaException {
     String structural = structuralBlockReason();
-    if (structural != null) throw ineligible(structural);
+    if (structural != null) return blocked(failClosed, structural);
     Table apiTable = table_.getPaimonApiTable();
     PaimonScanPlanContext planCtx = PaimonScanPlanContext.plan(apiTable,
         PaimonJniReadFilter.empty(), Collections.emptyList(), /* topN */ null,
         /* limit */ -1, /* canPushLimit */ false);
     String block = executionBlockReason((DataTable) apiTable, planCtx);
-    if (block != null) throw ineligible(block);
+    if (block != null) return blocked(failClosed, block);
     PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
         ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, planCtx);
     scan.init(analyzer_);
     LOG.info("Paimon scan of {} uses Impala HDFS Parquet/ORC readers",
         table_.getFullName());
     return scan;
+  }
+
+  private static PlanNode blocked(boolean failClosed, String reason)
+      throws AnalysisException {
+    if (failClosed) throw ineligible(reason);
+    return null;
   }
 
   private static AnalysisException ineligible(String reason) {
@@ -141,8 +158,8 @@ public class PaimonScanPlanner {
   }
 
   /**
-   * Forced execution is raw Parquet or ORC with no DV. Other eligible outcomes
-   * stay fail-closed until their own commits. {@code AUTO} does not call this.
+   * Forced execution is raw Parquet or ORC with no DV. Other outcomes stay
+   * fail-closed for forced mode. AUTO treats a non-null reason as "delegate".
    */
   private static String executionBlockReason(DataTable table,
       PaimonScanPlanContext planCtx) {

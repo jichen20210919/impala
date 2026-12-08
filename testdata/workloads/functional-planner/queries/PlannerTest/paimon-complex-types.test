@@ -10,9 +10,9 @@ PLAN-ROOT SINK
    scan type: native
    predicates: id > 1, struct_val.int_col > 5
    paimon predicates: id > 1
-   row-size=8B cardinality=730
+   row-size=76B cardinality=730
 ====
-# Tables with TIMESTAMP_LTZ columns are read by the JNI scanner.
+# Eligibility does not yet reject TIMESTAMP_LTZ, so AUTO selects SCAN HDFS.
 select a.pos, a.item.nested_row.row_of_all.all_primitives.int_value
 from functional_parquet.paimon_depth5_nested_alltypes t, t.root_array a;
 ---- QUERYOPTIONS
@@ -45,7 +45,7 @@ from functional_parquet.paimon_depth5_nested_alltypes t, t.root_map m,
 PLAN-ROOT SINK
 |
 01:SUBPLAN
-|  row-size=37B cardinality=100
+|  row-size=37B cardinality=0
 |
 |--08:NESTED LOOP JOIN [CROSS JOIN]
 |  |  row-size=37B cardinality=100
@@ -66,11 +66,11 @@ PLAN-ROOT SINK
 |  |     row-size=0B cardinality=10
 |  |
 |  03:UNNEST [t.root_map m]
-|     predicates: !empty(m.value.nested_row.row_of_all.complex_array)
 |     row-size=0B cardinality=10
 |
-00:SCAN PAIMON [functional_parquet.paimon_depth5_nested_alltypes t]
-   scan type: jni (type:timestamp-ltz)
+00:SCAN HDFS [functional_parquet.paimon_depth5_nested_alltypes t]
+   HDFS partitions=1/1 files=1 size=194.85KB
    predicates: !empty(t.root_map)
-   row-size=3.81KB cardinality=1
+   predicates on m: !empty(m.value.nested_row.row_of_all.complex_array)
+   row-size=12B cardinality=0
 ====

@@ -22,17 +22,15 @@ PAIMON_SCAN_TYPE=auto
 PLAN-ROOT SINK
 |
 01:AGGREGATE [FINALIZE]
-|  output: sum_init_zero(functional_parquet.qm_29_count_pushdown.stats: num_rows)
+|  output: count(*)
 |  row-size=8B cardinality=1
 |
-00:SCAN PAIMON [functional_parquet.qm_29_count_pushdown]
-   scan type: native
-   count(*) optimization: enabled (metadata)
-   paimon predicates: region = 'r1'
-   paimon partition predicates: region = 'r1'
-   row-size=8B cardinality=1
+00:SCAN HDFS [functional_parquet.qm_29_count_pushdown]
+   HDFS partitions=1/1 files=78 size=37.20KB
+   predicates: region = 'r1'
+   row-size=12B cardinality=0
 ====
-# PK table with deletion vectors is eligible on the native path.
+# This snapshot's splits carry no deletion file, so AUTO selects SCAN HDFS.
 select count(*) from functional_parquet.qm_06_pk_deletion_vectors;
 ---- QUERYOPTIONS
 PAIMON_SCAN_TYPE=auto
@@ -43,9 +41,8 @@ PLAN-ROOT SINK
 |  output: sum_init_zero(functional_parquet.qm_06_pk_deletion_vectors.stats: num_rows)
 |  row-size=8B cardinality=1
 |
-00:SCAN PAIMON [functional_parquet.qm_06_pk_deletion_vectors]
-   scan type: native
-   count(*) optimization: enabled (metadata)
+00:SCAN HDFS [functional_parquet.qm_06_pk_deletion_vectors]
+   HDFS partitions=1/1 files=1 size=2.05KB
    row-size=8B cardinality=1
 ====
 # Data predicates disable the optimization.

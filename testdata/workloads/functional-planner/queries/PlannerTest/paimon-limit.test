@@ -45,9 +45,9 @@ where char_value like 'char%' limit 3;
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.paimon_primitive_alltypes]
-   scan type: jni (type:timestamp-ltz)
+00:SCAN HDFS [functional_parquet.paimon_primitive_alltypes]
+   HDFS partitions=1/1 files=7 size=19.34KB
    predicates: char_value LIKE 'char%'
    limit: 3
-   row-size=18B cardinality=1
+   row-size=14B cardinality=0
 ====

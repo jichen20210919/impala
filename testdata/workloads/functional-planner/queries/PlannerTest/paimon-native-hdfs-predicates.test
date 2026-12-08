@@ -1,7 +1,7 @@
 ####
-# C07: forced NATIVE_HDFS residual predicates stay on SCAN HDFS.
-# AUTO still uses SCAN PAIMON. Stats/runtime-filter execution is covered
-# by QueryTest; this file pins the planner shape.
+# C07/C09: residual predicates stay on SCAN HDFS for forced NATIVE_HDFS and AUTO.
+# Stats/runtime-filter execution is covered by QueryTest; this file pins the
+# planner shape.
 ####
 # Data-column and partition-column predicates are both residual conjuncts.
 select count(*) from functional_parquet.paimon_partitioned
@@ -48,10 +48,8 @@ PLAN-ROOT SINK
 |  output: count(*)
 |  row-size=8B cardinality=1
 |
-00:SCAN PAIMON [functional_parquet.paimon_partitioned]
-   scan type: native
-   predicates: rating >= 4
-   paimon predicates: rating >= 4, userid IN (1, 2)
-   paimon partition predicates: userid IN (1, 2)
-   row-size=12B cardinality=18
+00:SCAN HDFS [functional_parquet.paimon_partitioned]
+   HDFS partitions=1/1 files=5 size=7.11KB
+   predicates: rating >= 4, userid IN (1, 2)
+   row-size=8B cardinality=29
 ====

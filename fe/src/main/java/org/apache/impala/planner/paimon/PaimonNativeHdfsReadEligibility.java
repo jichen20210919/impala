@@ -37,9 +37,10 @@ import java.util.Set;
 
 /**
  * Central NATIVE_HDFS eligibility classifier (C04). Produces an outcome and a
- * precise reason code. Does not select an execution backend by itself: forced
- * {@code NATIVE_HDFS} fails on {@link Outcome#NOT_NATIVE_HDFS_ELIGIBLE}; {@code AUTO}
- * still delegates to the existing table-state router until later enable commits.
+ * precise reason code. Does not select an execution backend by itself.
+ * {@code PaimonScanPlanner} uses {@link Outcome#NATIVE_HDFS_RAW_NO_DV} for AUTO
+ * and forced {@code NATIVE_HDFS}. Other outcomes stay on the table-state router
+ * under AUTO, and fail closed when {@code NATIVE_HDFS} is forced.
  */
 public final class PaimonNativeHdfsReadEligibility {
   /** Formats eligible for the initial Parquet/ORC raw milestones (R1/D1). */

@@ -6,16 +6,16 @@ select * from functional_parquet.paimon_non_partitioned
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ====
 # Static partition overwrite.
 insert overwrite functional_parquet.paimon_partitioned partition (userid=1)
@@ -24,16 +24,16 @@ select movieid, rating, `timestamp` from functional_parquet.paimon_non_partition
 WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(1)]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=20B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=16B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(1)]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=20B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=16B cardinality=452
 ====
 # Dynamic partition insert into an unaware-bucket table: any writer may write any
 # partition, the input is sorted by the partition column.
@@ -48,20 +48,22 @@ WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITI
 |  order by: userid ASC NULLS LAST
 |  row-size=20B cardinality=452
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITION-KEYS=(userid)]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-01:SORT
+02:SORT
 |  order by: userid ASC NULLS LAST
 |  row-size=20B cardinality=452
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+01:EXCHANGE [HASH(userid)]
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ====
 # TEST-ID: PIP-HASH-FIXED
 # Fixed-bucket PK table: rows are hash-partitioned on partition + bucket keys.
@@ -143,16 +145,16 @@ from functional_parquet.paimon_non_partitioned
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ====
 # TEST-ID: PIP-WRITE-TYPE-JNI
 # PAIMON_WRITE_TYPE=JNI forces the JNI writer even for native-eligible tables.
@@ -164,16 +166,16 @@ PAIMON_WRITE_TYPE=JNI
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ====
 # TEST-ID: PIP-WRITE-TYPE-NATIVE
 # PAIMON_WRITE_TYPE=NATIVE keeps the native writer on an eligible table.
@@ -185,16 +187,16 @@ PAIMON_WRITE_TYPE=NATIVE
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
-   scan type: native
-   row-size=24B cardinality=452
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ====
 # TEST-ID: PIP-FILE-INDEX
 # File-index append tables stay on the native writer (WM11 options passthrough).
@@ -206,16 +208,16 @@ PAIMON_WRITE_TYPE=NATIVE
 WRITE TO PAIMON [functional_parquet.qm_15_file_index, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.qm_15_file_index]
-   scan type: native
-   row-size=28B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_15_file_index]
+   HDFS partitions=1/1 files=36 size=18.32KB
+   row-size=16B cardinality=0
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.qm_15_file_index, OVERWRITE=false]
 |  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
-00:SCAN PAIMON [functional_parquet.qm_15_file_index]
-   scan type: native
-   row-size=28B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_15_file_index]
+   HDFS partitions=1/1 files=36 size=18.32KB
+   row-size=16B cardinality=0
 ====
 # TEST-ID: PIP-DV-NATIVE
 # DV single-writer plan under an explicit NATIVE override.

@@ -1,13 +1,11 @@
-# Default AUTO selects the native scanner for an eligible table.
+# Default AUTO selects SCAN HDFS for raw Parquet with no DV.
 select * from functional_parquet.paimon_partitioned where userid=1 and movieid=3;
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.paimon_partitioned]
-   scan type: native
-   predicates: movieid = 3
-   paimon predicates: movieid = 3, userid = 1
-   paimon partition predicates: userid = 1
+00:SCAN HDFS [functional_parquet.paimon_partitioned]
+   HDFS partitions=1/1 files=5 size=7.11KB
+   predicates: movieid = 3, userid = 1
    row-size=20B cardinality=1
 ====
 # Explicit JNI.
@@ -21,19 +19,18 @@ PLAN-ROOT SINK
    scan type: jni (paimon_scan_type is jni)
    paimon predicates: userid = 1
    paimon partition predicates: userid = 1
-   row-size=20B cardinality=53
+   row-size=24B cardinality=53
 ====
-# Explicit AUTO selects the native scanner for an eligible table.
+# Explicit AUTO selects SCAN HDFS for raw Parquet with no DV.
 select * from functional_parquet.paimon_partitioned where (userid=1 and movieid=2) or (userid=3 and movieid=4);
 ---- QUERYOPTIONS
 paimon_scan_type=auto
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.paimon_partitioned]
-   scan type: native
+00:SCAN HDFS [functional_parquet.paimon_partitioned]
+   HDFS partitions=1/1 files=5 size=7.11KB
    predicates: (userid = 1 AND movieid = 2) OR (userid = 3 AND movieid = 4)
-   paimon predicates: (userid = 1 AND movieid = 2) OR (userid = 3 AND movieid = 4)
    row-size=20B cardinality=1
 ====
 # NATIVE selects the paimon-cpp scanner. Pushed predicates are unchanged.
@@ -48,7 +45,7 @@ PLAN-ROOT SINK
    predicates: movieid = 3
    paimon predicates: movieid = 3, userid = 1
    paimon partition predicates: userid = 1
-   row-size=20B cardinality=1
+   row-size=24B cardinality=1
 ====
 select * from functional_parquet.paimon_partitioned where userid<3 and movieid=3;
 ---- QUERYOPTIONS
@@ -57,11 +54,11 @@ paimon_scan_type=native
 PLAN-ROOT SINK
 |
 00:SCAN PAIMON [functional_parquet.paimon_partitioned]
-    scan type: native
-    predicates: movieid = 3
-    paimon predicates: movieid = 3, userid < 3
-    paimon partition predicates: userid < 3
-    row-size=20B cardinality=1
+   scan type: native
+   predicates: movieid = 3
+   paimon predicates: movieid = 3, userid < 3
+   paimon partition predicates: userid < 3
+   row-size=24B cardinality=1
 ====
 # TIMESTAMP WITH LOCAL TIME ZONE keeps this table on the JNI reader.
 # LIKE is pushed down and still evaluated by the scanner.
@@ -76,7 +73,7 @@ PLAN-ROOT SINK
    scan type: jni (type:timestamp-ltz)
    predicates: varchar_value LIKE 'var%ch%3'
    paimon predicates: varchar_value LIKE 'var%ch%3'
-   row-size=16B cardinality=1
+   row-size=108B cardinality=1
 ====
 # Sub-microsecond timestamp literal is not pushed.
 select int_value from functional_parquet.paimon_primitive_alltypes
@@ -89,5 +86,5 @@ PLAN-ROOT SINK
 00:SCAN PAIMON [functional_parquet.paimon_primitive_alltypes]
    scan type: jni (type:timestamp-ltz)
    predicates: ts_value = TIMESTAMP '2009-01-02 00:13:00.480000123'
-   row-size=20B cardinality=1
+   row-size=16B cardinality=1
 ====
