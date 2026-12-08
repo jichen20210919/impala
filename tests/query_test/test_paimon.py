@@ -599,11 +599,11 @@ class TestPaimonNativeHdfsPredicates(ImpalaTestSuite):
 
 @SkipIf.not_hdfs
 class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
-  """C08/C09/C10: NATIVE_HDFS reads ORC and forced raw Avro. AUTO selects ORC
-  and Parquet. Avro stays on SCAN PAIMON under AUTO. functional_parquet has
-  no Avro Paimon table, so Avro coverage creates its own table. Mixed
-  Parquet/ORC is covered by PaimonNativeHdfsMixedFormatTest because ALTER
-  TABLE cannot change file.format on an existing Paimon table.
+  """C08/C09/C10/C12: NATIVE_HDFS reads ORC and raw Avro. AUTO selects ORC,
+  Parquet, and raw Avro with no deletion vector. functional_parquet has no
+  Avro Paimon table, so Avro coverage creates its own table. Mixed
+  Parquet/ORC/Avro is covered by PaimonNativeHdfsMixedFormatTest because
+  ALTER TABLE cannot change file.format on an existing Paimon table.
   """
 
   @classmethod
@@ -670,7 +670,7 @@ class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
     assert 'Codegen Disabled' in off_result.runtime_profile \
         or 'disable_codegen' in off_result.runtime_profile
 
-  def test_avro_forced_raw_no_dv_auto_unchanged(self, vector, unique_database):
+  def test_avro_raw_no_dv_auto(self, vector, unique_database):
     table = '%s.avro_t' % unique_database
     self.client.execute(
         'create table %s (id int, name string) stored as paimon '
@@ -686,11 +686,10 @@ class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
     explain = self._explain(sql, {'paimon_scan_type': 'native_hdfs'})
     assert 'SCAN HDFS' in explain
     assert 'predicates: id > 1' in explain or 'id > 1' in explain
-    # AUTO does not select Avro yet. There is no checked-in Avro Paimon
-    # fixture under functional_parquet.
+    # No checked-in Avro Paimon fixture under functional_parquet.
     auto = self._explain(sql, {'paimon_scan_type': 'auto'})
-    assert 'SCAN PAIMON' in auto
-    assert 'SCAN HDFS' not in auto
+    assert 'SCAN HDFS' in auto
+    assert 'SCAN PAIMON' not in auto
     assert self._rows(sql, {'paimon_scan_type': 'auto'}) == hdfs
 
   def test_avro_codegen_on_off(self, vector, unique_database):
