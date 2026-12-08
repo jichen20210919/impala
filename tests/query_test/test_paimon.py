@@ -739,3 +739,148 @@ class TestPaimonRoutingMatrix(ImpalaTestSuite):
 
   def test_paimon_routing_matrix(self, vector):
     self.run_test_case('QueryTest/paimon-routing-matrix-query', vector)
+
+
+@SkipIf.not_hdfs
+class TestPaimonNativeHdfsFilePosition(ImpalaTestSuite):
+  """C13: forced NATIVE_HDFS materializes INPUT__FILE__NAME and FILE__POSITION.
+
+  Positions are file-global physical ordinals. They stay unchanged across
+  scanner predicates, runtime filters, output batches, and scan ranges.
+  PaimonDeleteNode is not selected.
+  """
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonNativeHdfsFilePosition, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def _rows(self, sql, options):
+    return self.execute_query(sql, options).data
+
+  def _explain(self, sql, options):
+    return '\n'.join(self.execute_query_expect_success(
+        self.client, 'explain ' + sql, options).data)
+
+  def _parse_positions(self, rows, complete=False):
+    """Map (file, id) to file__position.
+
+    When complete is true, each file's positions are exactly 0..n-1.
+    Filtered results keep the original positions, so they are a subset.
+    """
+    parsed = {}
+    by_file = {}
+    for line in rows:
+      id_text, file_name, pos_text = line.split('\t')
+      file_name = file_name.strip()
+      assert file_name, line
+      key = (file_name, int(id_text))
+      pos = int(pos_text)
+      if key in parsed:
+        assert parsed[key] == pos, line
+        continue
+      parsed[key] = pos
+      by_file.setdefault(file_name, []).append(pos)
+    if complete:
+      for file_name, positions in by_file.items():
+        assert sorted(positions) == list(range(len(positions))), file_name
+    return parsed
+
+  def _create_position_table(self, table, file_format, row_count):
+    self.client.execute(
+        "create table %s (id int, payload string) stored as paimon "
+        "tblproperties('file.format'='%s', 'file.block-size'='4096', "
+        "'deletion-vectors.enabled'='false')" % (table, file_format))
+    self.client.execute(
+        'insert into %s select id, cast(id as string) '
+        'from functional.alltypes where id < %d' % (table, row_count))
+
+  def _assert_hdfs_positions(self, table, file_suffix):
+    sql = ('select id, input__file__name, file__position from %s' % table)
+    base = {'paimon_scan_type': 'native_hdfs'}
+    explain = self._explain(sql, base)
+    assert 'SCAN HDFS' in explain
+    assert 'SCAN PAIMON' not in explain
+    assert 'PAIMON DELETE' not in explain
+    full = self._parse_positions(self._rows(sql, base), complete=True)
+    assert full, table
+    assert any(name.endswith(file_suffix) for name, _ in full), full.keys()
+
+    filtered_sql = sql + ' where id >= 10 and id < 40'
+    filtered = self._parse_positions(self._rows(filtered_sql, base))
+    assert filtered
+    for key, pos in filtered.items():
+      assert full[key] == pos, key
+
+    range_opts = dict(base)
+    range_opts['max_scan_range_length'] = 1024
+    ranged = self._parse_positions(self._rows(sql, range_opts), complete=True)
+    assert ranged == full
+
+    batch_opts = dict(base)
+    batch_opts['batch_size'] = 1
+    batched = self._parse_positions(self._rows(sql, batch_opts), complete=True)
+    assert batched == full
+
+    off_opts = dict(base)
+    off_opts['disable_codegen'] = True
+    on_opts = dict(base)
+    on_opts['disable_codegen'] = False
+    on_opts['disable_codegen_rows_threshold'] = 0
+    assert self._parse_positions(self._rows(filtered_sql, off_opts)) == \
+        self._parse_positions(self._rows(filtered_sql, on_opts))
+
+    rf_sql = (
+        'select a.id, a.input__file__name, a.file__position from %s a '
+        'join functional.alltypestiny b on a.id = b.id '
+        'where b.id between 1 and 8' % table)
+    rf_opts = dict(base)
+    rf_opts['runtime_filter_mode'] = 'GLOBAL'
+    rf_opts['enabled_runtime_filter_types'] = 'BLOOM,MIN_MAX'
+    rf_explain = self._explain(rf_sql, rf_opts)
+    assert 'SCAN HDFS' in rf_explain
+    assert 'PAIMON DELETE' not in rf_explain
+    assert 'runtime filters:' in rf_explain
+    rf_rows = self._parse_positions(self._rows(rf_sql, rf_opts))
+    assert rf_rows
+    for key, pos in rf_rows.items():
+      assert full[key] == pos, key
+    return full
+
+  def test_parquet_file_global_positions(self, vector, unique_database):
+    table = '%s.pos_pq' % unique_database
+    self._create_position_table(table, 'parquet', 800)
+    positions = self._assert_hdfs_positions(table, '.parquet')
+    profile = self.execute_query(
+        'select count(*) from %s' % table,
+        {'paimon_scan_type': 'native_hdfs'}).runtime_profile
+    assert 'NumRowGroups' in profile
+    # file.block-size=4096 over 800 rows should cross a row-group boundary
+    # when the writer honors the property. The position set is file-global
+    # either way: max position is n-1 inside each file.
+    by_file = {}
+    for (file_name, _), pos in positions.items():
+      by_file.setdefault(file_name, []).append(pos)
+    for file_name, pos_list in by_file.items():
+      assert min(pos_list) == 0, file_name
+      assert max(pos_list) == len(pos_list) - 1, file_name
+
+  def test_orc_file_global_positions(self, vector, unique_database):
+    table = '%s.pos_orc' % unique_database
+    self._create_position_table(table, 'orc', 800)
+    positions = self._assert_hdfs_positions(table, '.orc')
+    profile = self.execute_query(
+        'select count(*) from %s' % table,
+        {'paimon_scan_type': 'native_hdfs'}).runtime_profile
+    assert 'NumOrcStripes' in profile or 'ORC' in profile
+    by_file = {}
+    for (file_name, _), pos in positions.items():
+      by_file.setdefault(file_name, []).append(pos)
+    for file_name, pos_list in by_file.items():
+      assert min(pos_list) == 0, file_name
+      assert max(pos_list) == len(pos_list) - 1, file_name
