@@ -39,14 +39,15 @@ import java.util.Set;
 /**
  * Central NATIVE_HDFS eligibility classifier (C04). Produces an outcome and a
  * precise reason code. Does not select an execution backend by itself.
- * {@code PaimonScanPlanner} uses {@link Outcome#NATIVE_HDFS_RAW_NO_DV} for AUTO
- * and forced {@code NATIVE_HDFS}. Other outcomes stay on the table-state router
- * under AUTO, and fail closed when {@code NATIVE_HDFS} is forced.
+ * {@code PaimonScanPlanner} uses raw outcomes for AUTO and forced
+ * {@code NATIVE_HDFS}. Other outcomes stay on the table-state router under
+ * AUTO, and fail closed when {@code NATIVE_HDFS} is forced. Full-file Avro
+ * with a deletion vector is eligible. Partial or multi-range Avro+DV is not.
  */
 public final class PaimonNativeHdfsReadEligibility {
   /**
-   * Parquet, ORC, and Avro. Avro with a deletion vector is rejected after
-   * the split walk; that path is a later milestone.
+   * Parquet, ORC, and Avro. Avro with a deletion vector is eligible only when
+   * every such file is one full-file raw range.
    */
   private static final Set<String> HDFS_FORMATS =
       ImmutableSet.of("parquet", "orc", "avro");
@@ -117,9 +118,8 @@ public final class PaimonNativeHdfsReadEligibility {
         }
       }
     }
-    if (anyAvro && anyDv) {
-      return ineligible(UNSUPPORTED_DELETION_VECTOR + ":avro");
-    }
+    String avroDv = PaimonAvroDvRangePolicy.rejection(splits);
+    if (avroDv != null) return ineligible(avroDv);
     if (anyAvro) {
       String schema = PaimonAvroSchemas.readerRejection(table);
       if (schema != null) return ineligible(schema);

@@ -50,8 +50,10 @@ import org.junit.Test;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 /**
  * Coverage for {@link PaimonNativeHdfsReadEligibility}. Builds temporary filesystem tables
@@ -169,14 +171,74 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testRawAvroWithDvIneligible() throws Exception {
-    DataSplit avroDv = dataSplitBuilder("data-1.avro")
-        .rawConvertible(true)
-        .withDataDeletionFiles(Collections.singletonList(
-            new DeletionFile("bucket-0/data-1.avro.dv", 0L, 8L, 1L)))
-        .build();
-    assertEquals("UNSUPPORTED_DELETION_VECTOR:avro", checkWithSplits(
-        appendSchema(CoreOptions.FILE_FORMAT_AVRO), new PaimonSplit(avroDv)));
+  public void testRawAvroWithDvFullFileEligible() throws Exception {
+    DataSplit avroDv = avroDvSplit("data-1.avro");
+    assertNull(checkWithSplits(appendSchema(CoreOptions.FILE_FORMAT_AVRO),
+        new PaimonSplit(avroDv)));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(appendSchema(CoreOptions.FILE_FORMAT_AVRO), "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(avroDv)));
+      assertTrue(result.isEligible());
+      assertEquals(PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_RAW_WITH_DV,
+          result.getOutcome());
+    }
+  }
+
+  @Test
+  public void testMixedParquetDvAndAvroNoDvEligible() throws Exception {
+    assertNull(checkWithSplits(appendSchema(CoreOptions.FILE_FORMAT_PARQUET),
+        new PaimonSplit(mixedSplit(true, false))));
+  }
+
+  @Test
+  public void testMixedParquetAndAvroIndependentDvsEligible() throws Exception {
+    DataSplit mixed = mixedSplit(true, true);
+    assertNull(checkWithSplits(appendSchema(CoreOptions.FILE_FORMAT_PARQUET),
+        new PaimonSplit(mixed)));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(appendSchema(CoreOptions.FILE_FORMAT_PARQUET), "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(mixed)));
+      assertEquals(PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_RAW_WITH_DV,
+          result.getOutcome());
+    }
+  }
+
+  @Test
+  public void testAvroDvPartialAndMultiRangeIneligible() {
+    PaimonAvroDvRangePolicy.Range full =
+        new PaimonAvroDvRangePolicy.Range("f.avro", 0L, 100L, 100L);
+    PaimonAvroDvRangePolicy.Range partial =
+        new PaimonAvroDvRangePolicy.Range("f.avro", 10L, 90L, 100L);
+    PaimonAvroDvRangePolicy.Range prefix =
+        new PaimonAvroDvRangePolicy.Range("f.avro", 0L, 40L, 100L);
+    assertNull(PaimonAvroDvRangePolicy.rejectionForFile(
+        Collections.singletonList(full)));
+    assertEquals(PaimonAvroDvRangePolicy.PARTIAL_RANGE,
+        PaimonAvroDvRangePolicy.rejectionForFile(Collections.singletonList(partial)));
+    assertEquals(PaimonAvroDvRangePolicy.PARTIAL_RANGE,
+        PaimonAvroDvRangePolicy.rejectionForFile(Collections.singletonList(prefix)));
+    assertEquals(PaimonAvroDvRangePolicy.MULTI_RANGE,
+        PaimonAvroDvRangePolicy.rejectionForFile(Arrays.asList(prefix, partial)));
+    assertTrue(PaimonAvroDvRangePolicy.requiresFullFileScanRange(true, true));
+    assertFalse(PaimonAvroDvRangePolicy.requiresFullFileScanRange(true, false));
+    assertFalse(PaimonAvroDvRangePolicy.requiresFullFileScanRange(false, true));
+    assertFalse(PaimonAvroDvRangePolicy.isFullFile(0L, 10L, 11L));
+    assertTrue(PaimonAvroDvRangePolicy.isFullFile(0L, 0L, 0L));
+  }
+
+  @Test
+  public void testAutoLeavesAvroDvOnOldRoute() {
+    // Forced NATIVE_HDFS does not consult the AUTO flag.
+    assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(false, true, true));
+    assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, false, true));
+    assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, false));
+    // C17: AUTO still refuses Avro combined with a deletion vector.
+    assertEquals("UNSUPPORTED_DELETION_VECTOR:avro",
+        PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, true));
   }
 
   @Test
@@ -271,6 +333,38 @@ public class PaimonNativeHdfsReadEligibilityTest {
       return PaimonNativeHdfsReadEligibility.ineligibleReason(
           table, Collections.singletonList(split));
     }
+  }
+
+  private static DataSplit avroDvSplit(String fileName) {
+    return dataSplitBuilder(fileName)
+        .rawConvertible(true)
+        .withDataDeletionFiles(Collections.singletonList(
+            new DeletionFile("bucket-0/" + fileName + ".dv", 0L, 8L, 1L)))
+        .build();
+  }
+
+  /** Parquet plus Avro in one raw split. Each file's DV is independent. */
+  private static DataSplit mixedSplit(boolean parquetDv, boolean avroDv) {
+    DataFileMeta parquet = DataFileMeta.forAppend("data-1.parquet", 1L, 1L,
+        SimpleStats.EMPTY_STATS, 0L, 0L, 0L, Collections.emptyList(), null,
+        FileSource.APPEND, null, null, null, null);
+    DataFileMeta avro = DataFileMeta.forAppend("data-2.avro", 1L, 1L,
+        SimpleStats.EMPTY_STATS, 0L, 0L, 0L, Collections.emptyList(), null,
+        FileSource.APPEND, null, null, null, null);
+    List<DeletionFile> deletionFiles = new ArrayList<>();
+    deletionFiles.add(parquetDv
+        ? new DeletionFile("bucket-0/data-1.parquet.dv", 0L, 8L, 1L) : null);
+    deletionFiles.add(avroDv
+        ? new DeletionFile("bucket-0/data-2.avro.dv", 0L, 8L, 1L) : null);
+    return DataSplit.builder()
+        .withSnapshot(1L)
+        .withPartition(BinaryRow.EMPTY_ROW)
+        .withBucket(0)
+        .withBucketPath("bucket-0")
+        .withDataFiles(Arrays.asList(parquet, avro))
+        .rawConvertible(true)
+        .withDataDeletionFiles(deletionFiles)
+        .build();
   }
 
   private static DataSplit dataSplit(String fileName) {

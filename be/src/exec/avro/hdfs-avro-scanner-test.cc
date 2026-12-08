@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include "exec/avro/avro-file-row-position.h"
 #include "exec/avro/hdfs-avro-scanner.h"
 
 #include <algorithm>
@@ -547,5 +548,46 @@ TEST_F(HdfsAvroScannerTest, ParseAvroCodecMetadata) {
   Status status = HdfsAvroScanner::ParseAvroCodecMetadata("lz4", &compressed, &type);
   EXPECT_FALSE(status.ok());
   EXPECT_STR_CONTAINS(status.GetDetail(), "Unknown Avro compression codec: lz4");
+}
+
+TEST_F(HdfsAvroScannerTest, FullFileRangePolicy) {
+  EXPECT_TRUE(AvroFileRowPosition::IsFullFileRange(0, 100, 100));
+  EXPECT_TRUE(AvroFileRowPosition::IsFullFileRange(0, 0, 0));
+  EXPECT_FALSE(AvroFileRowPosition::IsFullFileRange(1, 99, 100));
+  EXPECT_FALSE(AvroFileRowPosition::IsFullFileRange(0, 99, 100));
+  EXPECT_FALSE(AvroFileRowPosition::IsFullFileRange(0, 100, -1));
+}
+
+// Positions are file-global across blocks. A rejected record still consumes
+// an ordinal, so later deletions keep their original positions.
+TEST_F(HdfsAvroScannerTest, FileGlobalPositionsAcrossBlocks) {
+  AvroFileRowPosition pos;
+  pos.ResetFullFile();
+  const int64_t first = pos.next();
+  vector<int64_t> kept;
+  for (int i = 0; i < 5; ++i) {
+    const int64_t position = pos.AssignNext();
+    // Reject the first and middle physical records.
+    if (i != 0 && i != 2) kept.push_back(position);
+  }
+  EXPECT_TRUE(pos.FinishBlock(first, 5, 5));
+  EXPECT_EQ(vector<int64_t>({1, 3, 4}), kept);
+  EXPECT_EQ(5, pos.next());
+
+  const int64_t second = pos.next();
+  EXPECT_EQ(5, pos.AssignNext());
+  EXPECT_EQ(6, pos.AssignNext());
+  EXPECT_EQ(7, pos.AssignNext());
+  EXPECT_TRUE(pos.FinishBlock(second, 3, 3));
+  EXPECT_EQ(8, pos.next());
+
+  // Skipping a rejected record, or a short decoded count, fails the block.
+  AvroFileRowPosition bad;
+  bad.ResetFullFile();
+  bad.AssignNext();
+  EXPECT_FALSE(bad.FinishBlock(0, 1, 2));
+  bad.AssignNext();
+  EXPECT_FALSE(bad.FinishBlock(0, 1, 2));
+  EXPECT_TRUE(bad.FinishBlock(0, 2, 2));
 }
 }

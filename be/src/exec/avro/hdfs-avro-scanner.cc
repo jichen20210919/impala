@@ -553,7 +553,83 @@ Status HdfsAvroScanner::InitNewRange() {
     scan_node_->IncNumScannersCodegenEnabled();
   }
 
+  RETURN_IF_ERROR(InitFilePosition());
   return Status::OK();
+}
+
+Status HdfsAvroScanner::InitFilePosition() {
+  assign_file_position_ = false;
+  file_position_block_open_ = false;
+  block_first_position_ = 0;
+  file_position_offset_ = -1;
+  const SlotDescriptor* slot = FindFilePositionSlot();
+  if (slot == nullptr) return Status::OK();
+
+  DCHECK(stream_ != nullptr);
+  DCHECK(stream_->file_desc() != nullptr);
+  DCHECK(stream_->scan_range() != nullptr);
+  const int64_t offset = stream_->scan_range()->offset();
+  const int64_t length = stream_->scan_range()->len();
+  const int64_t file_len = stream_->file_desc()->file_length;
+  const bool full_file =
+      AvroFileRowPosition::IsFullFileRange(offset, length, file_len);
+  // A byte offset is not a row position. The planner keeps Avro+DV, and any
+  // Avro file that projects FILE__POSITION, as one [0, fileLength) range.
+  if (!full_file) {
+    return Status(Substitute(
+        "Avro FILE__POSITION requires one full-file range in '$0' "
+        "(offset $1 length $2 file $3). Partial or multi-range Avro "
+        "deletion vectors are not supported.",
+        stream_->filename(), offset, length, file_len));
+  }
+
+  file_row_position_.ResetFullFile();
+  assign_file_position_ = true;
+  file_position_offset_ = slot->tuple_offset();
+  file_position_null_byte_ = slot->null_indicator_offset().byte_offset;
+  file_position_null_mask_ = slot->null_indicator_offset().bit_mask;
+  return Status::OK();
+}
+
+const SlotDescriptor* HdfsAvroScanner::FindFilePositionSlot() const {
+  for (SlotDescriptor* slot : scan_node_->virtual_column_slots()) {
+    if (slot->virtual_column_type() == TVirtualColumnType::FILE_POSITION) {
+      return slot;
+    }
+  }
+  return nullptr;
+}
+
+Status HdfsAvroScanner::CheckFinishedAvroBlock() {
+  if (!file_position_block_open_) return Status::OK();
+  const int64_t seen = file_row_position_.next() - block_first_position_;
+  if (!file_row_position_.FinishBlock(
+          block_first_position_, seen, num_records_in_block_)) {
+    return Status(Substitute(
+        "Avro file '$0' block count $1 does not match file-global positions "
+        "starting at $2 (decoded $3, next $4)",
+        stream_->filename(), num_records_in_block_, block_first_position_, seen,
+        file_row_position_.next()));
+  }
+  file_position_block_open_ = false;
+  return Status::OK();
+}
+
+int HdfsAvroScanner::AssignFilePositions(TupleRow* tuple_row, int max_tuples) {
+  DCHECK(assign_file_position_);
+  int num_to_commit = 0;
+  Tuple* tuple = tuple_;
+  for (int i = 0; i < max_tuples; ++i) {
+    InitTuple(template_tuple_, tuple);
+    WriteFilePosition(tuple);
+    tuple_row->SetTuple(0, tuple);
+    if (!EvalRuntimeFilters(tuple_row)) continue;
+    if (!EvalConjuncts(tuple_row)) continue;
+    ++num_to_commit;
+    tuple_row = next_row(tuple_row);
+    tuple = next_tuple(tuple_byte_size(), tuple);
+  }
+  return num_to_commit;
 }
 
 Status HdfsAvroScanner::ProcessRange(RowBatch* row_batch) {
@@ -602,6 +678,10 @@ Status HdfsAvroScanner::ProcessRange(RowBatch* row_batch) {
       }
       num_records_in_block_ = num_records_in_block;
       data_block_end_ = data_block_ + data_block_len_;
+      if (assign_file_position_) {
+        block_first_position_ = file_row_position_.next();
+        file_position_block_open_ = true;
+      }
     }
 
     int64_t prev_record_pos = record_pos_;
@@ -618,7 +698,11 @@ Status HdfsAvroScanner::ProcessRange(RowBatch* row_batch) {
       DCHECK_GT(num_records_in_block_, record_pos_);
       max_tuples = min<int64_t>(max_tuples, num_records_in_block_ - record_pos_);
       int num_to_commit;
-      if (scan_node_->materialized_slots().empty()) {
+      if (scan_node_->materialized_slots().empty() && assign_file_position_) {
+        // count(*) still needs a distinct tuple per physical record so the
+        // deletion vector can see file-global positions.
+        num_to_commit = AssignFilePositions(tuple_row, max_tuples);
+      } else if (scan_node_->materialized_slots().empty()) {
         // No slots to materialize (e.g. count(*)), no need to decode data
         num_to_commit = WriteTemplateTuples(tuple_row, max_tuples);
       } else {
@@ -635,6 +719,7 @@ Status HdfsAvroScanner::ProcessRange(RowBatch* row_batch) {
     }
 
     if (record_pos_ == num_records_in_block_) {
+      RETURN_IF_ERROR(CheckFinishedAvroBlock());
       if (decompressor_.get() != nullptr && !decompressor_->reuse_output_buffer()) {
         if (prev_record_pos == 0 && row_batch->num_rows() == block_start_row) {
           // Did not return any rows from current block in this or a previous

@@ -1655,8 +1655,9 @@ public class HdfsScanNode extends ScanNode {
     Preconditions.checkArgument(fileDesc.getNumFileBlocks() == 0);
     Preconditions.checkArgument(maxBlockSize > 0);
     if (fileDesc.getFileLength() <= 0) return;
-    boolean splittable = partition.getFileFormat().isSplittable(
-        HdfsCompression.fromFileName(fileDesc.getPath()));
+    boolean splittable = !forceFullFileScanRange(fileDesc)
+        && partition.getFileFormat().isSplittable(
+            HdfsCompression.fromFileName(fileDesc.getPath()));
     isFooterOnly &= splittable;
     // Hashing must use String.hashCode() for consistency.
     int partitionHash = partitionLocation.hashCode();
@@ -1691,6 +1692,7 @@ public class HdfsScanNode extends ScanNode {
     Preconditions.checkArgument(fileDesc.getNumFileBlocks() > 0);
     boolean fileDescMissingDiskIds = false;
     long fileMaxScanRangeBytes = 0;
+    final boolean wholeFile = forceFullFileScanRange(fileDesc);
     int i = 0;
     if (isFooterOnly) { i = fileDesc.getNumFileBlocks() - 1; }
     for (; i < fileDesc.getNumFileBlocks(); ++i) {
@@ -1724,12 +1726,15 @@ public class HdfsScanNode extends ScanNode {
         location.setIs_cached(FileBlock.isReplicaCached(block, j));
         locations.add(location);
       }
-      // create scan ranges, taking into account maxScanRangeLength
-      long currentOffset = FileBlock.getOffset(block);
-      long remainingLength = FileBlock.getLength(block);
+      // create scan ranges, taking into account maxScanRangeLength.
+      // Avro+DV is one range over the whole file. Do not split it on blocks.
+      long currentOffset = wholeFile ? 0 : FileBlock.getOffset(block);
+      long remainingLength = wholeFile ? fileDesc.getFileLength()
+          : FileBlock.getLength(block);
       while (remainingLength > 0) {
         long currentLength = remainingLength;
-        if (scanRangeBytesLimit > 0 && remainingLength > scanRangeBytesLimit) {
+        if (!wholeFile && scanRangeBytesLimit > 0
+            && remainingLength > scanRangeBytesLimit) {
           currentLength = scanRangeBytesLimit;
           if (isFooterOnly) {
             // Only generate one scan range for footer only scans.
@@ -1756,8 +1761,9 @@ public class HdfsScanNode extends ScanNode {
         remainingLength -= currentLength;
         currentOffset += currentLength;
       }
-      // Only generate one scan range for partition key scans.
-      if (isPartitionKeyScan_) break;
+      // Only generate one scan range for partition key scans, and for an
+      // Avro file that must be read as one full-file range.
+      if (wholeFile || isPartitionKeyScan_) break;
     }
     if (fileDescMissingDiskIds) {
       ++numFilesNoDiskIds_;
@@ -1771,6 +1777,15 @@ public class HdfsScanNode extends ScanNode {
   }
 
   protected void decorateScanRange(FileDescriptor fileDesc, TScanRange scanRange) {}
+
+  /**
+   * When true, this file is one scan range covering {@code [0, fileLength)}.
+   * Avro files with a Paimon deletion vector use this. A byte offset is not
+   * a file-global row position, so those files are not split.
+   */
+  protected boolean forceFullFileScanRange(FileDescriptor fileDesc) {
+    return false;
+  }
 
   /**
    * Called from generateScanRangeSpecs() to allow subclasses to attach extra metadata

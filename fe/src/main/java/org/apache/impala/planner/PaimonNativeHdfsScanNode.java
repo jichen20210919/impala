@@ -23,6 +23,7 @@ import com.google.common.base.Preconditions;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.MultiAggregateInfo;
+import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.TableRef;
 import org.apache.impala.catalog.FeFsPartition;
 import org.apache.impala.catalog.FileDescriptor;
@@ -34,11 +35,13 @@ import org.apache.impala.catalog.paimon.PaimonFileMetadataLoader;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
+import org.apache.impala.planner.paimon.PaimonAvroDvRangePolicy;
 import org.apache.impala.planner.paimon.PaimonFsTableAdapter;
 import org.apache.impala.planner.paimon.PaimonScanPlanContext;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TFileSplitGeneratorSpec;
 import org.apache.impala.thrift.TScanRange;
+import org.apache.impala.thrift.TVirtualColumnType;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.source.DataSplit;
@@ -63,8 +66,9 @@ import java.util.Set;
  * directly. Each file keeps its own format. The backend already selects the
  * scanner from per-file Paimon metadata. Partition values and any deletion
  * vector are denormalized onto
- * each range via {@code FbPaimonSplitMetadata}. This node does not filter
- * deleted rows; {@link PaimonDeleteNode} does that when
+ * each range via {@code FbPaimonSplitMetadata}. An Avro file with a deletion
+ * vector is one scan range covering the whole file. This node does not
+ * filter deleted rows; {@link PaimonDeleteNode} does that when
  * {@link #hasDeletionVectors()} is true.
  */
 public class PaimonNativeHdfsScanNode extends HdfsScanNode {
@@ -75,6 +79,13 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
   private final Set<HdfsFileFormat> scanFormats_;
   /** True when at least one planned file carries a deletion vector. */
   private final boolean hasDeletionVectors_;
+  /**
+   * Avro files with a deletion vector. Each is planned as one full-file
+   * range. Identity set: the same descriptors are returned to the scan.
+   */
+  private final Set<FileDescriptor> fullFileAvroDvFiles_;
+  /** Every Avro file. Used when the tuple projects {@code FILE__POSITION}. */
+  private final Set<FileDescriptor> avroFiles_;
 
   public PaimonNativeHdfsScanNode(PlanNodeId id, TableRef tblRef, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table, PaimonScanPlanContext planCtx)
@@ -91,6 +102,8 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     fileMetadata_ = built.fileMetadata;
     scanFormats_ = built.formats;
     hasDeletionVectors_ = built.hasDeletionVectors;
+    fullFileAvroDvFiles_ = built.fullFileAvroDvFiles;
+    avroFiles_ = built.avroFiles;
     Preconditions.checkState(partitions_.size() == 1);
     built.table.enableNativeHdfsDescriptor();
   }
@@ -158,6 +171,25 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
   }
 
   @Override
+  protected boolean forceFullFileScanRange(FileDescriptor fileDesc) {
+    if (fullFileAvroDvFiles_.contains(fileDesc)) return true;
+    // FILE__POSITION is file-global. A split Avro range cannot start at
+    // record 0, so any Avro file that projects the slot is one full file.
+    return avroFiles_.contains(fileDesc) && tupleHasFilePosition();
+  }
+
+  private boolean tupleHasFilePosition() {
+    if (desc_ == null || desc_.getSlots() == null) return false;
+    for (SlotDescriptor slot : desc_.getSlots()) {
+      if (slot.isMaterialized()
+          && slot.getVirtualColumnType() == TVirtualColumnType.FILE_POSITION) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @Override
   protected void decorateScanRange(FileDescriptor fileDesc, TScanRange scanRange) {
     ByteBuffer meta = fileMetadata_.get(fileDesc);
     if (meta != null) scanRange.setFile_metadata(meta.duplicate());
@@ -187,6 +219,10 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
         new PaimonFileMetadataLoader(table.getPaimonApiTable());
     List<FileDescriptor> fileDescs = new ArrayList<>();
     Map<FileDescriptor, ByteBuffer> metadata = new IdentityHashMap<>();
+    Set<FileDescriptor> fullFileAvroDv = Collections.newSetFromMap(
+        new IdentityHashMap<FileDescriptor, Boolean>());
+    Set<FileDescriptor> avroFiles = Collections.newSetFromMap(
+        new IdentityHashMap<FileDescriptor, Boolean>());
     boolean hasDeletionVectors = false;
     List<PaimonSplit> splits = planCtx.getPaimonSplits();
     if (splits != null) {
@@ -201,13 +237,21 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
               converted.get(), deletionFiles, adapter.getHostIndex());
           for (PaimonFileDescriptor fd : loaded) {
             if (fd.deletionVector() != null) hasDeletionVectors = true;
+            if (fd.fileFormat() == HdfsFileFormat.AVRO) {
+              avroFiles.add(fd.fileDescriptor());
+              if (PaimonAvroDvRangePolicy.requiresFullFileScanRange(
+                  true, fd.deletionVector() != null)) {
+                fullFileAvroDv.add(fd.fileDescriptor());
+              }
+            }
             fileDescs.add(fd.fileDescriptor());
             metadata.put(fd.fileDescriptor(), fd.splitFileMetadata());
           }
         }
       }
     }
-    return new Built(table, adapter, fileDescs, metadata, formats, hasDeletionVectors);
+    return new Built(table, adapter, fileDescs, metadata, formats,
+        hasDeletionVectors, fullFileAvroDv, avroFiles);
   }
 
   /** Parquet, ORC, and Avro. Validates splits before the adapter is built. */
@@ -264,16 +308,21 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     final Map<FileDescriptor, ByteBuffer> fileMetadata;
     final Set<HdfsFileFormat> formats;
     final boolean hasDeletionVectors;
+    final Set<FileDescriptor> fullFileAvroDvFiles;
+    final Set<FileDescriptor> avroFiles;
 
     Built(FePaimonTable table, PaimonFsTableAdapter adapter,
         List<FileDescriptor> fileDescs, Map<FileDescriptor, ByteBuffer> fileMetadata,
-        Set<HdfsFileFormat> formats, boolean hasDeletionVectors) {
+        Set<HdfsFileFormat> formats, boolean hasDeletionVectors,
+        Set<FileDescriptor> fullFileAvroDvFiles, Set<FileDescriptor> avroFiles) {
       this.table = table;
       this.adapter = adapter;
       this.fileDescs = fileDescs;
       this.fileMetadata = fileMetadata;
       this.formats = formats;
       this.hasDeletionVectors = hasDeletionVectors;
+      this.fullFileAvroDvFiles = fullFileAvroDvFiles;
+      this.avroFiles = avroFiles;
     }
   }
 }

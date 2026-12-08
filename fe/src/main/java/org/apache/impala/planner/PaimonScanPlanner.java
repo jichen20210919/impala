@@ -30,6 +30,7 @@ import org.apache.impala.catalog.paimon.PaimonSearchTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.paimon.PaimonAvroDvRangePolicy;
 import org.apache.impala.planner.paimon.PaimonFilePositionSlots;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility;
@@ -55,15 +56,18 @@ import java.util.Optional;
 /**
  * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
  * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} for raw
- * Parquet, ORC, or Avro, including a mix of those formats, when the scan has
- * no Avro deletion vector. A raw Parquet or ORC scan with deletion vectors is
- * wrapped in {@link PaimonDeleteNode}. When the query references
- * {@code INPUT__FILE__NAME} or {@code FILE__POSITION} and there is no
- * deletion vector, those hidden slots are materialized on the scan.
- * {@code AUTO} selects the HDFS path for raw Parquet or ORC, with or without
- * deletion vectors, and for wholly eligible Avro and mixed Parquet/ORC/Avro
- * scans with no deletion vector. Direct MOR is not selected. Set
- * {@link #AUTO_RAW_AVRO_NO_DV} false to restore the earlier AUTO route.
+ * Parquet, ORC, or Avro, including a mix of those formats. A raw scan with
+ * deletion vectors is wrapped in {@link PaimonDeleteNode}. Avro+DV is one
+ * full-file range per file. Partial or multi-range Avro+DV is ineligible.
+ * When the query references {@code INPUT__FILE__NAME} or
+ * {@code FILE__POSITION} and there is no deletion vector, those hidden slots
+ * are materialized on the scan. {@code AUTO} selects the HDFS path for raw
+ * Parquet or ORC, with or without deletion vectors, and for wholly eligible
+ * Avro and mixed Parquet/ORC/Avro scans with no deletion vector. Full-file
+ * Avro+DV and mixed scans that include Avro plus a deletion vector stay on
+ * the previous AUTO route until {@link #AUTO_FULL_FILE_AVRO_DV}. Direct MOR
+ * is not selected. Set {@link #AUTO_RAW_AVRO_NO_DV} false to restore the
+ * earlier AUTO route for Avro with no deletion vector.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -74,6 +78,13 @@ public class PaimonScanPlanner {
    * false to keep AUTO on the C09/C16 route for Avro.
    */
   static final boolean AUTO_RAW_AVRO_NO_DV = true;
+
+  /**
+   * Full-file Avro deletion vectors, and mixed scans that contain Avro plus
+   * any deletion vector. Forced {@code NATIVE_HDFS} does not consult this
+   * flag. C18 sets this true. Set false to keep AUTO on the C16/C12 route.
+   */
+  static final boolean AUTO_FULL_FILE_AVRO_DV = false;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
@@ -105,6 +116,7 @@ public class PaimonScanPlanner {
     }
     // AUTO: wholly eligible raw Parquet/ORC, including supported DVs,
     // plus Avro and mixed Parquet/ORC/Avro with no deletion vector.
+    // Avro+DV waits for AUTO_FULL_FILE_AVRO_DV.
     if (mode == TPaimonScanTypeMode.AUTO) {
       PlanNode hdfs = createNativeHdfsScanPlan(false);
       if (hdfs != null) return hdfs;
@@ -180,10 +192,12 @@ public class PaimonScanPlanner {
   }
 
   /**
-   * Execution is raw Parquet, ORC, or Avro. Parquet and ORC may carry deletion
-   * vectors. Avro with a deletion vector is already ineligible. Other outcomes
-   * stay fail-closed for forced mode and delegate under AUTO. {@code autoRoute}
-   * selects Avro when {@link #AUTO_RAW_AVRO_NO_DV} is set.
+   * Execution is raw Parquet, ORC, or Avro. Deletion vectors are allowed,
+   * including full-file Avro. Partial or multi-range Avro+DV is ineligible.
+   * Other outcomes stay fail-closed for forced mode and delegate under AUTO.
+   * {@code autoRoute} selects Avro with no deletion vector when
+   * {@link #AUTO_RAW_AVRO_NO_DV} is set, and Avro plus a deletion vector when
+   * {@link #AUTO_FULL_FILE_AVRO_DV} is set.
    */
   private static String executionBlockReason(DataTable table,
       PaimonScanPlanContext planCtx, boolean autoRoute) {
@@ -194,7 +208,12 @@ public class PaimonScanPlanner {
         && result.getOutcome() != Outcome.NATIVE_HDFS_RAW_WITH_DV) {
       return "unsupported outcome " + result.getOutcome().name();
     }
-    String tableFormat = new CoreOptions(table.options()).fileFormatString();
+    boolean avroPresent = isAvroFormat(tableFormat(table))
+        || PaimonAvroDvRangePolicy.containsAvro(splits);
+    boolean hasDv = result.getOutcome() == Outcome.NATIVE_HDFS_RAW_WITH_DV;
+    String autoDv = autoAvroDeletionVectorBlock(autoRoute, avroPresent, hasDv);
+    if (autoDv != null) return autoDv;
+    String tableFormat = tableFormat(table);
     String formatBlock = rawFormatBlock(tableFormat, autoRoute);
     if (formatBlock != null) return formatBlock;
     return unsupportedRawFileReason(splits, autoRoute);
@@ -216,6 +235,28 @@ public class PaimonScanPlanner {
       return null;
     }
     return "UNSUPPORTED_FILE_FORMAT:" + normalized + ":not-wired";
+  }
+
+  /**
+   * AUTO block for Avro combined with a deletion vector. Null when forced
+   * mode is in use, when the scan has no such mix, or when
+   * {@link #AUTO_FULL_FILE_AVRO_DV} is set. Partial and multi-range Avro+DV
+   * are already rejected by eligibility and do not reach this helper.
+   */
+  public static String autoAvroDeletionVectorBlock(boolean autoRoute,
+      boolean avroPresent, boolean hasDeletionVector) {
+    if (autoRoute && !AUTO_FULL_FILE_AVRO_DV && avroPresent && hasDeletionVector) {
+      return PaimonNativeHdfsReadEligibility.UNSUPPORTED_DELETION_VECTOR + ":avro";
+    }
+    return null;
+  }
+
+  private static String tableFormat(DataTable table) {
+    return new CoreOptions(table.options()).fileFormatString();
+  }
+
+  private static boolean isAvroFormat(String format) {
+    return format != null && "avro".equals(format.toLowerCase(Locale.ROOT));
   }
 
   private static String unsupportedRawFileReason(List<PaimonSplit> splits,
