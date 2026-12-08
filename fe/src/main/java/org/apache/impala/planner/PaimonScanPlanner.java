@@ -25,10 +25,16 @@ import org.apache.impala.analysis.TableRef;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility;
+import org.apache.impala.planner.paimon.PaimonScanPlanContext;
+import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TPaimonScanTypeMode;
+import org.apache.paimon.table.DataTable;
+import org.apache.paimon.table.Table;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -65,13 +71,13 @@ public class PaimonScanPlanner {
   public PlanNode createPaimonScanPlan() throws ImpalaException {
     TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
-    // C03: forced NATIVE_HDFS fails closed; do not silently use JNI or paimon-cpp.
+    // C04: forced NATIVE_HDFS reports precise eligibility reasons but still does not
+    // select an HDFS execution path (no silent JNI/paimon-cpp substitution).
     if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
+      String reason = diagnoseNativeHdfsIneligibility();
       throw new AnalysisException(
-          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: "
-              + NATIVE_HDFS_NOT_IMPLEMENTED
-              + " (native_hdfs_eligibility_reason="
-              + NATIVE_HDFS_NOT_IMPLEMENTED
+          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason
+              + " (native_hdfs_eligibility_reason=" + reason
               + "; existing_table_state_route=deferred; final_backend=none)");
     }
     // Existing JNI / paimon-cpp path. Split discovery runs once inside init() via
@@ -85,5 +91,23 @@ public class PaimonScanPlanner {
     LOG.trace("Paimon scan of {} planned {} splits via shared context",
         table_.getFullName(), ret.getPlanContext().getSplitCount());
     return ret;
+  }
+
+  /**
+   * Runs table/split eligibility without selecting NATIVE_HDFS execution. AUTO still
+   * ignores the result and uses the existing table-state router.
+   */
+  private String diagnoseNativeHdfsIneligibility() {
+    Table apiTable = table_.getPaimonApiTable();
+    if (!(apiTable instanceof DataTable)) return "not a DataTable";
+    PaimonScanPlanContext ctx = PaimonScanPlanContext.plan(apiTable,
+        org.apache.impala.planner.paimon.PaimonJniReadFilter.empty(),
+        Collections.emptyList(), /* topN */ null, /* limit */ -1,
+        /* canPushLimit */ false);
+    List<PaimonSplit> splits = ctx.getPaimonSplits();
+    String reason = PaimonNativeHdfsReadEligibility.ineligibleReason(
+        (DataTable) apiTable, splits);
+    // Eligible today still cannot execute until later commits wire the scan node.
+    return reason == null ? NATIVE_HDFS_NOT_IMPLEMENTED : reason;
   }
 }
