@@ -108,6 +108,13 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
   no_merge_units_ = scan_range_params_ == nullptr || scan_range_params_->empty();
   merge_splits_counter_ = ADD_COUNTER(runtime_profile(), "MergeSplits", TUnit::UNIT);
   merge_files_counter_ = ADD_COUNTER(runtime_profile(), "MergeFiles", TUnit::UNIT);
+  dv_rows_skipped_counter_ =
+      ADD_COUNTER(runtime_profile(), "DvRowsSkippedBeforeMerge", TUnit::UNIT);
+  // Value predicates stay on the logical row. Clearing stats conjuncts keeps
+  // ORC from building a SearchArgument for overlapping runs.
+  stats_conjunct_evals_.clear();
+  runtime_profile()->AddInfoString(
+      "OrcSearchArgument", "none (overlapping runs)");
 
   for (const SlotDescriptor* slot : virtual_column_slots()) {
     if (slot->virtual_column_type() == TVirtualColumnType::FILE_POSITION) {
@@ -322,12 +329,16 @@ Status PaimonMorScanNode::OpenParquetScanner(
   return CreateAndOpenScannerHelper(context, scanner);
 }
 
+void PaimonMorScanNode::AddDvRowsSkipped(int64_t n) {
+  if (dv_rows_skipped_counter_ != nullptr) COUNTER_ADD(dv_rows_skipped_counter_, n);
+}
+
 Status PaimonMorScanNode::RegisterRunFile(int64_t partition_id, const string& path,
-    int64_t file_len, HdfsFileDesc** desc) {
+    int64_t file_len, THdfsFileFormat::type format, HdfsFileDesc** desc) {
   HdfsFileDesc* created = shared_state_->obj_pool()->Add(new HdfsFileDesc(path));
   created->file_length = file_len;
   created->mtime = 1;
-  created->file_format = THdfsFileFormat::PARQUET;
+  created->file_format = format;
   created->file_compression = THdfsCompression::NONE;
   HdfsFsCache::HdfsFsMap fs_cache;
   RETURN_IF_ERROR(HdfsFsCache::instance()->GetConnection(

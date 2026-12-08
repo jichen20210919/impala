@@ -24,6 +24,7 @@
 
 #include "exec/filter-context.h"
 #include "exec/hdfs-scanner.h"
+#include "exec/paimon/paimon-deletion-vector.h"
 #include "exec/paimon/paimon-run-reader.h"
 #include "exec/scanner-context.h"
 #include "gen-cpp/PaimonObjects_generated.h"
@@ -48,7 +49,10 @@ class PaimonParquetRunHost {
   virtual HdfsScanNodeBase* scan_node() = 0;
 
   virtual Status RegisterRunFile(int64_t partition_id, const std::string& path,
-      int64_t file_len, HdfsFileDesc** desc) = 0;
+      int64_t file_len, THdfsFileFormat::type format, HdfsFileDesc** desc) = 0;
+
+  /// Rows skipped by a deletion vector inside this run, before merge.
+  virtual void AddDvRowsSkipped(int64_t n) { (void)n; }
 
   virtual Status StartNextScanRangeForRun(
       const std::vector<FilterContext>& filter_ctxs, int64_t* reservation,
@@ -60,9 +64,11 @@ class PaimonParquetRunHost {
       ScannerContext* context, boost::scoped_ptr<HdfsScanner>* scanner) = 0;
 };
 
-/// Sequential Parquet ordered-run reader. Row groups are consumed in file
-/// order through HdfsParquetScanner::GetNext. One file is one run.
-/// A deletion vector fails the open instead of being applied.
+/// Sequential Parquet or ORC ordered-run reader. Row groups and stripes are
+/// consumed in file order. One file is one run. ORC uses {@code paimon.id}
+/// inside HdfsOrcScanner. Value predicates are not installed as a
+/// SearchArgument. A deletion vector is applied to physical positions
+/// before the row is handed to the merger.
 class PaimonParquetRunReader : public PaimonRunReader {
  public:
   PaimonParquetRunReader(PaimonParquetRunHost* host, RuntimeState* state,
@@ -78,8 +84,10 @@ class PaimonParquetRunReader : public PaimonRunReader {
   const PaimonRunMetadata& metadata() const override { return meta_; }
 
  private:
+  Status LoadDeletionVector(RuntimeState* state);
   Status OpenScanner(RuntimeState* state);
   Status ConvertBatch(RowBatch* row_batch, PaimonKeyValueBatch* out);
+  THdfsFileFormat::type FileFormat() const;
 
   PaimonParquetRunHost* host_;
   RuntimeState* state_;
@@ -90,6 +98,7 @@ class PaimonParquetRunReader : public PaimonRunReader {
   const SlotDescriptor* value_kind_slot_ = nullptr;
   const SlotDescriptor* file_pos_slot_ = nullptr;
 
+  std::unique_ptr<PaimonDeletionBitmap> deletion_bitmap_;
   boost::scoped_ptr<ScannerContext> scanner_ctx_;
   boost::scoped_ptr<HdfsScanner> scanner_;
   io::ScanRange* scan_range_ = nullptr;

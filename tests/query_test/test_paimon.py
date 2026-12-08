@@ -404,18 +404,13 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'SCAN HDFS' in auto
     assert 'SCAN PAIMON' not in auto
 
-  def test_forced_native_hdfs_fails_closed(self, vector):
-    """C06: ineligible forced NATIVE_HDFS still fails. MOR is not raw."""
+  def test_forced_native_hdfs_mor_dedup(self, vector):
+    """C24/C26: forced NATIVE_HDFS selects direct Parquet dedup MOR."""
     sql = 'select count(*) from functional_parquet.paimon_pk_mor'
-    try:
-      self.execute_query(sql, {'paimon_scan_type': 'native_hdfs'})
-      assert False, 'expected AnalysisException for ineligible NATIVE_HDFS'
-    except Exception as e:
-      msg = str(e)
-      assert 'NATIVE_HDFS is not eligible' in msg
-      assert 'REQUIRES_LSM_MERGE' in msg
-      assert 'native_hdfs_eligibility_reason' in msg
-      assert 'SCAN HDFS' not in msg
+    explain = self._explain_text(sql, 'native_hdfs')
+    assert 'SCAN PAIMON MOR' in explain
+    assert 'merge engine: deduplicate' in explain
+    assert 'SCAN HDFS' not in explain
 
 
 @SkipIf.not_hdfs

@@ -58,7 +58,8 @@ inline bool ConcatenatesRunLevel(int32_t level) {
 }
 
 /// Ordered run reader. One physical file is one run, in file order.
-/// Deletion vectors are not applied; readers fail closed when one is present.
+/// A deletion vector is applied inside the run, before rows are merged.
+/// A reader that is told a vector exists but is not given the bitmap fails.
 class PaimonRunReader {
  public:
   virtual ~PaimonRunReader() = default;
@@ -71,9 +72,13 @@ class PaimonRunReader {
 };
 
 /// In-memory run for tests. Yields rows in the order they were supplied.
+/// When {@code meta.has_deletion_vector} is set, pass the decoded positions.
+/// Those positions are dropped before {@code Next} returns.
 class PaimonMemoryRunReader : public PaimonRunReader {
  public:
   PaimonMemoryRunReader(PaimonRunMetadata meta, std::vector<PaimonKeyValue> rows);
+  PaimonMemoryRunReader(PaimonRunMetadata meta, std::vector<PaimonKeyValue> rows,
+      std::vector<int64_t> deleted_positions);
 
   Status Open(RuntimeState* state) override;
   Status Next(PaimonKeyValueBatch* batch, bool* eos) override;
@@ -82,8 +87,12 @@ class PaimonMemoryRunReader : public PaimonRunReader {
   const PaimonRunMetadata& metadata() const override { return meta_; }
 
  private:
+  bool IsDeleted(int64_t file_position) const;
+
   PaimonRunMetadata meta_;
   std::vector<PaimonKeyValue> rows_;
+  std::vector<int64_t> deleted_positions_;
+  bool dv_loaded_ = false;
   size_t next_idx_ = 0;
   bool opened_ = false;
   bool closed_ = false;

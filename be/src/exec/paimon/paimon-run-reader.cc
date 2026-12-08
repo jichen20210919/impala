@@ -82,14 +82,29 @@ PaimonMemoryRunReader::PaimonMemoryRunReader(
     PaimonRunMetadata meta, vector<PaimonKeyValue> rows)
   : meta_(std::move(meta)), rows_(std::move(rows)) {}
 
+PaimonMemoryRunReader::PaimonMemoryRunReader(
+    PaimonRunMetadata meta, vector<PaimonKeyValue> rows,
+    vector<int64_t> deleted_positions)
+  : meta_(std::move(meta)),
+    rows_(std::move(rows)),
+    deleted_positions_(std::move(deleted_positions)),
+    dv_loaded_(true) {}
+
+bool PaimonMemoryRunReader::IsDeleted(int64_t file_position) const {
+  for (int64_t deleted : deleted_positions_) {
+    if (deleted == file_position) return true;
+  }
+  return false;
+}
+
 Status PaimonMemoryRunReader::Open(RuntimeState* state) {
   (void)state;
   DCHECK(!opened_);
   DCHECK(!closed_);
-  if (meta_.has_deletion_vector) {
+  if (meta_.has_deletion_vector && !dv_loaded_) {
     return Status(Substitute(
-        "Paimon NATIVE_HDFS run '$0' has a deletion vector; "
-        "deletion vectors are not applied inside ordered runs yet",
+        "Paimon NATIVE_HDFS run '$0' has a deletion vector that was not "
+        "loaded before merge",
         meta_.path));
   }
   opened_ = true;
@@ -107,10 +122,11 @@ Status PaimonMemoryRunReader::Next(PaimonKeyValueBatch* batch, bool* eos) {
     *eos = true;
     return Status::OK();
   }
-  // File order. Do not sort or merge this run with another file.
-  batch->rows.insert(batch->rows.end(),
-      std::make_move_iterator(rows_.begin() + next_idx_),
-      std::make_move_iterator(rows_.end()));
+  // File order. Drop deleted positions before this run can affect the merge.
+  for (size_t i = next_idx_; i < rows_.size(); ++i) {
+    if (dv_loaded_ && IsDeleted(rows_[i].file_position)) continue;
+    batch->rows.push_back(std::move(rows_[i]));
+  }
   next_idx_ = rows_.size();
   *eos = true;
   return Status::OK();

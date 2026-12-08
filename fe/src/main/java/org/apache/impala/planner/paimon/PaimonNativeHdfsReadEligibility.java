@@ -44,8 +44,11 @@ import java.util.Set;
  * AUTO, and fail closed when {@code NATIVE_HDFS} is forced. Full-file Avro
  * with a deletion vector is eligible. Partial or multi-range Avro+DV is not.
  * Parquet dedup with no deletion vector is {@code NATIVE_HDFS_MOR_NO_DV}.
- * Parked merge engines report {@code UNSUPPORTED_MERGE_ENGINE}. Other
- * non-raw splits report {@code REQUIRES_LSM_MERGE}.
+ * Parquet or ORC dedup with a deletion vector is
+ * {@code NATIVE_HDFS_MOR_WITH_DV}. ORC dedup with no deletion vector stays
+ * {@code NATIVE_HDFS_MOR_NO_DV}. Parked merge engines report
+ * {@code UNSUPPORTED_MERGE_ENGINE}. Other non-raw splits report
+ * {@code REQUIRES_LSM_MERGE}.
  */
 public final class PaimonNativeHdfsReadEligibility {
   /**
@@ -230,6 +233,9 @@ public final class PaimonNativeHdfsReadEligibility {
           + detail.substring("merge-engine:".length()));
     }
     if (detail == null && PaimonMorEligibility.EXECUTION_ENABLED) {
+      if (PaimonMorEligibility.hasDeletionVector(splits)) {
+        return new Result(Outcome.NATIVE_HDFS_MOR_WITH_DV, null);
+      }
       return new Result(Outcome.NATIVE_HDFS_MOR_NO_DV, null);
     }
     return ineligible(REQUIRES_LSM_MERGE);

@@ -32,23 +32,30 @@ import java.util.Map;
 
 /**
  * Dedup-only gates for direct {@code NATIVE_HDFS} MOR. A null return means
- * the splits are Parquet primary-key dedup merge units with no deletion
- * vector. Aggregation, partial-update, and first-row stay parked.
- * {@link #EXECUTION_ENABLED} selects {@code NATIVE_HDFS_MOR_NO_DV} for a
- * null result. AUTO still ignores that outcome until its own flag is set.
+ * the splits are Parquet or ORC primary-key dedup merge units. Aggregation,
+ * partial-update, and first-row stay parked. {@link #EXECUTION_ENABLED}
+ * selects a MOR outcome for a null result. Deletion vectors and ORC are
+ * executed only when {@link #DV_ORC_EXECUTION_ENABLED} is set. AUTO does
+ * not select those shapes until its own flag is set.
  */
 public final class PaimonMorEligibility {
   /**
-   * Forced dedup MOR is wired. Eligible Parquet dedup with no deletion
-   * vector returns {@code NATIVE_HDFS_MOR_NO_DV}.
+   * Forced dedup MOR is wired. Eligible dedup returns a MOR outcome.
    */
   public static final boolean EXECUTION_ENABLED = true;
+
+  /**
+   * Forced Parquet/ORC dedup may carry a deletion vector, and ORC runs are
+   * readable. AUTO does not consult this flag.
+   */
+  public static final boolean DV_ORC_EXECUTION_ENABLED = true;
 
   private PaimonMorEligibility() {}
 
   /**
-   * Null when every non-raw split is a Parquet dedup merge unit with one
-   * schema id and no deletion vector. Non-null is a short reason.
+   * Null when every non-raw split is a Parquet or ORC dedup merge unit with
+   * one schema id. A deletion vector is allowed when
+   * {@link #DV_ORC_EXECUTION_ENABLED} is set. Non-null is a short reason.
    * Parked engines use the {@code merge-engine:} prefix.
    */
   public static String ineligibleReason(DataTable table, List<PaimonSplit> splits) {
@@ -62,10 +69,8 @@ public final class PaimonMorEligibility {
       return "merge-engine:" + engine;
     }
     String format = new CoreOptions(options).fileFormatString();
-    if (format != null && !format.isEmpty()
-        && !"parquet".equalsIgnoreCase(format)) {
-      return "format:" + format.toLowerCase(Locale.ROOT);
-    }
+    String formatReason = formatReason(format);
+    if (formatReason != null) return formatReason;
     if (splits == null || splits.isEmpty()) return "no-splits";
     boolean sawAny = false;
     boolean sawNonRaw = false;
@@ -97,14 +102,56 @@ public final class PaimonMorEligibility {
   }
 
   /**
-   * Parquet files, one schema id, no deletion vector. Level 0 stays a
-   * separate file; this method does not concatenate runs.
+   * True when any split carries a non-null deletion file. The bitmap is
+   * applied inside the run, before merge.
+   */
+  public static boolean hasDeletionVector(List<PaimonSplit> splits) {
+    if (splits == null) return false;
+    for (PaimonSplit paimonSplit : splits) {
+      if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
+      for (Split split : paimonSplit.getSplit()) {
+        if (!(split instanceof DataSplit)) continue;
+        DataSplit dataSplit = (DataSplit) split;
+        if (!dataSplit.deletionFiles().isPresent()) continue;
+        for (DeletionFile del : dataSplit.deletionFiles().get()) {
+          if (del != null) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** True when the table or any data file is ORC. */
+  public static boolean usesOrc(DataTable table, List<PaimonSplit> splits) {
+    Map<String, String> options = table == null || table.options() == null
+        ? Collections.emptyMap() : table.options();
+    String tableFormat = new CoreOptions(options).fileFormatString();
+    if (tableFormat != null && "orc".equalsIgnoreCase(tableFormat)) return true;
+    if (splits == null) return false;
+    for (PaimonSplit paimonSplit : splits) {
+      if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
+      for (Split split : paimonSplit.getSplit()) {
+        if (!(split instanceof DataSplit)) continue;
+        DataSplit dataSplit = (DataSplit) split;
+        if (dataSplit.dataFiles() == null) continue;
+        for (DataFileMeta meta : dataSplit.dataFiles()) {
+          if (meta == null || meta.fileFormat() == null) continue;
+          if ("orc".equalsIgnoreCase(meta.fileFormat())) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Parquet or ORC files and one schema id. Level 0 stays a separate file.
+   * A deletion vector is allowed when {@link #DV_ORC_EXECUTION_ENABLED}.
    */
   static String ineligibleFilesReason(DataSplit dataSplit) {
     if (dataSplit.dataFiles() == null || dataSplit.dataFiles().isEmpty()) {
       return "empty-merge-unit";
     }
-    if (dataSplit.deletionFiles().isPresent()) {
+    if (!DV_ORC_EXECUTION_ENABLED && dataSplit.deletionFiles().isPresent()) {
       for (DeletionFile del : dataSplit.deletionFiles().get()) {
         if (del != null) return "deletion-vector";
       }
@@ -112,10 +159,8 @@ public final class PaimonMorEligibility {
     Integer schemaId = null;
     for (DataFileMeta meta : dataSplit.dataFiles()) {
       if (meta == null) return "null-data-file";
-      String fmt = meta.fileFormat();
-      if (fmt != null && !fmt.isEmpty() && !"parquet".equalsIgnoreCase(fmt)) {
-        return "format:" + fmt.toLowerCase(Locale.ROOT);
-      }
+      String fileReason = formatReason(meta.fileFormat());
+      if (fileReason != null) return fileReason;
       int fileSchema = (int) meta.schemaId();
       if (schemaId == null) {
         schemaId = fileSchema;
@@ -124,5 +169,14 @@ public final class PaimonMorEligibility {
       }
     }
     return null;
+  }
+
+  /** Null when the format may be read as an ordered run. */
+  private static String formatReason(String format) {
+    if (format == null || format.isEmpty()) return null;
+    String normalized = format.toLowerCase(Locale.ROOT);
+    if ("parquet".equals(normalized)) return null;
+    if (DV_ORC_EXECUTION_ENABLED && "orc".equals(normalized)) return null;
+    return "format:" + normalized;
   }
 }
