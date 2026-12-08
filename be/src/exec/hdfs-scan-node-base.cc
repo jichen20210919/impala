@@ -826,7 +826,9 @@ bool HdfsScanNodeBase::FilePassesFilterPredicates(RuntimeState* state, HdfsFileD
   if (filter_ctxs_.size() == 0) return true;
   ScanRangeMetadata* metadata =
       static_cast<ScanRangeMetadata*>(file->splits[0]->meta_data());
-  if (hdfs_table_->IsIcebergTable()) {
+  // Iceberg and Paimon NATIVE_HDFS store identity partition values per file.
+  // The synthetic Paimon partition template does not carry those values.
+  if (hdfs_table_->IsIcebergTable() || hdfs_table_->IsPaimonHdfsTable()) {
     return IcebergPartitionPassesFilters(
         metadata->partition_id, FilterStats::FILES_KEY, filter_ctxs, file, state);
   } else {
@@ -867,7 +869,7 @@ Status HdfsScanNodeBase::StartNextScanRange(const std::vector<FilterContext>& fi
     if (filter_ctxs.size() > 0) {
       int64_t partition_id =
           static_cast<ScanRangeMetadata*>((*scan_range)->meta_data())->partition_id;
-      if (!hdfs_table()->IsIcebergTable() &&
+      if (!hdfs_table()->IsIcebergTable() && !hdfs_table()->IsPaimonHdfsTable() &&
           !PartitionPassesFilters(partition_id, FilterStats::SPLITS_KEY, filter_ctxs)) {
         SkipScanRange(*scan_range);
         *scan_range = nullptr;

@@ -1,0 +1,57 @@
+####
+# C07: forced NATIVE_HDFS residual predicates stay on SCAN HDFS.
+# AUTO still uses SCAN PAIMON. Stats/runtime-filter execution is covered
+# by QueryTest; this file pins the planner shape.
+####
+# Data-column and partition-column predicates are both residual conjuncts.
+select count(*) from functional_parquet.paimon_partitioned
+where userid = 1 and movieid = 3;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN HDFS [functional_parquet.paimon_partitioned]
+   HDFS partitions=1/1 files=5 size=7.11KB
+   predicates: movieid = 3, userid = 1
+   row-size=8B cardinality=1
+====
+# Range predicate on a data column.
+select count(*) from functional_parquet.paimon_non_partitioned where movieid > 100;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   predicates: movieid > 100
+   row-size=4B cardinality=45
+====
+# IN-list and comparison stay on the scan. AUTO does not select SCAN HDFS.
+select count(*) from functional_parquet.paimon_partitioned
+where userid in (1, 2) and rating >= 4;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   predicates: rating >= 4
+   paimon predicates: rating >= 4, userid IN (1, 2)
+   paimon partition predicates: userid IN (1, 2)
+   row-size=12B cardinality=18
+====

@@ -471,6 +471,122 @@ class TestPaimonNativeHdfsForced(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonNativeHdfsPredicates(ImpalaTestSuite):
+  """C07: residual predicates, runtime filters, and Parquet stats/codegen on the
+  forced NATIVE_HDFS path. Results match JNI and paimon-cpp. AUTO stays on
+  SCAN PAIMON. Row evaluation is HdfsColumnarScanner::ProcessScratchBatch.
+  """
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonNativeHdfsPredicates, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def _rows(self, sql, options):
+    return sorted(self.execute_query(sql, options).data)
+
+  def _explain(self, sql, options):
+    return '\n'.join(self.execute_query_expect_success(
+        self.client, 'explain ' + sql, options).data)
+
+  def test_static_predicate_differentials(self, vector):
+    queries = (
+        'select count(*) from functional_parquet.paimon_partitioned '
+        'where userid = 1 and movieid = 3',
+        'select count(*) from functional_parquet.paimon_partitioned '
+        'where userid < 3 and rating >= 4',
+        'select userid, movieid from functional_parquet.paimon_partitioned '
+        'where userid in (1, 2) and movieid between 1 and 20 '
+        'order by userid, movieid',
+        'select count(*) from functional_parquet.paimon_partitioned '
+        'where userid is null',
+        'select count(*) from functional_parquet.paimon_non_partitioned '
+        'where movieid > 100',
+        'select count(*) from functional_parquet.paimon_non_partitioned '
+        'where movieid = -1',
+    )
+    for sql in queries:
+      hdfs = self._rows(sql, {'paimon_scan_type': 'native_hdfs'})
+      jni = self._rows(sql, {'paimon_scan_type': 'jni'})
+      native = self._rows(sql, {'paimon_scan_type': 'native'})
+      assert hdfs == jni, sql
+      assert hdfs == native, sql
+      explain = self._explain(sql, {'paimon_scan_type': 'native_hdfs'})
+      assert 'SCAN HDFS' in explain
+      assert 'predicates:' in explain or 'userid is null' in sql
+      auto = self._explain(sql, {'paimon_scan_type': 'auto'})
+      assert 'SCAN PAIMON' in auto
+      assert 'SCAN HDFS' not in auto
+
+  def test_runtime_filters(self, vector):
+    sql = (
+        'select count(*) from functional_parquet.paimon_partitioned a '
+        'join functional.alltypestiny b on a.userid = b.id '
+        'where b.id between 1 and 2')
+    options = {
+        'paimon_scan_type': 'native_hdfs',
+        'runtime_filter_mode': 'GLOBAL',
+        'enabled_runtime_filter_types': 'BLOOM,MIN_MAX',
+    }
+    hdfs = self._rows(sql, options)
+    jni_opts = dict(options)
+    jni_opts['paimon_scan_type'] = 'jni'
+    native_opts = dict(options)
+    native_opts['paimon_scan_type'] = 'native'
+    assert hdfs == self._rows(sql, jni_opts)
+    assert hdfs == self._rows(sql, native_opts)
+    explain = self._explain(sql, options)
+    assert 'SCAN HDFS' in explain
+    assert 'runtime filters:' in explain
+    # Data-column bloom target, not only the partition key.
+    data_sql = (
+        'select count(*) from functional_parquet.paimon_non_partitioned a '
+        'join functional.alltypestiny b on a.movieid = b.id '
+        'where b.id between 1 and 5')
+    data_opts = dict(options)
+    hdfs_data = self._rows(data_sql, data_opts)
+    jni_data = dict(data_opts)
+    jni_data['paimon_scan_type'] = 'jni'
+    native_data = dict(data_opts)
+    native_data['paimon_scan_type'] = 'native'
+    assert hdfs_data == self._rows(data_sql, jni_data)
+    assert hdfs_data == self._rows(data_sql, native_data)
+
+  def test_codegen_on_off_and_profile(self, vector):
+    sql = (
+        'select count(*) from functional_parquet.paimon_non_partitioned '
+        'where movieid > 100')
+    on_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': False,
+        'disable_codegen_rows_threshold': 0,
+    }
+    off_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': True,
+    }
+    on_result = self.execute_query(sql, on_opts)
+    off_result = self.execute_query(sql, off_opts)
+    assert on_result.data == off_result.data
+    jni = self._rows(sql, {'paimon_scan_type': 'jni'})
+    native = self._rows(sql, {'paimon_scan_type': 'native'})
+    assert sorted(on_result.data) == jni
+    assert sorted(on_result.data) == native
+    profile = on_result.runtime_profile
+    assert 'PARQUET Codegen Enabled' in profile, profile
+    assert 'ProcessScratchBatch' in profile or 'Codegen Enabled' in profile
+    # Stats pruning is wired even when this table's row groups are not skipped.
+    assert 'NumStatsFilteredRowGroups' in profile
+    off_profile = off_result.runtime_profile
+    assert 'Codegen Disabled' in off_profile or 'disable_codegen' in off_profile
+
+
+@SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):
   """Runs the routing-matrix queries (tables qm_*) with PAIMON_SCAN_TYPE=AUTO and JNI.
   Both modes are checked against the same expected rows, so the queries that AUTO

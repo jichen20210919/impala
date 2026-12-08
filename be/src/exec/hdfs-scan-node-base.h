@@ -633,11 +633,12 @@ class HdfsScanNodeBase : public ScanNode {
   bool PartitionPassesFilters(int32_t partition_id, const std::string& stats_name,
       const std::vector<FilterContext>& filter_ctxs);
 
-  /// Returns true if Iceberg partition passes all the filter predicates in 'filter_ctxs'
-  /// and should not be filtered out. Iceberg partition information is in the 'file'
-  /// object. 'partition_id' is used to get the template tuple. 'stats_name' is the key of
-  /// one of the counter groups in FilterStats, and is used to update the correct
-  /// statistics. 'state' is used for logging.
+  /// Returns true if an Iceberg or Paimon NATIVE_HDFS file passes all the filter
+  /// predicates in 'filter_ctxs' and should not be filtered out. Partition values
+  /// come from per-file metadata, not the synthetic partition. 'partition_id' is
+  /// used to get the template tuple. 'stats_name' is the key of one of the counter
+  /// groups in FilterStats, and is used to update the correct statistics. 'state'
+  /// is used for logging.
   ///
   /// 'filter_ctxs' is either an empty list, in which case filtering is disabled and the
   /// function returns true, or a set of filter contexts to evaluate.

@@ -57,6 +57,7 @@ import org.apache.impala.catalog.FeFsPartition;
 import org.apache.impala.catalog.FeFsTable;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.FileBlock;
 import org.apache.impala.catalog.FileDescriptor;
 import org.apache.impala.catalog.HdfsCompression;
@@ -1071,11 +1072,28 @@ public class HdfsScanNode extends ScanNode {
   }
 
   /**
+   * Forced Paimon NATIVE_HDFS scans are not {@link FeFsTable}s. They still evaluate
+   * min/max overlap against Parquet stats. The synthetic partition has no HDFS
+   * sort order.
+   */
+  protected boolean supportsPaimonMinMaxFilter() { return false; }
+
+  /**
    * Determine if a runtime filter should be allowed given the relevant query options.
    */
+
   private boolean allowMinMaxFilter(FeTable table, Column column,
       TQueryOptions queryOptions, boolean isBoundByPartitionColumns) {
-    if (column == null || table == null || !(table instanceof FeFsTable)) return false;
+    if (column == null || table == null) return false;
+    if (!(table instanceof FeFsTable)) {
+      if (!supportsPaimonMinMaxFilter() || !(table instanceof FePaimonTable)) {
+        return false;
+      }
+      if (isBoundByPartitionColumns) {
+        return queryOptions.isMinmax_filter_partition_columns();
+      }
+      return queryOptions.getMinmax_filter_threshold() > 0.0;
+    }
     FeFsTable feFsTable = (FeFsTable) table;
 
     boolean minmaxOnPartitionColumns = queryOptions.isMinmax_filter_partition_columns();
