@@ -599,10 +599,11 @@ class TestPaimonNativeHdfsPredicates(ImpalaTestSuite):
 
 @SkipIf.not_hdfs
 class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
-  """C08/C09: NATIVE_HDFS reads ORC through HdfsOrcScanner. AUTO selects that
-  path for raw ORC with no DV. Avro stays fail-closed and on SCAN PAIMON.
-  Mixed Parquet/ORC is covered by PaimonNativeHdfsMixedFormatTest because
-  ALTER TABLE cannot change file.format on an existing Paimon table.
+  """C08/C09/C10: NATIVE_HDFS reads ORC and forced raw Avro. AUTO selects ORC
+  and Parquet. Avro stays on SCAN PAIMON under AUTO. functional_parquet has
+  no Avro Paimon table, so Avro coverage creates its own table. Mixed
+  Parquet/ORC is covered by PaimonNativeHdfsMixedFormatTest because ALTER
+  TABLE cannot change file.format on an existing Paimon table.
   """
 
   @classmethod
@@ -669,21 +670,28 @@ class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
     assert 'Codegen Disabled' in off_result.runtime_profile \
         or 'disable_codegen' in off_result.runtime_profile
 
-  def test_avro_forced_fails_auto_unchanged(self, vector, unique_database):
+  def test_avro_forced_raw_no_dv_auto_unchanged(self, vector, unique_database):
     table = '%s.avro_t' % unique_database
     self.client.execute(
-        'create table %s (id int) stored as paimon '
+        'create table %s (id int, name string) stored as paimon '
         "tblproperties('file.format'='avro')" % table)
-    err = self.execute_query_expect_failure(
-        self.client, 'select count(*) from %s' % table,
-        {'paimon_scan_type': 'native_hdfs'})
-    message = str(err).lower()
-    assert 'not eligible' in message
-    assert 'avro' in message
-    auto = self._explain(
-        'select count(*) from %s' % table, {'paimon_scan_type': 'auto'})
+    self.client.execute(
+        "insert into %s values (1, 'a'), (2, 'b'), (3, 'c')" % table)
+    sql = 'select id, name from %s where id > 1 order by id' % table
+    hdfs = self._rows(sql, {'paimon_scan_type': 'native_hdfs'})
+    jni = self._rows(sql, {'paimon_scan_type': 'jni'})
+    native = self._rows(sql, {'paimon_scan_type': 'native'})
+    assert hdfs == jni
+    assert hdfs == native
+    explain = self._explain(sql, {'paimon_scan_type': 'native_hdfs'})
+    assert 'SCAN HDFS' in explain
+    assert 'predicates: id > 1' in explain or 'id > 1' in explain
+    # AUTO does not select Avro yet. There is no checked-in Avro Paimon
+    # fixture under functional_parquet.
+    auto = self._explain(sql, {'paimon_scan_type': 'auto'})
     assert 'SCAN PAIMON' in auto
     assert 'SCAN HDFS' not in auto
+    assert self._rows(sql, {'paimon_scan_type': 'auto'}) == hdfs
 
 
 @SkipIf.not_hdfs

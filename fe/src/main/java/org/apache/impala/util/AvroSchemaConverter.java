@@ -79,6 +79,14 @@ public class AvroSchemaConverter {
     return converter.convertFieldSchemasImpl(fieldSchemas, schemaName);
   }
 
+  /**
+   * Nullable Avro schema for one Impala type. Field names and Iceberg
+   * {@code field-id} properties are not added; callers own the record field.
+   */
+  public static Schema avroSchemaForColumn(Type impalaType) {
+    return new AvroSchemaConverter().createAvroSchema(impalaType);
+  }
+
   private Schema convertColumnsImpl(List<Column> columns, String schemaName) {
     List<Schema.Field> avroFields = Lists.newArrayList();
     for (Column column: columns) {

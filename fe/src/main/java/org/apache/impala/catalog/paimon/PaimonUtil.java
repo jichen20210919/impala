@@ -1183,9 +1183,14 @@ public class PaimonUtil {
     part.setPartitionKeyExprs(Lists.newArrayList());
     Map<Long, THdfsPartition> partitions = new HashMap<>();
     partitions.put(0L, part);
-    return new THdfsTable(location, table.getColumnNames(),
+    THdfsTable hdfsTable = new THdfsTable(location, table.getColumnNames(),
         MetaStoreUtil.DEFAULT_NULL_PARTITION_KEY_VALUE,
         FeFsTable.DEFAULT_NULL_COLUMN_VALUE, partitions, part);
+    // Name-based reader schema. Unused by Parquet and ORC scanners. Avro
+    // scans fail closed in the scan node when this cannot be built.
+    String avroSchema = PaimonAvroSchemas.tryReaderSchemaJson(table);
+    if (avroSchema != null) hdfsTable.setAvroSchema(avroSchema);
+    return hdfsTable;
   }
 
   /**

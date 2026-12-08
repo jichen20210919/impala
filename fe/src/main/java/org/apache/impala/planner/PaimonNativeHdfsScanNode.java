@@ -28,6 +28,7 @@ import org.apache.impala.catalog.FeFsPartition;
 import org.apache.impala.catalog.FileDescriptor;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonAvroSchemas;
 import org.apache.impala.catalog.paimon.PaimonFileDescriptor;
 import org.apache.impala.catalog.paimon.PaimonFileMetadataLoader;
 import org.apache.impala.catalog.paimon.PaimonUtil;
@@ -56,12 +57,15 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Forced {@code PAIMON_SCAN_TYPE=NATIVE_HDFS} scan of raw Parquet and ORC files
- * with no deletion vector. Emits {@code HDFS_SCAN_NODE} ranges so
- * {@code HdfsParquetScanner} and {@code HdfsOrcScanner} write Impala tuples
- * directly. Each file keeps its own format. Partition values are denormalized
- * onto each range via {@code FbPaimonSplitMetadata}. Delete vectors are not
- * wired here.
+ * {@code PAIMON_SCAN_TYPE=NATIVE_HDFS} scan of raw Parquet, ORC, and Avro
+ * files. Emits {@code HDFS_SCAN_NODE} ranges so {@code HdfsParquetScanner},
+ * {@code HdfsOrcScanner}, and {@code HdfsAvroScanner} write Impala tuples
+ * directly. Each file keeps its own format. The backend already selects the
+ * scanner from per-file Paimon metadata. Partition values and any deletion
+ * vector are denormalized onto
+ * each range via {@code FbPaimonSplitMetadata}. This node does not filter
+ * deleted rows; {@link PaimonDeleteNode} does that when
+ * {@link #hasDeletionVectors()} is true.
  */
 public class PaimonNativeHdfsScanNode extends HdfsScanNode {
   private final List<FileDescriptor> fileDescs_;
@@ -69,6 +73,8 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
   private final Map<FileDescriptor, ByteBuffer> fileMetadata_;
   /** Formats of the planned files, not the synthetic partition shell. */
   private final Set<HdfsFileFormat> scanFormats_;
+  /** True when at least one planned file carries a deletion vector. */
+  private final boolean hasDeletionVectors_;
 
   public PaimonNativeHdfsScanNode(PlanNodeId id, TableRef tblRef, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table, PaimonScanPlanContext planCtx)
@@ -84,9 +90,13 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     fileDescs_ = built.fileDescs;
     fileMetadata_ = built.fileMetadata;
     scanFormats_ = built.formats;
+    hasDeletionVectors_ = built.hasDeletionVectors;
     Preconditions.checkState(partitions_.size() == 1);
     built.table.enableNativeHdfsDescriptor();
   }
+
+  /** True when a {@link PaimonDeleteNode} must wrap this scan. */
+  public boolean hasDeletionVectors() { return hasDeletionVectors_; }
 
   /**
    * Partition keys are not classic HDFS clustering columns, so they are not
@@ -155,11 +165,16 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     Preconditions.checkState(table.getPaimonApiTable() instanceof DataTable);
     Set<HdfsFileFormat> formats = collectFormats(planCtx);
     if (formats.isEmpty()) formats.add(shellFormat(table));
+    if (formats.contains(HdfsFileFormat.AVRO)
+        && PaimonAvroSchemas.tryReaderSchemaJson(table) == null) {
+      throw new ImpalaRuntimeException("UNSUPPORTED_FILE_SCHEMA:avro-reader-schema");
+    }
     PaimonFsTableAdapter adapter = new PaimonFsTableAdapter(table, formats);
     PaimonFileMetadataLoader loader =
         new PaimonFileMetadataLoader(table.getPaimonApiTable());
     List<FileDescriptor> fileDescs = new ArrayList<>();
     Map<FileDescriptor, ByteBuffer> metadata = new IdentityHashMap<>();
+    boolean hasDeletionVectors = false;
     List<PaimonSplit> splits = planCtx.getPaimonSplits();
     if (splits != null) {
       for (PaimonSplit paimonSplit : splits) {
@@ -172,20 +187,17 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
           List<PaimonFileDescriptor> loaded = loader.loadSplit(dataSplit,
               converted.get(), deletionFiles, adapter.getHostIndex());
           for (PaimonFileDescriptor fd : loaded) {
-            if (fd.deletionVector() != null) {
-              throw new ImpalaRuntimeException(
-                  "Paimon NATIVE_HDFS deletion vectors are not wired");
-            }
+            if (fd.deletionVector() != null) hasDeletionVectors = true;
             fileDescs.add(fd.fileDescriptor());
             metadata.put(fd.fileDescriptor(), fd.splitFileMetadata());
           }
         }
       }
     }
-    return new Built(table, adapter, fileDescs, metadata, formats);
+    return new Built(table, adapter, fileDescs, metadata, formats, hasDeletionVectors);
   }
 
-  /** Parquet and ORC only. Validates splits before the adapter is built. */
+  /** Parquet, ORC, and Avro. Validates splits before the adapter is built. */
   private static Set<HdfsFileFormat> collectFormats(PaimonScanPlanContext planCtx)
       throws ImpalaRuntimeException {
     Set<HdfsFileFormat> formats = EnumSet.noneOf(HdfsFileFormat.class);
@@ -205,18 +217,11 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
           throw new ImpalaRuntimeException(
               "Paimon NATIVE_HDFS scan requires raw-convertible splits");
         }
-        if (dataSplit.deletionFiles().isPresent()) {
-          for (DeletionFile deletionFile : dataSplit.deletionFiles().get()) {
-            if (deletionFile != null) {
-              throw new ImpalaRuntimeException(
-                  "Paimon NATIVE_HDFS deletion vectors are not wired");
-            }
-          }
-        }
         for (RawFile raw : converted.get()) {
           if (raw == null) continue;
           HdfsFileFormat format = PaimonUtil.toHdfsFileFormatOrNull(raw.format());
-          if (format != HdfsFileFormat.PARQUET && format != HdfsFileFormat.ORC) {
+          if (format != HdfsFileFormat.PARQUET && format != HdfsFileFormat.ORC
+              && format != HdfsFileFormat.AVRO) {
             throw new ImpalaRuntimeException(
                 "Paimon NATIVE_HDFS does not read " + raw.format());
           }
@@ -232,7 +237,8 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     String option = new CoreOptions(table.getPaimonApiTable().options())
         .fileFormatString();
     HdfsFileFormat format = PaimonUtil.toHdfsFileFormatOrNull(option);
-    if (format == HdfsFileFormat.PARQUET || format == HdfsFileFormat.ORC) {
+    if (format == HdfsFileFormat.PARQUET || format == HdfsFileFormat.ORC
+        || format == HdfsFileFormat.AVRO) {
       return format;
     }
     return HdfsFileFormat.PARQUET;
@@ -244,15 +250,17 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     final List<FileDescriptor> fileDescs;
     final Map<FileDescriptor, ByteBuffer> fileMetadata;
     final Set<HdfsFileFormat> formats;
+    final boolean hasDeletionVectors;
 
     Built(FePaimonTable table, PaimonFsTableAdapter adapter,
         List<FileDescriptor> fileDescs, Map<FileDescriptor, ByteBuffer> fileMetadata,
-        Set<HdfsFileFormat> formats) {
+        Set<HdfsFileFormat> formats, boolean hasDeletionVectors) {
       this.table = table;
       this.adapter = adapter;
       this.fileDescs = fileDescs;
       this.fileMetadata = fileMetadata;
       this.formats = formats;
+      this.hasDeletionVectors = hasDeletionVectors;
     }
   }
 }
