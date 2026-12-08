@@ -45,6 +45,8 @@
 
 namespace impala {
 
+namespace filesystem = boost::filesystem;
+
 namespace {
 
 /// BlobReader output. `deletion_file_length` is DeletionFile.length(), which

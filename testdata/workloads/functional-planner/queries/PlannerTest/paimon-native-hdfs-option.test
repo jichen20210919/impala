@@ -65,13 +65,13 @@ PLAN-ROOT SINK
 |  row-size=8B cardinality=1
 |
 01:PAIMON DELETE
-|  row-size=16B cardinality=1
+|  row-size=20B cardinality=0
 |
 00:SCAN HDFS [functional_parquet.paimon_append_dv]
-   HDFS partitions=1/1 files=2 size=2.47KB
-   row-size=16B cardinality=1
+   HDFS partitions=1/1 files=2 size=917B
+   row-size=20B cardinality=0
 ====
-# C16: AUTO selects the same raw+DV HDFS path.
+# AUTO selects the same raw+DV HDFS path.
 select count(*) from functional_parquet.paimon_append_dv;
 ---- QUERYOPTIONS
 paimon_scan_type=auto
@@ -83,11 +83,11 @@ PLAN-ROOT SINK
 |  row-size=8B cardinality=1
 |
 01:PAIMON DELETE
-|  row-size=16B cardinality=1
+|  row-size=20B cardinality=0
 |
 00:SCAN HDFS [functional_parquet.paimon_append_dv]
-   HDFS partitions=1/1 files=2 size=2.47KB
-   row-size=16B cardinality=1
+   HDFS partitions=1/1 files=2 size=917B
+   row-size=20B cardinality=0
 ====
 # AUTO selects SCAN HDFS for this raw Parquet table.
 select count(*) from functional_parquet.paimon_non_partitioned;
