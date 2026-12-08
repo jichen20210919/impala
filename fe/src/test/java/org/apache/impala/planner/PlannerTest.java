@@ -1864,7 +1864,8 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * C03: NATIVE_HDFS option fails closed; AUTO/JNI/NATIVE routing unchanged.
+   * C03/C06: forced NATIVE_HDFS scans raw Parquet with no DV via SCAN HDFS.
+   * MOR and raw+DV fail closed. AUTO/JNI stay on SCAN PAIMON.
    */
   @Test
   public void testPaimonNativeHdfsOption() {
