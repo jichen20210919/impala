@@ -21,6 +21,7 @@
 
 #include <gutil/strings/substitute.h>
 
+#include "codegen/llvm-codegen.h"
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
 #include "exec/filter-context.h"
@@ -88,14 +89,30 @@ Status PaimonMorScanPlanNode::CreateExecNode(
 
 void PaimonMorScanPlanNode::Codegen(FragmentState* state) {
   DCHECK(state->ShouldCodegen());
+  // Do not call HdfsScanPlanNode::Codegen. That embeds ScanNode conjuncts into
+  // Parquet/ORC ProcessScratchBatch and would drop older versions before merge.
   PlanNode::Codegen(state);
+  if (IsNodeCodegenDisabled()) return;
+  AddCodegenStatus(CodegenPostMergeEvalConjuncts(state), "Post-merge");
   AddCodegenStatus(Status(
       "Paimon MOR skips run-scanner conjunct codegen (post-merge only)"));
 }
 
+Status PaimonMorScanPlanNode::CodegenPostMergeEvalConjuncts(FragmentState* state) {
+  LlvmCodeGen* codegen = state->codegen();
+  DCHECK(codegen != nullptr);
+  llvm::Function* eval_conjuncts_fn = nullptr;
+  RETURN_IF_ERROR(ExecNode::CodegenEvalConjuncts(
+      codegen, conjuncts_, &eval_conjuncts_fn, "PaimonMorPostMergeEvalConjuncts"));
+  DCHECK(eval_conjuncts_fn != nullptr);
+  codegen->AddFunctionToJit(eval_conjuncts_fn, &codegend_eval_conjuncts_fn_);
+  return Status::OK();
+}
+
 PaimonMorScanNode::PaimonMorScanNode(ObjectPool* pool,
     const PaimonMorScanPlanNode& pnode, const DescriptorTbl& descs)
-  : HdfsScanNodeBase(pool, pnode, pnode.tnode_->hdfs_scan_node, descs) {}
+  : HdfsScanNodeBase(pool, pnode, pnode.tnode_->hdfs_scan_node, descs),
+    codegend_eval_conjuncts_fn_(pnode.codegend_eval_conjuncts_fn_) {}
 
 PaimonMorScanNode::~PaimonMorScanNode() = default;
 
@@ -222,6 +239,9 @@ Status PaimonMorScanNode::Open(RuntimeState* state) {
   SCOPED_TIMER(runtime_profile_->total_time_counter());
   ScopedOpenEventAdder ea(this);
   RETURN_IF_ERROR(HdfsScanNodeBase::Open(state));
+  // JIT finishes before Open, so this label reflects the GetNext path.
+  runtime_profile()->AddInfoString("PostMergeConjuncts",
+      codegend_eval_conjuncts_fn_.load() != nullptr ? "codegen" : "interpreted");
   shared_state_->AddCancellationHook(state);
   auto submissions = MakeScopeExitTrigger(
       [&]() { UpdateRemainingScanRangeSubmissions(-1); });
@@ -239,6 +259,15 @@ bool PaimonMorScanNode::RuntimeFiltersPass(TupleRow* row) const {
     if (!ctx.Eval(row)) return false;
   }
   return true;
+}
+
+bool PaimonMorScanNode::EvalPostMergeConjuncts(TupleRow* row) const {
+  PaimonMorScanPlanNode::EvalConjunctsFn fn = codegend_eval_conjuncts_fn_.load();
+  if (fn != nullptr) {
+    return fn(conjunct_evals().data(), conjunct_evals().size(), row);
+  }
+  return ExecNode::EvalConjuncts(
+      conjunct_evals().data(), conjunct_evals().size(), row);
 }
 
 Status PaimonMorScanNode::GetNext(
@@ -273,10 +302,8 @@ Status PaimonMorScanNode::GetNext(
     TupleRow* row = row_batch->GetRow(row_idx);
     RETURN_IF_ERROR(MaterializeKeyValue(kv, tuple, row_batch->tuple_data_pool()));
     row->SetTuple(0, tuple);
-    if (!ExecNode::EvalConjuncts(
-            conjunct_evals().data(), conjunct_evals().size(), row)) {
-      continue;
-    }
+    // Predicates and runtime filters run on the final logical row only.
+    if (!EvalPostMergeConjuncts(row)) continue;
     if (!RuntimeFiltersPass(row)) continue;
     row_batch->CommitLastRow();
     IncrementNumRowsReturned(1);

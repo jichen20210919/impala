@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "codegen/codegen-fn-ptr.h"
 #include "exec/hdfs-scan-node-base.h"
 #include "exec/paimon/paimon-mor-merger.h"
 #include "exec/paimon/paimon-parquet-run-reader.h"
@@ -30,15 +31,25 @@
 namespace impala {
 
 class MemPool;
+class ScalarExprEvaluator;
+class TupleRow;
 
 /// Plan-time state for direct NATIVE_HDFS dedup MOR.
 class PaimonMorScanPlanNode : public HdfsScanPlanNode {
  public:
   Status Init(const TPlanNode& tnode, FragmentState* state) override;
   Status CreateExecNode(RuntimeState* state, ExecNode** node) const override;
-  /// Do not bake scan conjuncts into the Parquet scanner. They run after merge.
+  /// Codegen post-merge EvalConjuncts only. Do not bake filters into run scanners.
   void Codegen(FragmentState* state) override;
   ~PaimonMorScanPlanNode() override {}
+
+  /// Matches ExecNode::EvalConjuncts.
+  typedef bool (*EvalConjunctsFn)(
+      ScalarExprEvaluator* const* evals, int num_conjuncts, TupleRow* row);
+  CodegenFnPtr<EvalConjunctsFn> codegend_eval_conjuncts_fn_;
+
+ private:
+  Status CodegenPostMergeEvalConjuncts(FragmentState* state);
 };
 
 /// One assigned merge unit is one merger. Several units on this instance are
@@ -88,6 +99,7 @@ class PaimonMorScanNode : public HdfsScanNodeBase, public PaimonParquetRunHost {
   Status OpenMergeUnit(RuntimeState* state,
       const org::apache::impala::fb::FbPaimonMergeSplit* split);
   bool RuntimeFiltersPass(TupleRow* row) const;
+  bool EvalPostMergeConjuncts(TupleRow* row) const;
   Status MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* tuple, MemPool* pool);
 
   std::deque<io::ScanRange*> pending_ranges_;
@@ -101,6 +113,10 @@ class PaimonMorScanNode : public HdfsScanNodeBase, public PaimonParquetRunHost {
   const SlotDescriptor* value_kind_slot_ = nullptr;
   const SlotDescriptor* file_pos_slot_ = nullptr;
   bool no_merge_units_ = false;
+
+  /// Owned by the plan node that created this instance.
+  const CodegenFnPtr<PaimonMorScanPlanNode::EvalConjunctsFn>&
+      codegend_eval_conjuncts_fn_;
 
   RuntimeProfile::Counter* merge_splits_counter_ = nullptr;
   RuntimeProfile::Counter* merge_files_counter_ = nullptr;
