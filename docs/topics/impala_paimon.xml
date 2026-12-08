@@ -371,7 +371,8 @@ SELECT * FROM paimon_tbl.branch_feature;
         predicates and runtime filters. Forced <codeph>NATIVE_HDFS</codeph>
         applies deletion vectors on raw Parquet and ORC by placing
         <codeph>PAIMON DELETE</codeph> above the HDFS scan. Predicates stay on
-        the scan. <codeph>AUTO</codeph> does not select that path yet.
+        the scan. <codeph>AUTO</codeph> selects the same raw Parquet or ORC
+        path, with or without deletion vectors, when every split is eligible.
         <codeph>PAIMON_SCAN_OPTIONS</codeph> accepts semicolon- or comma-separated
         <codeph>key=value</codeph> overrides from the allow-list
         <codeph>scan.*</codeph>, <codeph>source.split.*</codeph>,
