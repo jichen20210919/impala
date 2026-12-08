@@ -33,6 +33,7 @@ import org.apache.impala.common.ImpalaException;
 import org.apache.impala.planner.paimon.PaimonAvroDvRangePolicy;
 import org.apache.impala.planner.paimon.PaimonFilePositionSlots;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
+import org.apache.impala.planner.paimon.PaimonMorEligibility;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility.Outcome;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility.Result;
@@ -95,6 +96,14 @@ public class PaimonScanPlanner {
    * the table-state route for that shape.
    */
   static final boolean AUTO_PARQUET_DEDUP_MOR_NO_DV = true;
+
+  /**
+   * AUTO selects Parquet or ORC dedup MOR, including deletion vectors.
+   * Forced NATIVE_HDFS does not consult this flag. Set false to keep
+   * those shapes on the table-state route while Parquet dedup with no
+   * deletion vector still follows {@link #AUTO_PARQUET_DEDUP_MOR_NO_DV}.
+   */
+  static final boolean AUTO_PARQUET_ORC_MOR_DV = false;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
@@ -159,7 +168,8 @@ public class PaimonScanPlanner {
     String block = executionBlockReason(
         (DataTable) apiTable, eligibility, planCtx, !failClosed);
     if (block != null) return blocked(failClosed, block);
-    if (eligibility.getOutcome() == Outcome.NATIVE_HDFS_MOR_NO_DV) {
+    if (eligibility.getOutcome() == Outcome.NATIVE_HDFS_MOR_NO_DV
+        || eligibility.getOutcome() == Outcome.NATIVE_HDFS_MOR_WITH_DV) {
       PaimonMorScanNode mor = new PaimonMorScanNode(
           ctx_.getNextNodeId(), tblRef_, conjuncts_, table_, planCtx.getPaimonSplits());
       mor.init(analyzer_);
@@ -224,10 +234,12 @@ public class PaimonScanPlanner {
       PaimonScanPlanContext planCtx, boolean autoRoute) {
     List<PaimonSplit> splits = planCtx.getPaimonSplits();
     if (!result.isEligible()) return result.getReason();
-    if (result.getOutcome() == Outcome.NATIVE_HDFS_MOR_NO_DV) {
-      if (autoRoute && !AUTO_PARQUET_DEDUP_MOR_NO_DV) {
-        return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
-      }
+    if (result.getOutcome() == Outcome.NATIVE_HDFS_MOR_NO_DV
+        || result.getOutcome() == Outcome.NATIVE_HDFS_MOR_WITH_DV) {
+      boolean hasDv = result.getOutcome() == Outcome.NATIVE_HDFS_MOR_WITH_DV;
+      boolean orc = PaimonMorEligibility.usesOrc(table, splits);
+      String autoBlock = morAutoBlock(autoRoute, orc, hasDv);
+      if (autoBlock != null) return autoBlock;
       // Dynamic bucket and map shredding stay on the table-state scanner.
       // Forced NATIVE_HDFS does not consult that scanner's gates.
       if (autoRoute
@@ -267,6 +279,27 @@ public class PaimonScanPlanner {
       return null;
     }
     return "UNSUPPORTED_FILE_FORMAT:" + normalized + ":not-wired";
+  }
+
+  /**
+   * AUTO block for direct MOR. Null when the shape may use
+   * {@code PaimonMorScanNode}. Parquet dedup with no deletion vector follows
+   * {@link #AUTO_PARQUET_DEDUP_MOR_NO_DV}. ORC and any deletion vector follow
+   * {@link #AUTO_PARQUET_ORC_MOR_DV}. Forced mode is not blocked here.
+   */
+  public static String morAutoBlock(boolean autoRoute, boolean orc,
+      boolean hasDeletionVector) {
+    if (!autoRoute) return null;
+    if (orc || hasDeletionVector) {
+      if (!AUTO_PARQUET_ORC_MOR_DV) {
+        return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+      }
+      return null;
+    }
+    if (!AUTO_PARQUET_DEDUP_MOR_NO_DV) {
+      return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+    }
+    return null;
   }
 
   /**

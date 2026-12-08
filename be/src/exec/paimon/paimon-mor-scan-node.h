@@ -62,7 +62,9 @@ class PaimonMorScanNode : public HdfsScanNodeBase, public PaimonParquetRunHost {
 
   HdfsScanNodeBase* scan_node() override { return this; }
   Status RegisterRunFile(int64_t partition_id, const std::string& path,
-      int64_t file_len, HdfsFileDesc** desc) override;
+      int64_t file_len, THdfsFileFormat::type format, HdfsFileDesc** desc)
+      override;
+  void AddDvRowsSkipped(int64_t n) override;
   Status StartNextScanRangeForRun(const std::vector<FilterContext>& filter_ctxs,
       int64_t* reservation, io::ScanRange** scan_range) override {
     return StartNextScanRange(filter_ctxs, reservation, scan_range);
@@ -102,6 +104,7 @@ class PaimonMorScanNode : public HdfsScanNodeBase, public PaimonParquetRunHost {
 
   RuntimeProfile::Counter* merge_splits_counter_ = nullptr;
   RuntimeProfile::Counter* merge_files_counter_ = nullptr;
+  RuntimeProfile::Counter* dv_rows_skipped_counter_ = nullptr;
 };
 
 } // namespace impala

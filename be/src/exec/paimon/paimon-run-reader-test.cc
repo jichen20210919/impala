@@ -184,7 +184,7 @@ TEST(PaimonRunReaderTest, KeySlotsUseTypedOrder) {
   EXPECT_LT(PaimonKeyComparator::CompareField(null_key, two), 0);
 }
 
-TEST(PaimonRunReaderTest, DeletionVectorAndNonParquetFailClosed) {
+TEST(PaimonRunReaderTest, DeletionVectorWithoutBitmapFailsClosed) {
   PaimonRunMetadata dv_meta;
   dv_meta.path = "bucket-0/a.parquet";
   dv_meta.has_deletion_vector = true;
@@ -192,18 +192,55 @@ TEST(PaimonRunReaderTest, DeletionVectorAndNonParquetFailClosed) {
   Status memory_status = memory_reader.Open(nullptr);
   EXPECT_FALSE(memory_status.ok());
   EXPECT_NE(string::npos, memory_status.GetDetail().find("deletion vector"));
+}
 
+TEST(PaimonRunReaderTest, DeletionVectorDropsPositionsBeforeMerge) {
+  PaimonRunMetadata meta;
+  meta.path = "bucket-0/a.parquet";
+  meta.has_deletion_vector = true;
+  vector<PaimonKeyValue> rows;
+  rows.push_back(IntRow(1, 1, 0));
+  rows.push_back(IntRow(2, 1, 1));
+  rows.push_back(IntRow(3, 1, 2));
+  PaimonMemoryRunReader reader(meta, std::move(rows), {1});
+  ASSERT_OK(reader.Open(nullptr));
+  PaimonKeyValueBatch batch;
+  bool eos = false;
+  ASSERT_OK(reader.Next(&batch, &eos));
+  EXPECT_TRUE(eos);
+  ASSERT_EQ(2, batch.rows.size());
+  EXPECT_EQ(0, batch.rows[0].file_position);
+  EXPECT_EQ(2, batch.rows[1].file_position);
+  reader.Close(nullptr);
+}
+
+TEST(PaimonRunReaderTest, OrcAndAvroFormatGates) {
   flatbuffers::FlatBufferBuilder orc_fbb;
   auto orc = CreateFbPaimonMergeFileDirect(
       orc_fbb, "bucket-0/a.orc", 0, 10, 10, "orc", 0, 0, 0);
   orc_fbb.Finish(orc);
   auto* orc_file = flatbuffers::GetRoot<FbPaimonMergeFile>(orc_fbb.GetBufferPointer());
+  // ORC is an allowed ordered-run format. Open still needs a scan host.
   PaimonParquetRunReader orc_reader(
       nullptr, nullptr, orc_file, {}, nullptr, nullptr, nullptr);
   Status orc_status = orc_reader.Open(nullptr);
   EXPECT_FALSE(orc_status.ok());
-  EXPECT_NE(string::npos, orc_status.GetDetail().find("parquet"));
+  EXPECT_NE(string::npos, orc_status.GetDetail().find("scan host"));
 
+  flatbuffers::FlatBufferBuilder avro_fbb;
+  auto avro = CreateFbPaimonMergeFileDirect(
+      avro_fbb, "bucket-0/a.avro", 0, 10, 10, "avro", 0, 0, 0);
+  avro_fbb.Finish(avro);
+  auto* avro_file =
+      flatbuffers::GetRoot<FbPaimonMergeFile>(avro_fbb.GetBufferPointer());
+  PaimonParquetRunReader avro_reader(
+      nullptr, nullptr, avro_file, {}, nullptr, nullptr, nullptr);
+  Status avro_status = avro_reader.Open(nullptr);
+  EXPECT_FALSE(avro_status.ok());
+  EXPECT_NE(string::npos, avro_status.GetDetail().find("parquet and orc"));
+}
+
+TEST(PaimonRunReaderTest, LoadedDvWithoutHostStillNeedsIoContext) {
   flatbuffers::FlatBufferBuilder dv_fbb;
   auto dv = CreateFbPaimonDeletionVectorDirect(dv_fbb, "bucket-0/dv.bin", 0, 8, 1);
   auto parquet = CreateFbPaimonMergeFileDirect(
@@ -214,7 +251,7 @@ TEST(PaimonRunReaderTest, DeletionVectorAndNonParquetFailClosed) {
       nullptr, nullptr, dv_file, {}, nullptr, nullptr, nullptr);
   Status dv_status = dv_reader.Open(nullptr);
   EXPECT_FALSE(dv_status.ok());
-  EXPECT_NE(string::npos, dv_status.GetDetail().find("deletion vector"));
+  EXPECT_NE(string::npos, dv_status.GetDetail().find("scan host"));
 }
 
 } // namespace impala

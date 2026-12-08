@@ -66,7 +66,7 @@ struct PaimonKeyValue {
   /// Optional payload for semantic tests.
   std::string value;
 
-  /// Physical file position. Deletion vectors are not applied yet.
+  /// Physical file position. Run readers drop deleted positions before merge.
   int64_t file_position = -1;
 
   /// Borrowed tuple owned by a run reader. Valid until that pool is freed.

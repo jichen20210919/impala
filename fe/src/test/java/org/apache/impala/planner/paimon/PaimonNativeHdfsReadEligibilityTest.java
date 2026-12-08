@@ -171,6 +171,69 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
+  public void testDedupNonRawWithDvIsMorWithDv() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.DEDUPLICATE.toString())
+        .build();
+    DataSplit split = dataSplitBuilder("data-1.parquet")
+        .withDataDeletionFiles(Collections.singletonList(
+            new DeletionFile("bucket-0/data-1.parquet.dv", 0L, 8L, 1L)))
+        .build();
+    assertNull(checkWithSplits(schema, new PaimonSplit(split)));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(split)));
+      assertEquals(
+          PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_MOR_WITH_DV,
+          result.getOutcome());
+    }
+  }
+
+  @Test
+  public void testDedupOrcNonRawIsMorNoDv() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_ORC)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.DEDUPLICATE.toString())
+        .build();
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(dataSplit("data-1.orc"))));
+      assertEquals(
+          PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_MOR_NO_DV,
+          result.getOutcome());
+      assertTrue(PaimonMorEligibility.usesOrc(table,
+          Collections.singletonList(new PaimonSplit(dataSplit("data-1.orc")))));
+    }
+  }
+
+  @Test
+  public void testAutoStillBlocksOrcAndMorDv() {
+    assertNull(PaimonScanPlanner.morAutoBlock(false, true, true));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, false, false));
+    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
+        PaimonScanPlanner.morAutoBlock(true, true, false));
+    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
+        PaimonScanPlanner.morAutoBlock(true, false, true));
+    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
+        PaimonScanPlanner.morAutoBlock(true, true, true));
+  }
+
+  @Test
   public void testParkedMergeEngineUnsupported() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())

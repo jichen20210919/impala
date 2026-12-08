@@ -48,7 +48,8 @@ import java.util.Collections;
 
 /**
  * Dedup-only MOR gates. Aggregation, partial-update, and first-row are
- * parked. Forced execution is enabled for Parquet dedup with no DV.
+ * parked. Forced execution is enabled for Parquet/ORC dedup, including
+ * deletion vectors. AUTO still gates ORC and DV separately.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
@@ -56,6 +57,7 @@ public class PaimonMorEligibilityTest {
   @Test
   public void testExecutionEnabledForDedup() {
     assertTrue(PaimonMorEligibility.EXECUTION_ENABLED);
+    assertTrue(PaimonMorEligibility.DV_ORC_EXECUTION_ENABLED);
   }
 
   @Test
@@ -109,17 +111,22 @@ public class PaimonMorEligibilityTest {
   }
 
   @Test
-  public void testNonParquetFileIneligible() throws Exception {
-    assertEquals("format:orc", check(dedupSchema(), nonRawSplit("data-1.orc")));
+  public void testOrcFileEligibleWhenDvOrcEnabled() throws Exception {
+    assertNull(check(dedupSchema(), nonRawSplit("data-1.orc")));
   }
 
   @Test
-  public void testDeletionVectorIneligible() throws Exception {
+  public void testAvroFileStillIneligible() throws Exception {
+    assertEquals("format:avro", check(dedupSchema(), nonRawSplit("data-1.avro")));
+  }
+
+  @Test
+  public void testDeletionVectorEligibleWhenDvOrcEnabled() throws Exception {
     DataSplit split = dataSplitBuilder("data-1.parquet")
         .withDataDeletionFiles(Collections.singletonList(
             new DeletionFile("bucket-0/data-1.parquet.dv", 0L, 8L, 1L)))
         .build();
-    assertEquals("deletion-vector", check(dedupSchema(), new PaimonSplit(split)));
+    assertNull(check(dedupSchema(), new PaimonSplit(split)));
   }
 
   @Test
