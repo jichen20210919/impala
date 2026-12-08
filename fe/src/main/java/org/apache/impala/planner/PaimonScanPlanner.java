@@ -63,11 +63,12 @@ import java.util.Optional;
  * {@code FILE__POSITION} and there is no deletion vector, those hidden slots
  * are materialized on the scan. {@code AUTO} selects the HDFS path for raw
  * Parquet or ORC, with or without deletion vectors, and for wholly eligible
- * Avro and mixed Parquet/ORC/Avro scans with no deletion vector. Full-file
- * Avro+DV and mixed scans that include Avro plus a deletion vector stay on
- * the previous AUTO route until {@link #AUTO_FULL_FILE_AVRO_DV}. Direct MOR
- * is not selected. Set {@link #AUTO_RAW_AVRO_NO_DV} false to restore the
- * earlier AUTO route for Avro with no deletion vector.
+ * Avro and mixed Parquet/ORC/Avro scans. That includes full-file Avro+DV
+ * and mixed scans that contain Avro plus a deletion vector. Partial or
+ * multi-range Avro+DV stays ineligible. Direct MOR is not selected. Set
+ * {@link #AUTO_FULL_FILE_AVRO_DV} false to restore the C17 AUTO route, or
+ * {@link #AUTO_RAW_AVRO_NO_DV} false to restore the earlier route for Avro
+ * with no deletion vector.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -82,9 +83,10 @@ public class PaimonScanPlanner {
   /**
    * Full-file Avro deletion vectors, and mixed scans that contain Avro plus
    * any deletion vector. Forced {@code NATIVE_HDFS} does not consult this
-   * flag. C18 sets this true. Set false to keep AUTO on the C16/C12 route.
+   * flag. Set false to keep AUTO on the C17 route for that mix. Partial
+   * and multi-range Avro+DV stay ineligible either way.
    */
-  static final boolean AUTO_FULL_FILE_AVRO_DV = false;
+  static final boolean AUTO_FULL_FILE_AVRO_DV = true;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
@@ -115,8 +117,8 @@ public class PaimonScanPlanner {
       return createNativeHdfsScanPlan(true);
     }
     // AUTO: wholly eligible raw Parquet/ORC, including supported DVs,
-    // plus Avro and mixed Parquet/ORC/Avro with no deletion vector.
-    // Avro+DV waits for AUTO_FULL_FILE_AVRO_DV.
+    // plus Avro and mixed Parquet/ORC/Avro. Full-file Avro+DV follows
+    // AUTO_FULL_FILE_AVRO_DV. Partial and multi-range Avro+DV stay off.
     if (mode == TPaimonScanTypeMode.AUTO) {
       PlanNode hdfs = createNativeHdfsScanPlan(false);
       if (hdfs != null) return hdfs;

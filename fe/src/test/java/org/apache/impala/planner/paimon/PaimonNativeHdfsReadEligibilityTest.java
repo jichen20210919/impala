@@ -231,14 +231,14 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testAutoLeavesAvroDvOnOldRoute() {
+  public void testAutoSelectsFullFileAvroDv() {
     // Forced NATIVE_HDFS does not consult the AUTO flag.
     assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(false, true, true));
+    // Parquet/ORC deletion vectors, and Avro with no deletion vector, stay
+    // selected. Partial and multi-range Avro+DV never reach this helper.
     assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, false, true));
     assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, false));
-    // C17: AUTO still refuses Avro combined with a deletion vector.
-    assertEquals("UNSUPPORTED_DELETION_VECTOR:avro",
-        PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, true));
+    assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, true));
   }
 
   @Test
