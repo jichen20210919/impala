@@ -1,0 +1,40 @@
+####
+# C03: NATIVE_HDFS option plumbing. Forced mode fails closed; AUTO unchanged.
+####
+# Forced NATIVE_HDFS is not implemented yet and must not substitute JNI/NATIVE.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+AnalysisException: PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: not implemented
+====
+# AUTO still uses the existing table-state paimon-cpp route.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.paimon_non_partitioned.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=8B cardinality=452
+====
+# Forced JNI unchanged.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+paimon_scan_type=jni
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: jni (paimon_scan_type is jni)
+   row-size=8B cardinality=452
+====
