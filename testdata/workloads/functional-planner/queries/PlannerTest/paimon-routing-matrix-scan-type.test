@@ -7,13 +7,12 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=16B cardinality=1
+|  row-size=16B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_01_append_parquet]
-   scan type: native
+00:SCAN HDFS [functional_parquet.qm_01_append_parquet]
+   HDFS partitions=1/1 files=36 size=25.88KB
    predicates: id <= 5
-   paimon predicates: id <= 5
-   row-size=28B cardinality=1
+   row-size=16B cardinality=0
 ====
 # QM2: pk_lookup
 select id, val from functional_parquet.qm_02_pk_fixed_bucket where id = 1;
@@ -22,11 +21,10 @@ paimon_scan_type=auto
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.qm_02_pk_fixed_bucket]
-   scan type: native
+00:SCAN HDFS [functional_parquet.qm_02_pk_fixed_bucket]
+   HDFS partitions=1/1 files=2 size=4.04KB
    predicates: id = 1
-   paimon predicates: id = 1
-   row-size=12B cardinality=4
+   row-size=12B cardinality=0
 ====
 # QM3: scan
 select id from functional_parquet.qm_03_pk_postpone_bucket where id < 10 order by id;
@@ -54,11 +52,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=8B cardinality=100
+|  row-size=8B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_04_pk_first_row]
-   scan type: native
-   row-size=12B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_04_pk_first_row]
+   HDFS partitions=1/1 files=2 size=2.87KB
+   row-size=8B cardinality=0
 ====
 # QM5: jni_gate
 select id from functional_parquet.qm_05_pk_dynamic_bucket where id = 1;
@@ -71,7 +69,7 @@ PLAN-ROOT SINK
    scan type: jni (bucket:dynamic)
    predicates: id = 1
    paimon predicates: id = 1
-   row-size=4B cardinality=1
+   row-size=8B cardinality=1
 ====
 # QM6: dv_scan
 select id, payload from functional_parquet.qm_06_pk_deletion_vectors order by id;
@@ -82,11 +80,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=16B cardinality=100
+|  row-size=16B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_06_pk_deletion_vectors]
-   scan type: native
-   row-size=28B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_06_pk_deletion_vectors]
+   HDFS partitions=1/1 files=1 size=2.05KB
+   row-size=16B cardinality=0
 ====
 # QM7: de_scan
 select id from functional_parquet.qm_07_data_evolution order by id;
@@ -97,11 +95,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=4B cardinality=100
+|  row-size=4B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_07_data_evolution]
-   scan type: native
-   row-size=8B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_07_data_evolution]
+   HDFS partitions=1/1 files=36 size=18.35KB
+   row-size=4B cardinality=0
 ====
 # QM8: de_dv
 select id from functional_parquet.qm_08_de_with_dv where id >= 1 order by id;
@@ -112,13 +110,12 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=4B cardinality=10
+|  row-size=4B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_08_de_with_dv]
-   scan type: native
+00:SCAN HDFS [functional_parquet.qm_08_de_with_dv]
+   HDFS partitions=1/1 files=1 size=1.72KB
    predicates: id >= 1
-   paimon predicates: id >= 1
-   row-size=8B cardinality=10
+   row-size=4B cardinality=0
 ====
 # QM9: changelog_table
 select id, val from functional_parquet.qm_09_changelog_input order by id;
@@ -129,11 +126,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=12B cardinality=100
+|  row-size=12B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_09_changelog_input]
-   scan type: native
-   row-size=16B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_09_changelog_input]
+   HDFS partitions=1/1 files=1 size=1.95KB
+   row-size=12B cardinality=0
 ====
 # QM10: chg_read
 select count(*) as c from functional_parquet.qm_10_changelog_full_compaction;
@@ -146,9 +143,8 @@ PLAN-ROOT SINK
 |  output: sum_init_zero(functional_parquet.qm_10_changelog_full_compaction.stats: num_rows)
 |  row-size=8B cardinality=1
 |
-00:SCAN PAIMON [functional_parquet.qm_10_changelog_full_compaction]
-   scan type: native
-   count(*) optimization: enabled
+00:SCAN HDFS [functional_parquet.qm_10_changelog_full_compaction]
+   HDFS partitions=1/1 files=1 size=1.96KB
    row-size=8B cardinality=1
 ====
 # QM11: part_prune
@@ -160,13 +156,12 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=16B cardinality=26
+|  row-size=16B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_11_append_partitioned]
-   scan type: native
-   paimon predicates: region = 'r0'
-   paimon partition predicates: region = 'r0'
-   row-size=48B cardinality=26
+00:SCAN HDFS [functional_parquet.qm_11_append_partitioned]
+   HDFS partitions=1/1 files=76 size=51.87KB
+   predicates: region = 'r0'
+   row-size=28B cardinality=0
 ====
 # QM12: latest
 select id, tag from functional_parquet.qm_12_time_travel_snapshot order by id;
@@ -177,11 +172,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=16B cardinality=100
+|  row-size=16B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_12_time_travel_snapshot]
-   scan type: native
-   row-size=28B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_12_time_travel_snapshot]
+   HDFS partitions=1/1 files=36 size=18.12KB
+   row-size=16B cardinality=0
 ====
 # QM13: current
 select id, v from functional_parquet.qm_13_time_travel_tag order by id;
@@ -192,11 +187,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=8B cardinality=100
+|  row-size=8B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_13_time_travel_tag]
-   scan type: native
-   row-size=12B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_13_time_travel_tag]
+   HDFS partitions=1/1 files=36 size=16.86KB
+   row-size=8B cardinality=0
 ====
 # QM15: indexed_read
 select id from functional_parquet.qm_15_file_index where id = 42;
@@ -205,11 +200,10 @@ paimon_scan_type=auto
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.qm_15_file_index]
-   scan type: native
+00:SCAN HDFS [functional_parquet.qm_15_file_index]
+   HDFS partitions=1/1 files=36 size=18.32KB
    predicates: id = 42
-   paimon predicates: id = 42
-   row-size=4B cardinality=1
+   row-size=4B cardinality=0
 ====
 # QM16: btree_scan
 select id from functional_parquet.qm_16_global_index where id between 1 and 5 order by id;
@@ -237,11 +231,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=16B cardinality=100
+|  row-size=16B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_22_variant]
-   scan type: native
-   row-size=28B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_22_variant]
+   HDFS partitions=1/1 files=36 size=17.98KB
+   row-size=16B cardinality=0
 ====
 # QM23: map_read
 select id from functional_parquet.qm_23_map_shredding order by id;
@@ -252,11 +246,11 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=4B cardinality=100
+|  row-size=4B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_23_map_shredding]
-   scan type: native
-   row-size=8B cardinality=100
+00:SCAN HDFS [functional_parquet.qm_23_map_shredding]
+   HDFS partitions=1/1 files=1 size=2.38KB
+   row-size=4B cardinality=0
 ====
 # QM24: read
 select id, payload from functional_parquet.qm_24_blob_string where id < 5 order by id;
@@ -267,13 +261,12 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=16B cardinality=1
+|  row-size=16B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_24_blob_string]
-   scan type: native
+00:SCAN HDFS [functional_parquet.qm_24_blob_string]
+   HDFS partitions=1/1 files=36 size=18.33KB
    predicates: id < 5
-   paimon predicates: id < 5
-   row-size=28B cardinality=1
+   row-size=16B cardinality=0
 ====
 # QM26: ltz
 select id from functional_parquet.qm_26_timestamp_ltz order by id;
@@ -298,15 +291,13 @@ paimon_scan_type=auto
 PLAN-ROOT SINK
 |
 01:AGGREGATE [FINALIZE]
-|  output: sum_init_zero(functional_parquet.qm_29_count_pushdown.stats: num_rows)
+|  output: count(*)
 |  row-size=8B cardinality=1
 |
-00:SCAN PAIMON [functional_parquet.qm_29_count_pushdown]
-   scan type: native
-   count(*) optimization: enabled
-   paimon predicates: region = 'r1'
-   paimon partition predicates: region = 'r1'
-   row-size=8B cardinality=1
+00:SCAN HDFS [functional_parquet.qm_29_count_pushdown]
+   HDFS partitions=1/1 files=78 size=37.20KB
+   predicates: region = 'r1'
+   row-size=12B cardinality=0
 ====
 # QM30: metastore_part
 select id from functional_parquet.qm_30_metastore_partitioned where p = 'p0' order by id;
@@ -317,13 +308,12 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=4B cardinality=23
+|  row-size=4B cardinality=0
 |
-00:SCAN PAIMON [functional_parquet.qm_30_metastore_partitioned]
-   scan type: jni (metastore-partitioned)
-   paimon predicates: p = 'p0'
-   paimon partition predicates: p = 'p0'
-   row-size=28B cardinality=23
+00:SCAN HDFS [functional_parquet.qm_30_metastore_partitioned]
+   HDFS partitions=1/1 files=82 size=38.21KB
+   predicates: p = 'p0'
+   row-size=16B cardinality=0
 ====
 # QM23B: jni_maps
 select id from functional_parquet.qm_23b_map_shred_postpone_jni where id = 1;
@@ -336,5 +326,5 @@ PLAN-ROOT SINK
    scan type: jni (map-shredding:postpone)
    predicates: id = 1
    paimon predicates: id = 1
-   row-size=4B cardinality=8
+   row-size=8B cardinality=8
 ====

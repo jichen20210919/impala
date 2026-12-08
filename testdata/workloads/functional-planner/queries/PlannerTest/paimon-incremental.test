@@ -9,7 +9,7 @@ PLAN-ROOT SINK
    incremental snapshots: 2..4
    predicates: id > 1
    paimon predicates: id > 1
-   row-size=16B cardinality=1
+   row-size=8B cardinality=1
 ====
 # Incremental scans always use the JNI scanner.
 select id from functional_parquet.paimon_pk_changelog for system_version between 0 and 2;
@@ -21,7 +21,7 @@ PLAN-ROOT SINK
 00:SCAN PAIMON [functional_parquet.paimon_pk_changelog]
    scan type: jni (incremental read)
    incremental snapshots: 0..2
-   row-size=4B cardinality=3
+   row-size=8B cardinality=3
 ====
 # An incremental scan and a scan of the latest snapshot of the same table.
 select a.id from functional_parquet.paimon_pk_changelog

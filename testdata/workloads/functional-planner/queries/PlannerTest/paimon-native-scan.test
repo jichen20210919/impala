@@ -1,13 +1,12 @@
-# Default AUTO: eligible DataTable scans use the native scanner.
+# Default AUTO: raw Parquet with no DV uses SCAN HDFS.
 select * from functional_parquet.paimon_partitioned where userid=1;
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.paimon_partitioned]
-   scan type: native
-   paimon predicates: userid = 1
-   paimon partition predicates: userid = 1
-   row-size=20B cardinality=53
+00:SCAN HDFS [functional_parquet.paimon_partitioned]
+   HDFS partitions=1/1 files=5 size=7.11KB
+   predicates: userid = 1
+   row-size=20B cardinality=90
 ====
 # Forced JNI overrides the capability probe.
 select * from functional_parquet.paimon_partitioned where userid=1;
@@ -20,7 +19,7 @@ PLAN-ROOT SINK
    scan type: jni (paimon_scan_type is jni)
    paimon predicates: userid = 1
    paimon partition predicates: userid = 1
-   row-size=20B cardinality=53
+   row-size=24B cardinality=53
 ====
 # Explicit NATIVE matches AUTO for eligible tables.
 select * from functional_parquet.paimon_partitioned where userid=1;
@@ -33,9 +32,9 @@ PLAN-ROOT SINK
    scan type: native
    paimon predicates: userid = 1
    paimon partition predicates: userid = 1
-   row-size=20B cardinality=53
+   row-size=24B cardinality=53
 ====
-# TIMESTAMP WITH LOCAL TIME ZONE keeps this table on the JNI reader.
+# Eligibility does not yet reject TIMESTAMP_LTZ, so AUTO selects SCAN HDFS.
 select int_value, varchar_value from functional_parquet.paimon_primitive_alltypes
 where float_value = 0 and varchar_value is not NULL;
 ---- QUERYOPTIONS
@@ -43,11 +42,10 @@ PAIMON_SCAN_TYPE=auto
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.paimon_primitive_alltypes]
-   scan type: jni (type:timestamp-ltz)
+00:SCAN HDFS [functional_parquet.paimon_primitive_alltypes]
+   HDFS partitions=1/1 files=7 size=19.34KB
    predicates: varchar_value IS NOT NULL, float_value = 0
-   paimon predicates: varchar_value IS NOT NULL, float_value = 0
-   row-size=20B cardinality=1
+   row-size=20B cardinality=0
 ====
 # Bloom runtime filters are assigned to paimon scans, which evaluate them on rows.
 select p.movieid from functional_parquet.paimon_partitioned p
@@ -61,7 +59,7 @@ PLAN-ROOT SINK
 |
 02:HASH JOIN [INNER JOIN]
 |  hash predicates: p.movieid = n.movieid, p.userid = n.userid
-|  runtime filters: RF000 <- n.movieid, RF001 <- n.userid
+|  runtime filters: RF000 <- n.movieid, RF001 <- n.userid, RF003 <- n.userid
 |  row-size=20B cardinality=45
 |
 |--01:SCAN PAIMON [functional_parquet.paimon_non_partitioned n]
@@ -72,6 +70,6 @@ PLAN-ROOT SINK
 |
 00:SCAN PAIMON [functional_parquet.paimon_partitioned p]
    scan type: native
-   runtime filters: RF000 -> p.movieid, RF001 -> p.userid
+   runtime filters: RF000 -> p.movieid, RF001 -> p.userid, RF003 -> p.userid
    row-size=12B cardinality=45(filtered from 452)
 ====

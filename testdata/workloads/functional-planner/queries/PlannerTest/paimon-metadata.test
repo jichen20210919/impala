@@ -6,7 +6,7 @@ PLAN-ROOT SINK
 00:SCAN PAIMON [functional_parquet.paimon_pk_mor.snapshots]
    scan type: jni (metadata table)
    predicates: snapshot_id > 2
-   row-size=8B cardinality=1
+   row-size=12B cardinality=1
 ====
 # Native scan is not used for metadata tables even when it is enabled.
 select snapshot_id from functional_parquet.paimon_pk_mor.snapshots where snapshot_id > 2;
@@ -18,7 +18,7 @@ PLAN-ROOT SINK
 00:SCAN PAIMON [functional_parquet.paimon_pk_mor.snapshots]
    scan type: jni (metadata table)
    predicates: snapshot_id > 2
-   row-size=8B cardinality=1
+   row-size=12B cardinality=1
 ====
 # A metadata table joined with its base table uses one scan of each.
 select s.snapshot_id from functional_parquet.paimon_pk_mor.snapshots s

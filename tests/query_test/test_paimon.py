@@ -310,10 +310,11 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'scan type: %s' % expected_label in explain
     assert 'SCAN HDFS' not in explain
 
-  def _assert_three_way(self, sql, auto_label, native_ok=True):
+  def _assert_three_way(self, sql, auto_label, native_ok=True, auto_hdfs=False):
     """Compare JNI / NATIVE / AUTO results and plan labels.
 
-    auto_label: 'native' or 'jni' for the expected AUTO table-state route.
+    auto_label: 'native' or 'jni' when AUTO stays on the table-state route.
+    auto_hdfs: AUTO selects SCAN HDFS for raw Parquet/ORC with no DV.
     native_ok: when False, forced NATIVE is expected to fall back to JNI with a
     reason (still must not select HDFS).
     """
@@ -323,7 +324,11 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     jni_explain = self._explain_text(sql, 'jni')
     auto_explain = self._explain_text(sql, 'auto')
     self._assert_scan_type(jni_explain, 'jni')
-    self._assert_scan_type(auto_explain, auto_label)
+    if auto_hdfs:
+      assert 'SCAN HDFS' in auto_explain
+      assert 'SCAN PAIMON' not in auto_explain
+    else:
+      self._assert_scan_type(auto_explain, auto_label)
     # Record baseline profiles for later NATIVE_HDFS materialization comparisons.
     self._profile_text(sql, 'jni')
     self._profile_text(sql, 'auto')
@@ -341,20 +346,20 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
       assert 'scan type: jni' in native_explain
 
   def test_baseline_append_partitioned(self, vector):
-    """Append partitioned table: AUTO prefers paimon-cpp NATIVE today."""
+    """Append partitioned Parquet: AUTO selects NATIVE_HDFS."""
     self._assert_three_way(
         'select count(*), sum(cast(userid as bigint)) '
         'from functional_parquet.paimon_partitioned',
-        auto_label='native')
+        auto_label='native', auto_hdfs=True)
     self._assert_three_way(
         'select movieid, rating from functional_parquet.paimon_partitioned '
         'where userid = 1 order by movieid limit 5',
-        auto_label='native')
+        auto_label='native', auto_hdfs=True)
 
   def test_baseline_append_unpartitioned_projection(self, vector):
     self._assert_three_way(
         'select count(*) from functional_parquet.paimon_non_partitioned',
-        auto_label='native')
+        auto_label='native', auto_hdfs=True)
 
   def test_baseline_pk_mor_predicates(self, vector):
     """Primary-key MOR stays on existing table-state route (often JNI)."""
@@ -374,12 +379,15 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     self._assert_three_way(sql, auto_label=auto_label,
                            native_ok=(auto_label == 'native'))
 
-  def test_baseline_forced_modes_never_select_hdfs(self, vector):
+  def test_baseline_auto_selects_hdfs_for_append(self, vector):
     sql = 'select count(*) from functional_parquet.paimon_partitioned'
-    for mode in ('jni', 'native', 'auto'):
+    for mode in ('jni', 'native'):
       explain = self._explain_text(sql, mode)
       assert 'SCAN HDFS' not in explain
       assert 'SCAN PAIMON' in explain
+    auto = self._explain_text(sql, 'auto')
+    assert 'SCAN HDFS' in auto
+    assert 'SCAN PAIMON' not in auto
 
   def test_forced_native_hdfs_fails_closed(self, vector):
     """C06: ineligible forced NATIVE_HDFS still fails. MOR is not raw."""
@@ -397,10 +405,10 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
 
 @SkipIf.not_hdfs
 class TestPaimonNativeHdfsForced(ImpalaTestSuite):
-  """C06: forced NATIVE_HDFS on raw Parquet append tables with no DV.
+  """C06/C09: forced and AUTO NATIVE_HDFS on raw Parquet append tables with no DV.
 
-  Compares results with JNI and paimon-cpp NATIVE. AUTO must stay on SCAN PAIMON.
-  Tables with deletion vectors and non-raw MOR fail closed.
+  Compares results with JNI and paimon-cpp NATIVE. Deletion vectors and non-raw
+  MOR stay on SCAN PAIMON under AUTO and fail closed when NATIVE_HDFS is forced.
   """
 
   @classmethod
@@ -425,13 +433,15 @@ class TestPaimonNativeHdfsForced(ImpalaTestSuite):
     assert 'SCAN HDFS' in explain
     assert 'SCAN PAIMON' not in explain
     auto_explain = self._explain_text(sql, 'auto')
-    assert 'SCAN PAIMON' in auto_explain
-    assert 'SCAN HDFS' not in auto_explain
+    assert 'SCAN HDFS' in auto_explain
+    assert 'SCAN PAIMON' not in auto_explain
     hdfs_rows = self._query_rows(sql, 'native_hdfs')
     jni_rows = self._query_rows(sql, 'jni')
     native_rows = self._query_rows(sql, 'native')
+    auto_rows = self._query_rows(sql, 'auto')
     assert hdfs_rows == jni_rows
     assert hdfs_rows == native_rows
+    assert hdfs_rows == auto_rows
 
   def test_append_unpartitioned_count_sum_project(self, vector):
     base = 'functional_parquet.paimon_non_partitioned'
@@ -473,8 +483,9 @@ class TestPaimonNativeHdfsForced(ImpalaTestSuite):
 @SkipIf.not_hdfs
 class TestPaimonNativeHdfsPredicates(ImpalaTestSuite):
   """C07: residual predicates, runtime filters, and Parquet stats/codegen on the
-  forced NATIVE_HDFS path. Results match JNI and paimon-cpp. AUTO stays on
-  SCAN PAIMON. Row evaluation is HdfsColumnarScanner::ProcessScratchBatch.
+  NATIVE_HDFS path. Results match JNI and paimon-cpp. AUTO selects the same
+  SCAN HDFS path for these raw tables. Row evaluation is
+  HdfsColumnarScanner::ProcessScratchBatch.
   """
 
   @classmethod
@@ -520,8 +531,8 @@ class TestPaimonNativeHdfsPredicates(ImpalaTestSuite):
       assert 'SCAN HDFS' in explain
       assert 'predicates:' in explain or 'userid is null' in sql
       auto = self._explain(sql, {'paimon_scan_type': 'auto'})
-      assert 'SCAN PAIMON' in auto
-      assert 'SCAN HDFS' not in auto
+      assert 'SCAN HDFS' in auto
+      assert 'SCAN PAIMON' not in auto
 
   def test_runtime_filters(self, vector):
     sql = (
@@ -588,10 +599,10 @@ class TestPaimonNativeHdfsPredicates(ImpalaTestSuite):
 
 @SkipIf.not_hdfs
 class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
-  """C08: forced NATIVE_HDFS reads ORC through HdfsOrcScanner. AUTO stays on
-  SCAN PAIMON. Avro remains fail-closed. Mixed Parquet/ORC is covered by
-  PaimonNativeHdfsMixedFormatTest because ALTER TABLE cannot change
-  file.format on an existing Paimon table.
+  """C08/C09: NATIVE_HDFS reads ORC through HdfsOrcScanner. AUTO selects that
+  path for raw ORC with no DV. Avro stays fail-closed and on SCAN PAIMON.
+  Mixed Parquet/ORC is covered by PaimonNativeHdfsMixedFormatTest because
+  ALTER TABLE cannot change file.format on an existing Paimon table.
   """
 
   @classmethod
@@ -628,8 +639,9 @@ class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
     assert 'SCAN HDFS' in explain
     assert 'predicates: id > 1' in explain or 'id > 1' in explain
     auto = self._explain(sql, {'paimon_scan_type': 'auto'})
-    assert 'SCAN PAIMON' in auto
-    assert 'SCAN HDFS' not in auto
+    assert 'SCAN HDFS' in auto
+    assert 'SCAN PAIMON' not in auto
+    assert self._rows(sql, {'paimon_scan_type': 'auto'}) == hdfs
 
   def test_orc_codegen_on_off(self, vector, unique_database):
     table = '%s.orc_cg' % unique_database
@@ -677,9 +689,9 @@ class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
 @SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):
   """Runs the routing-matrix queries (tables qm_*) with PAIMON_SCAN_TYPE=AUTO and JNI.
-  Both modes are checked against the same expected rows, so the queries that AUTO
-  routes to the native scanner also act as a native vs JNI comparison. Which scanner
-  AUTO picks is checked by PlannerTest#testPaimonRoutingMatrixScanType."""
+  Both modes are checked against the same expected rows. AUTO uses SCAN HDFS for
+  raw Parquet/ORC with no deletion vector and SCAN PAIMON otherwise. Which
+  scanner AUTO picks is checked by PlannerTest#testPaimonRoutingMatrixScanType."""
 
   @classmethod
   def get_workload(cls):

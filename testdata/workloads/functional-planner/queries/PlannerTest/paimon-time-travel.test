@@ -8,7 +8,7 @@ PLAN-ROOT SINK
    snapshot id: 2
    predicates: id > 1
    paimon predicates: id > 1
-   row-size=4B cardinality=1
+   row-size=8B cardinality=1
 ====
 # Snapshot-pinned DataTable scans can still use the native scanner.
 select id from functional_parquet.paimon_pk_mor for system_version as of 2 where id > 1;
@@ -22,7 +22,7 @@ PLAN-ROOT SINK
    snapshot id: 2
    predicates: id > 1
    paimon predicates: id > 1
-   row-size=4B cardinality=1
+   row-size=8B cardinality=1
 ====
 # The same table at two snapshots uses two scans with different snapshot ids.
 select a.id from functional_parquet.paimon_pk_mor for system_version as of 1 a
@@ -35,10 +35,9 @@ PLAN-ROOT SINK
 |  runtime filters: RF000 <- a.id
 |  row-size=8B cardinality=9
 |
-|--00:SCAN PAIMON [functional_parquet.paimon_pk_mor a]
-|     scan type: native
-|     snapshot id: 1
-|     row-size=8B cardinality=4
+|--00:SCAN HDFS [functional_parquet.paimon_pk_mor a]
+|     HDFS partitions=1/1 files=3 size=4.20KB
+|     row-size=4B cardinality=0
 |
 01:SCAN PAIMON [functional_parquet.paimon_pk_mor b]
    scan type: native

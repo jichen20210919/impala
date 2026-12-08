@@ -1845,8 +1845,9 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * Checks PAIMON_SCAN_TYPE. AUTO and NATIVE select the native scanner when the
-   * capability router passes. JNI selects the JNI scanner.
+   * Checks PAIMON_SCAN_TYPE. AUTO selects SCAN HDFS for raw Parquet with no DV.
+   * NATIVE selects paimon-cpp when the capability router passes. JNI selects
+   * the JNI scanner.
    */
   @Test
   public void testPaimonScanType() {
@@ -1855,7 +1856,8 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * C01: pins JNI / paimon-cpp NATIVE / AUTO plan baselines before NATIVE_HDFS.
+   * C01/C09: JNI and paimon-cpp stay on SCAN PAIMON. AUTO uses SCAN HDFS for raw
+   * Parquet with no DV.
    */
   @Test
   public void testPaimonNativeHdfsBaselines() {
@@ -1864,8 +1866,8 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * C03/C06: forced NATIVE_HDFS scans raw Parquet with no DV via SCAN HDFS.
-   * MOR and raw+DV fail closed. AUTO/JNI stay on SCAN PAIMON.
+   * C03/C06/C09: raw Parquet with no DV uses SCAN HDFS for forced NATIVE_HDFS
+   * and AUTO. MOR and raw+DV fail closed. Forced JNI stays on SCAN PAIMON.
    */
   @Test
   public void testPaimonNativeHdfsOption() {
@@ -1874,8 +1876,8 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * C07: forced NATIVE_HDFS keeps residual predicates on SCAN HDFS.
-   * AUTO is unchanged.
+   * C07/C09: residual predicates stay on SCAN HDFS for forced NATIVE_HDFS
+   * and for AUTO on raw Parquet with no DV.
    */
   @Test
   public void testPaimonNativeHdfsPredicates() {
