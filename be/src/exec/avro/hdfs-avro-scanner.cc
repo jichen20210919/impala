@@ -1211,6 +1211,13 @@ Status HdfsAvroScanner::CodegenDecodeAvroData(const HdfsScanPlanNode* node,
   replaced = codegen->ReplaceCallSites(fn, eval_conjuncts_fn, "EvalConjuncts");
   DCHECK_REPLACE_COUNT(replaced, 1);
 
+  llvm::Function* eval_runtime_filters_fn;
+  RETURN_IF_ERROR(CodegenEvalRuntimeFilters(
+      codegen, node->runtime_filter_exprs_, &eval_runtime_filters_fn));
+  replaced = codegen->ReplaceCallSites(
+      fn, eval_runtime_filters_fn, "EvalRuntimeFilters");
+  DCHECK_REPLACE_COUNT(replaced, 1);
+
   llvm::Function* copy_strings_fn;
   RETURN_IF_ERROR(Tuple::CodegenCopyStrings(
       codegen, *node->tuple_desc_, &copy_strings_fn));

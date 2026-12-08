@@ -693,6 +693,32 @@ class TestPaimonNativeHdfsOrc(ImpalaTestSuite):
     assert 'SCAN HDFS' not in auto
     assert self._rows(sql, {'paimon_scan_type': 'auto'}) == hdfs
 
+  def test_avro_codegen_on_off(self, vector, unique_database):
+    table = '%s.avro_cg' % unique_database
+    self.client.execute(
+        'create table %s (id int) stored as paimon '
+        "tblproperties('file.format'='avro')" % table)
+    self.client.execute('insert into %s values (1), (2), (10)' % table)
+    sql = 'select count(*) from %s where id > 1' % table
+    on_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': False,
+        'disable_codegen_rows_threshold': 0,
+    }
+    off_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': True,
+    }
+    on_result = self.execute_query(sql, on_opts)
+    off_result = self.execute_query(sql, off_opts)
+    assert on_result.data == off_result.data
+    assert sorted(on_result.data) == self._rows(
+        sql, {'paimon_scan_type': 'jni'})
+    profile = on_result.runtime_profile
+    assert 'AVRO Codegen Enabled' in profile, profile
+    assert 'Codegen Disabled' in off_result.runtime_profile \
+        or 'disable_codegen' in off_result.runtime_profile
+
 
 @SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):
