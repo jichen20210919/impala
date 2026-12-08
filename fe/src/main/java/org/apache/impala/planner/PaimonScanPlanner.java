@@ -30,8 +30,9 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 
 /**
- * ScanNode factory class for Paimon, currently, only Jni based is supported
- * Will add native scanNode later.
+ * ScanNode factory for Paimon. C02 introduces a shared {@link PaimonScanPlanContext}
+ * so later NATIVE_HDFS eligibility and the existing JNI/paimon-cpp reader consume
+ * one snapshot/split plan. Routing is unchanged in this commit.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -56,9 +57,16 @@ public class PaimonScanPlanner {
   }
 
   public PlanNode createPaimonScanPlan() throws ImpalaException {
+    // Existing JNI / paimon-cpp path. Split discovery runs once inside init() via
+    // PaimonScanPlanContext; later commits inject a preplanned context here for
+    // shared eligibility without a second ReadBuilder.plan().
     PaimonScanNode ret = new PaimonScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, aggInfo_, table_);
     ret.init(analyzer_);
+    Preconditions.checkNotNull(ret.getPlanContext(),
+        "PaimonScanNode must publish a shared PaimonScanPlanContext");
+    LOG.trace("Paimon scan of {} planned {} splits via shared context",
+        table_.getFullName(), ret.getPlanContext().getSplitCount());
     return ret;
   }
 }
