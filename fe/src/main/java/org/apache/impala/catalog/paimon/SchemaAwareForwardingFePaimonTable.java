@@ -137,12 +137,15 @@ abstract class SchemaAwareForwardingFePaimonTable extends ForwardingFePaimonTabl
   @Override
   public TTableDescriptor toThriftDescriptor(
       int tableId, Set<Long> referencedPartitions) {
+    int clusteringCols =
+        PaimonUtil.nativeHdfsClusteringCols(this, numClusteringCols_);
     TTableDescriptor tableDescriptor = new TTableDescriptor(tableId,
-        TTableType.PAIMON_TABLE, getTColumnDescriptors(), numClusteringCols_, getName(),
+        TTableType.PAIMON_TABLE, getTColumnDescriptors(), clusteringCols, getName(),
         getDb().getName());
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
+    PaimonUtil.setSyntheticHdfsTableIfEnabled(this, tableDescriptor);
     return tableDescriptor;
   }
 }

@@ -1552,7 +1552,7 @@ public class IcebergUtil {
       FbIcebergSplitMetadata.addPartitionKeys(fbb, partitionKeysOffset);
     }
     int iceOffset = FbIcebergSplitMetadata.endFbIcebergSplitMetadata(fbb);
-    fbb.finish(FbSplitFileMetadata.createFbSplitFileMetadata(fbb, iceOffset));
+    fbb.finish(FbSplitFileMetadata.createFbSplitFileMetadata(fbb, iceOffset, 0));
     ByteBuffer bb = fbb.dataBuffer().slice();
     ByteBuffer resultBb = ByteBuffer.allocate(bb.capacity());
     resultBb.put(bb);
