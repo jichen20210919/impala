@@ -377,15 +377,17 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
         auto_label='native', auto_hdfs=True)
 
   def test_baseline_pk_mor_predicates(self, vector):
-    """Primary-key MOR stays on existing table-state route (often JNI)."""
+    """Primary-key Parquet dedup MOR: AUTO selects SCAN PAIMON MOR (C25)."""
     sql = ('select id, name, amount, part from functional_parquet.paimon_pk_mor '
            'where part = 0 order by id')
-    # Detect AUTO route from EXPLAIN rather than hard-coding JNI vs NATIVE.
     auto_explain = self._explain_text(sql, 'auto')
-    assert 'SCAN PAIMON' in auto_explain
-    auto_label = 'native' if 'scan type: native' in auto_explain else 'jni'
-    self._assert_three_way(sql, auto_label=auto_label,
-                           native_ok=(auto_label == 'native'))
+    assert 'SCAN PAIMON MOR' in auto_explain
+    assert 'merge engine: deduplicate' in auto_explain
+    jni = self._query_rows(sql, 'jni')
+    hdfs = self._query_rows(sql, 'native_hdfs')
+    auto = self._query_rows(sql, 'auto')
+    assert jni == hdfs
+    assert auto == hdfs
 
   def test_baseline_append_dv_count(self, vector):
     sql = 'select count(*), sum(id) from functional_parquet.paimon_append_dv'
@@ -411,6 +413,31 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'SCAN PAIMON MOR' in explain
     assert 'merge engine: deduplicate' in explain
     assert 'SCAN HDFS' not in explain
+
+  def test_mor_post_merge_codegen_on_off(self, vector):
+    """C27: post-merge conjuncts JIT on/off with equal results vs JNI."""
+    sql = ('select id, name from functional_parquet.paimon_pk_mor '
+           'where part = 0 and id > 0 order by id')
+    on_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': False,
+        'disable_codegen_rows_threshold': 0,
+    }
+    off_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': True,
+    }
+    on_result = self.execute_query(sql, on_opts)
+    off_result = self.execute_query(sql, off_opts)
+    assert on_result.data == off_result.data
+    jni = self._query_rows(sql, 'jni')
+    assert sorted(on_result.data) == jni
+    on_profile = on_result.runtime_profile
+    assert 'SCAN PAIMON MOR' in self._explain_text(sql, 'native_hdfs')
+    assert 'PostMergeConjuncts: codegen' in on_profile, on_profile
+    assert 'Codegen' in on_profile and 'Post-merge' in on_profile, on_profile
+    off_profile = off_result.runtime_profile
+    assert 'PostMergeConjuncts: interpreted' in off_profile, off_profile
 
 
 @SkipIf.not_hdfs
