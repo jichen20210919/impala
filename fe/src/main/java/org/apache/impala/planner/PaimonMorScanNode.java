@@ -28,8 +28,11 @@ import org.apache.impala.analysis.TableRef;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.StructField;
 import org.apache.impala.catalog.StructType;
+import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
+import org.apache.impala.catalog.paimon.FePaimonSnapshotSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonColumn;
+import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonStructField;
 import org.apache.impala.catalog.paimon.PaimonUtil;
@@ -231,6 +234,27 @@ public class PaimonMorScanNode extends ScanNode {
       output.append(detailPrefix)
           .append("merge units: ").append(mergeSplits_.size()).append("\n");
       output.append(detailPrefix).append("merge engine: deduplicate\n");
+      if (table_ instanceof FePaimonBranchSupport) {
+        output.append(detailPrefix).append("branch: ")
+            .append(((FePaimonBranchSupport) table_).getBranchName()).append("\n");
+      } else if (table_ instanceof PaimonTimeTravelTable) {
+        FePaimonTable travelBase = ((PaimonTimeTravelTable) table_).getBase();
+        if (travelBase instanceof FePaimonBranchSupport) {
+          output.append(detailPrefix).append("branch: ")
+              .append(((FePaimonBranchSupport) travelBase).getBranchName())
+              .append("\n");
+        }
+      }
+      if (table_ instanceof FePaimonSnapshotSupport) {
+        output.append(detailPrefix).append("snapshot id: ")
+            .append(((FePaimonSnapshotSupport) table_).snapshotId()).append("\n");
+        if (table_ instanceof PaimonTimeTravelTable) {
+          String tag = ((PaimonTimeTravelTable) table_).getTagName();
+          if (tag != null) {
+            output.append(detailPrefix).append("tag: ").append(tag).append("\n");
+          }
+        }
+      }
       if (!conjuncts_.isEmpty()) {
         output.append(detailPrefix)
             .append("predicates (after merge): ")

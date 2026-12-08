@@ -37,6 +37,7 @@ import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility.Outcome;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility.Result;
 import org.apache.impala.planner.paimon.PaimonScanPlanContext;
+import org.apache.impala.planner.paimon.PaimonScanRouter;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TPaimonScanTypeMode;
 import org.apache.paimon.CoreOptions;
@@ -89,11 +90,11 @@ public class PaimonScanPlanner {
   static final boolean AUTO_FULL_FILE_AVRO_DV = true;
 
   /**
-   * AUTO selects Parquet dedup MOR with no deletion vector when this is
-   * true. Forced NATIVE_HDFS does not consult it. C24 leaves it false so
-   * AUTO keeps the table-state route; C25 turns it on.
+   * AUTO selects Parquet dedup MOR with no deletion vector. Forced
+   * NATIVE_HDFS does not consult this flag. Set false to keep AUTO on
+   * the table-state route for that shape.
    */
-  static final boolean AUTO_PARQUET_DEDUP_MOR_NO_DV = false;
+  static final boolean AUTO_PARQUET_DEDUP_MOR_NO_DV = true;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
@@ -225,6 +226,12 @@ public class PaimonScanPlanner {
     if (!result.isEligible()) return result.getReason();
     if (result.getOutcome() == Outcome.NATIVE_HDFS_MOR_NO_DV) {
       if (autoRoute && !AUTO_PARQUET_DEDUP_MOR_NO_DV) {
+        return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+      }
+      // Dynamic bucket and map shredding stay on the table-state scanner.
+      // Forced NATIVE_HDFS does not consult that scanner's gates.
+      if (autoRoute
+          && PaimonScanRouter.nativeFallbackReason(table, splits) != null) {
         return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
       }
       return null;

@@ -3,12 +3,12 @@ select id from functional_parquet.paimon_pk_mor for system_version as of 2 where
 ---- PLAN
 PLAN-ROOT SINK
 |
-00:SCAN PAIMON [functional_parquet.paimon_pk_mor]
-   scan type: native
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+   merge units: 3
+   merge engine: deduplicate
    snapshot id: 2
-   predicates: id > 1
-   paimon predicates: id > 1
-   row-size=8B cardinality=1
+   predicates (after merge): id > 1
+   row-size=17B cardinality=unavailable
 ====
 # Snapshot-pinned DataTable scans can still use the native scanner.
 select id from functional_parquet.paimon_pk_mor for system_version as of 2 where id > 1;
@@ -31,16 +31,17 @@ join functional_parquet.paimon_pk_mor b on a.id = b.id;
 PLAN-ROOT SINK
 |
 02:HASH JOIN [INNER JOIN]
-|  hash predicates: b.id = a.id
-|  runtime filters: RF000 <- a.id
-|  row-size=8B cardinality=9
+|  hash predicates: a.id = b.id
+|  runtime filters: RF000 <- b.id
+|  row-size=21B cardinality=0
 |
-|--00:SCAN HDFS [functional_parquet.paimon_pk_mor a]
-|     HDFS partitions=1/1 files=3 size=4.20KB
-|     row-size=4B cardinality=0
+|--01:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+|     merge units: 3
+|     merge engine: deduplicate
+|     row-size=17B cardinality=unavailable
 |
-01:SCAN PAIMON [functional_parquet.paimon_pk_mor b]
-   scan type: native
-   runtime filters: RF000 -> b.id
-   row-size=8B cardinality=9
+00:SCAN HDFS [functional_parquet.paimon_pk_mor a]
+   HDFS partitions=1/1 files=3 size=4.20KB
+   runtime filters: RF000 -> a.id
+   row-size=4B cardinality=0
 ====
