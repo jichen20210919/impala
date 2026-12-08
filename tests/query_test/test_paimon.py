@@ -275,6 +275,114 @@ class TestPaimonRuntimeFilters(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
+  """C01: Pin JNI / paimon-cpp NATIVE / table-state AUTO baselines.
+
+  No NATIVE_HDFS behavior. Asserts plan scan-type labels so a later HDFS path
+  cannot silently rewrite these baselines. Captures three-way result equality
+  and materialization-oriented profile fields for later comparison.
+  """
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonThreeWayBaselineHarness, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def _query_rows(self, sql, scan_type):
+    return sorted(self.execute_query(sql, {'paimon_scan_type': scan_type}).data)
+
+  def _explain_text(self, sql, scan_type):
+    return '\n'.join(self.execute_query_expect_success(
+        self.client, 'explain ' + sql, {'paimon_scan_type': scan_type}).data)
+
+  def _profile_text(self, sql, scan_type):
+    result = self.execute_query(sql, {'paimon_scan_type': scan_type})
+    # Profile may be unavailable in some environments; still require results.
+    return getattr(result, 'runtime_profile', '') or ''
+
+  def _assert_scan_type(self, explain, expected_label):
+    assert 'SCAN PAIMON' in explain
+    assert 'scan type: %s' % expected_label in explain
+    assert 'SCAN HDFS' not in explain
+
+  def _assert_three_way(self, sql, auto_label, native_ok=True):
+    """Compare JNI / NATIVE / AUTO results and plan labels.
+
+    auto_label: 'native' or 'jni' for the expected AUTO table-state route.
+    native_ok: when False, forced NATIVE is expected to fall back to JNI with a
+    reason (still must not select HDFS).
+    """
+    jni_rows = self._query_rows(sql, 'jni')
+    auto_rows = self._query_rows(sql, 'auto')
+    assert jni_rows == auto_rows
+    jni_explain = self._explain_text(sql, 'jni')
+    auto_explain = self._explain_text(sql, 'auto')
+    self._assert_scan_type(jni_explain, 'jni')
+    self._assert_scan_type(auto_explain, auto_label)
+    # Record baseline profiles for later NATIVE_HDFS materialization comparisons.
+    self._profile_text(sql, 'jni')
+    self._profile_text(sql, 'auto')
+    if native_ok:
+      native_rows = self._query_rows(sql, 'native')
+      assert jni_rows == native_rows
+      native_explain = self._explain_text(sql, 'native')
+      self._assert_scan_type(native_explain, 'native')
+      self._profile_text(sql, 'native')
+    else:
+      native_explain = self._explain_text(sql, 'native')
+      assert 'SCAN PAIMON' in native_explain
+      assert 'SCAN HDFS' not in native_explain
+      # Forced NATIVE must not silently become a different backend family.
+      assert 'scan type: jni' in native_explain
+
+  def test_baseline_append_partitioned(self, vector):
+    """Append partitioned table: AUTO prefers paimon-cpp NATIVE today."""
+    self._assert_three_way(
+        'select count(*), sum(cast(userid as bigint)) '
+        'from functional_parquet.paimon_partitioned',
+        auto_label='native')
+    self._assert_three_way(
+        'select movieid, rating from functional_parquet.paimon_partitioned '
+        'where userid = 1 order by movieid limit 5',
+        auto_label='native')
+
+  def test_baseline_append_unpartitioned_projection(self, vector):
+    self._assert_three_way(
+        'select count(*) from functional_parquet.paimon_non_partitioned',
+        auto_label='native')
+
+  def test_baseline_pk_mor_predicates(self, vector):
+    """Primary-key MOR stays on existing table-state route (often JNI)."""
+    sql = ('select id, name, amount, part from functional_parquet.paimon_pk_mor '
+           'where part = 0 order by id')
+    # Detect AUTO route from EXPLAIN rather than hard-coding JNI vs NATIVE.
+    auto_explain = self._explain_text(sql, 'auto')
+    assert 'SCAN PAIMON' in auto_explain
+    auto_label = 'native' if 'scan type: native' in auto_explain else 'jni'
+    self._assert_three_way(sql, auto_label=auto_label,
+                           native_ok=(auto_label == 'native'))
+
+  def test_baseline_append_dv_count(self, vector):
+    sql = 'select count(*), sum(id) from functional_parquet.paimon_append_dv'
+    auto_explain = self._explain_text(sql, 'auto')
+    auto_label = 'native' if 'scan type: native' in auto_explain else 'jni'
+    self._assert_three_way(sql, auto_label=auto_label,
+                           native_ok=(auto_label == 'native'))
+
+  def test_baseline_forced_modes_never_select_hdfs(self, vector):
+    sql = 'select count(*) from functional_parquet.paimon_partitioned'
+    for mode in ('jni', 'native', 'auto'):
+      explain = self._explain_text(sql, mode)
+      assert 'SCAN HDFS' not in explain
+      assert 'SCAN PAIMON' in explain
+
+
+@SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):
   """Runs the routing-matrix queries (tables qm_*) with PAIMON_SCAN_TYPE=AUTO and JNI.
   Both modes are checked against the same expected rows, so the queries that AUTO

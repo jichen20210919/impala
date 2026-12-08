@@ -1,0 +1,59 @@
+####
+# C01: Pin existing JNI / paimon-cpp NATIVE / AUTO plan shapes before NATIVE_HDFS.
+# No NATIVE_HDFS selection. These fixtures are the routing and scan-type baselines.
+####
+# Append unpartitioned: AUTO selects paimon-cpp native with count(*) optimization.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.paimon_non_partitioned.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=8B cardinality=452
+====
+# Forced JNI on the same append table.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+paimon_scan_type=jni
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: jni (paimon_scan_type is jni)
+   row-size=8B cardinality=452
+====
+# Forced NATIVE on the same append table.
+select count(*) from functional_parquet.paimon_non_partitioned;
+---- QUERYOPTIONS
+paimon_scan_type=native
+---- PLAN
+PLAN-ROOT SINK
+|
+01:AGGREGATE [FINALIZE]
+|  output: sum_init_zero(functional_parquet.paimon_non_partitioned.stats: num_rows)
+|  row-size=8B cardinality=1
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=8B cardinality=452
+====
+# Append partitioned under AUTO (existing table-state route is paimon-cpp native).
+select * from functional_parquet.paimon_partitioned where userid=1 and movieid=3;
+---- PLAN
+PLAN-ROOT SINK
+|
+00:SCAN PAIMON [functional_parquet.paimon_partitioned]
+   scan type: native
+   predicates: movieid = 3
+   paimon predicates: movieid = 3, userid = 1
+   paimon partition predicates: userid = 1
+   row-size=20B cardinality=1
+====

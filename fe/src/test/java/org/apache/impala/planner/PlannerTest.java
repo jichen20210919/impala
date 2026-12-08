@@ -1855,6 +1855,15 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * C01: pins JNI / paimon-cpp NATIVE / AUTO plan baselines before NATIVE_HDFS.
+   */
+  @Test
+  public void testPaimonNativeHdfsBaselines() {
+    runPlannerTestFile("paimon-native-hdfs-baselines", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks native vs JNI scan selection for paimon tables, including the
    * PAIMON_SCAN_TYPE query option.
    */
