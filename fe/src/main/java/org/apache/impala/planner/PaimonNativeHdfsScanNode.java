@@ -81,8 +81,11 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
   }
 
   /**
-   * Partition keys are not classic HDFS clustering columns. Materialize conjunct
-   * slots so predicates on those keys are evaluated against the template tuple.
+   * Partition keys are not classic HDFS clustering columns, so they are not
+   * stripped before this node. Residual conjuncts, stats predicates, and
+   * runtime filters stay on the scan and are evaluated by
+   * {@code HdfsColumnarScanner::ProcessScratchBatch}. Partition values are
+   * filled into the per-file template tuple, not the synthetic partition.
    */
   @Override
   public void init(Analyzer analyzer) throws ImpalaException {
@@ -91,6 +94,9 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     }
     super.init(analyzer);
   }
+
+  @Override
+  protected boolean supportsPaimonMinMaxFilter() { return true; }
 
   @Override
   protected List<FileDescriptor> getFileDescriptorsWithLimit(

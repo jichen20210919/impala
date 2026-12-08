@@ -1874,6 +1874,16 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * C07: forced NATIVE_HDFS keeps residual predicates on SCAN HDFS.
+   * AUTO is unchanged.
+   */
+  @Test
+  public void testPaimonNativeHdfsPredicates() {
+    runPlannerTestFile("paimon-native-hdfs-predicates", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks native vs JNI scan selection for paimon tables, including the
    * PAIMON_SCAN_TYPE query option.
    */

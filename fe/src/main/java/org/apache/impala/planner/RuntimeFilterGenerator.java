@@ -1321,6 +1321,10 @@ public final class RuntimeFilterGenerator {
       if (disableRowRuntimeFiltering && !isBoundByPartitionColumns) continue;
       boolean isColumnInDataFile = isColumnInDataFile(scanNode.getTupleDesc().getTable(),
           isBoundByPartitionColumns);
+      // Paimon identity partitions are stored in the data file or the per-file
+      // template. Overlap checks must be allowed to see Parquet stats; a column
+      // missing from an old file is skipped by NeedDataInFile.
+      if (scanNode instanceof PaimonNativeHdfsScanNode) isColumnInDataFile = true;
       boolean isLocalTarget = isLocalTarget(filter, scanNode);
       if (runtimeFilterMode == TRuntimeFilterMode.LOCAL && !isLocalTarget) continue;
 
