@@ -1,7 +1,8 @@
 ####
-# C03/C06/C09/C24: raw Parquet with no DV uses SCAN HDFS when forced and
-# under AUTO. Forced Parquet dedup MOR with no DV uses SCAN PAIMON MOR.
-# AUTO still leaves that MOR on SCAN PAIMON. Forced JNI stays on SCAN PAIMON.
+# C03/C06/C09/C24/C25: raw Parquet with no DV uses SCAN HDFS when forced
+# and under AUTO. Parquet dedup MOR with no DV uses SCAN PAIMON MOR for
+# forced NATIVE_HDFS and AUTO. Raw-convertible files with a deletion
+# vector stay on PAIMON DELETE. Forced JNI stays on SCAN PAIMON.
 ####
 # Unpartitioned append: forced NATIVE_HDFS reads Parquet directly.
 select count(*) from functional_parquet.paimon_non_partitioned;
@@ -47,7 +48,6 @@ PLAN-ROOT SINK
    row-size=8B cardinality=90
 ====
 # Primary-key Parquet dedup with no deletion vector uses direct MOR.
-# AUTO still keeps the table-state scan until AUTO_PARQUET_DEDUP_MOR_NO_DV.
 select count(*) from functional_parquet.paimon_pk_mor;
 ---- QUERYOPTIONS
 paimon_scan_type=native_hdfs
@@ -63,7 +63,7 @@ PLAN-ROOT SINK
    merge engine: deduplicate
    row-size=17B cardinality=unavailable
 ====
-# AUTO does not select dedup MOR yet.
+# AUTO selects the same dedup MOR path.
 select count(*) from functional_parquet.paimon_pk_mor;
 ---- QUERYOPTIONS
 paimon_scan_type=auto
@@ -71,13 +71,50 @@ paimon_scan_type=auto
 PLAN-ROOT SINK
 |
 01:AGGREGATE [FINALIZE]
-|  output: sum_init_zero(functional_parquet.paimon_pk_mor.stats: num_rows)
+|  output: count(*)
 |  row-size=8B cardinality=1
 |
-00:SCAN PAIMON [functional_parquet.paimon_pk_mor]
-   scan type: native
-   count(*) optimization: enabled (count reader)
-   row-size=8B cardinality=3
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+   merge units: 3
+   merge engine: deduplicate
+   row-size=17B cardinality=unavailable
+====
+# These primary-key files are raw-convertible, so a deletion vector stays
+# on PAIMON DELETE instead of dedup MOR.
+select count(*) from functional_parquet.paimon_pk_dv;
+---- QUERYOPTIONS
+paimon_scan_type=auto
+---- PLAN
+PLAN-ROOT SINK
+|
+02:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+01:PAIMON DELETE
+|  row-size=20B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_pk_dv]
+   HDFS partitions=1/1 files=2 size=2.56KB
+   row-size=20B cardinality=0
+====
+# Forced NATIVE_HDFS uses the same raw deletion-vector path.
+select count(*) from functional_parquet.paimon_pk_dv;
+---- QUERYOPTIONS
+paimon_scan_type=native_hdfs
+---- PLAN
+PLAN-ROOT SINK
+|
+02:AGGREGATE [FINALIZE]
+|  output: count(*)
+|  row-size=8B cardinality=1
+|
+01:PAIMON DELETE
+|  row-size=20B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_pk_dv]
+   HDFS partitions=1/1 files=2 size=2.56KB
+   row-size=20B cardinality=0
 ====
 # Forced raw+DV is PAIMON DELETE over SCAN HDFS. Hidden position slots
 # disable count(*) metadata optimization.

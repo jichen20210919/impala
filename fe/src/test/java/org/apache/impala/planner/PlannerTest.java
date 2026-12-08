@@ -1866,10 +1866,10 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * C03/C06/C09/C15/C24: raw Parquet with no DV uses SCAN HDFS for forced
-   * NATIVE_HDFS and AUTO. Forced raw+DV uses PAIMON DELETE over SCAN HDFS.
-   * Forced Parquet dedup MOR uses SCAN PAIMON MOR. AUTO still leaves that
-   * MOR on SCAN PAIMON. Forced JNI stays on SCAN PAIMON.
+   * C03/C06/C09/C15/C24/C25: raw Parquet with no DV uses SCAN HDFS for
+   * forced NATIVE_HDFS and AUTO. Parquet dedup MOR with no DV uses SCAN
+   * PAIMON MOR for both. Raw-convertible files with a deletion vector stay
+   * on PAIMON DELETE. Forced JNI stays on SCAN PAIMON.
    */
   @Test
   public void testPaimonNativeHdfsOption() {

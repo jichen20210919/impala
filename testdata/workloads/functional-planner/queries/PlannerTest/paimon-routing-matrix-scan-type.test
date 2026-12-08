@@ -35,13 +35,13 @@ PLAN-ROOT SINK
 |
 01:SORT
 |  order by: id ASC
-|  row-size=4B cardinality=8
+|  row-size=4B cardinality=unavailable
 |
-00:SCAN PAIMON [functional_parquet.qm_03_pk_postpone_bucket]
-   scan type: native
-   predicates: id < 10
-   paimon predicates: id < 10
-   row-size=8B cardinality=8
+00:SCAN PAIMON MOR [functional_parquet.qm_03_pk_postpone_bucket]
+   merge units: 1
+   merge engine: deduplicate
+   predicates (after merge): id < 10
+   row-size=13B cardinality=unavailable
 ====
 # QM4: merge_read
 select id, seq from functional_parquet.qm_04_pk_first_row order by id;
