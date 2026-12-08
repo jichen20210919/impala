@@ -34,15 +34,15 @@ import java.util.Map;
  * Dedup-only gates for direct {@code NATIVE_HDFS} MOR. A null return means
  * the splits are Parquet primary-key dedup merge units with no deletion
  * vector. Aggregation, partial-update, and first-row stay parked.
- * {@link #EXECUTION_ENABLED} is false until the k-way merge node exists, so
- * a null result is not yet an execution route.
+ * {@link #EXECUTION_ENABLED} selects {@code NATIVE_HDFS_MOR_NO_DV} for a
+ * null result. AUTO still ignores that outcome until its own flag is set.
  */
 public final class PaimonMorEligibility {
   /**
-   * Flipped when forced dedup MOR execution is wired. While false, read
-   * eligibility still reports {@code REQUIRES_LSM_MERGE}.
+   * Forced dedup MOR is wired. Eligible Parquet dedup with no deletion
+   * vector returns {@code NATIVE_HDFS_MOR_NO_DV}.
    */
-  public static final boolean EXECUTION_ENABLED = false;
+  public static final boolean EXECUTION_ENABLED = true;
 
   private PaimonMorEligibility() {}
 

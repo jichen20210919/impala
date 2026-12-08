@@ -33,6 +33,7 @@ import org.apache.impala.catalog.StructField;
 import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.PaimonBranchTable;
+import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
 import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
@@ -276,6 +277,7 @@ public class DescriptorTable {
     // Drop the request-scoped NATIVE_HDFS marker after hdfsTable is serialized
     // so a later JNI/paimon-cpp plan on this thread does not inherit it.
     PaimonNativeHdfsDescriptor.clear();
+    PaimonMorSystemColumns.clear();
     return result;
   }
 

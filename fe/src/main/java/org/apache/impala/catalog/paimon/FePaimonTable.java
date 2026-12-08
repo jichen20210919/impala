@@ -63,6 +63,14 @@ public interface FePaimonTable extends FeTable, FeShowFileStmtSupport {
     PaimonNativeHdfsDescriptor.enable(this);
   }
 
+  /**
+   * Appends {@code _sequence_number} and {@code _value_kind} while this
+   * thread plans a direct NATIVE_HDFS dedup merge.
+   */
+  default void enableMorSystemColumns() {
+    PaimonMorSystemColumns.enable(this);
+  }
+
   default boolean hasSnapshotMetaTable() {
     Table table = getPaimonApiTable();
     return table instanceof FileStoreTable;

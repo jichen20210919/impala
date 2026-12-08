@@ -1866,10 +1866,10 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
-   * C03/C06/C09/C15: raw Parquet with no DV uses SCAN HDFS for forced
+   * C03/C06/C09/C15/C24: raw Parquet with no DV uses SCAN HDFS for forced
    * NATIVE_HDFS and AUTO. Forced raw+DV uses PAIMON DELETE over SCAN HDFS.
-   * AUTO still leaves raw+DV on SCAN PAIMON. MOR fails closed. Forced JNI
-   * stays on SCAN PAIMON.
+   * Forced Parquet dedup MOR uses SCAN PAIMON MOR. AUTO still leaves that
+   * MOR on SCAN PAIMON. Forced JNI stays on SCAN PAIMON.
    */
   @Test
   public void testPaimonNativeHdfsOption() {

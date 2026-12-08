@@ -57,6 +57,12 @@ abstract class ForwardingFePaimonTable implements FePaimonTable {
   }
 
   @Override
+  public void enableMorSystemColumns() {
+    PaimonMorSystemColumns.enable(this);
+    base_.enableMorSystemColumns();
+  }
+
+  @Override
   public boolean isLoaded() { return base_.isLoaded(); }
 
   @Override

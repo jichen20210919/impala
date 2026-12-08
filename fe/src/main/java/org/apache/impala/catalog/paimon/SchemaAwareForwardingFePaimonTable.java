@@ -97,7 +97,12 @@ abstract class SchemaAwareForwardingFePaimonTable extends ForwardingFePaimonTabl
   public ArrayType getType() { return type_; }
 
   @Override
-  public List<Column> getColumns() { return colsByPos_; }
+  public List<Column> getColumns() {
+    if (!PaimonMorSystemColumns.isEnabled(this)) return colsByPos_;
+    List<Column> withSys = Lists.newArrayList(colsByPos_);
+    withSys.addAll(PaimonMorSystemColumns.create(colsByPos_.size()));
+    return withSys;
+  }
 
   @Override
   public List<Column> getColumnsInHiveOrder() {
@@ -132,7 +137,14 @@ abstract class SchemaAwareForwardingFePaimonTable extends ForwardingFePaimonTabl
   }
 
   @Override
-  public Column getColumn(String name) { return colsByName_.get(name.toLowerCase()); }
+  public Column getColumn(String name) {
+    Column col = colsByName_.get(name.toLowerCase());
+    if (col != null || !PaimonMorSystemColumns.isEnabled(this)) return col;
+    for (PaimonColumn sys : PaimonMorSystemColumns.create(colsByPos_.size())) {
+      if (sys.getName().equalsIgnoreCase(name)) return sys;
+    }
+    return null;
+  }
 
   @Override
   public TTableDescriptor toThriftDescriptor(

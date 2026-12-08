@@ -18,10 +18,13 @@
 package org.apache.impala.catalog.local;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.Lists;
 
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.TableLoadingException;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonColumn;
+import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.thrift.TTableDescriptor;
 import org.apache.impala.thrift.TTableType;
@@ -73,6 +76,25 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
   @Override
   public Table getPaimonApiTable() {
     return table_;
+  }
+
+  @Override
+  public List<Column> getColumns() {
+    List<Column> cols = super.getColumns();
+    if (!PaimonMorSystemColumns.isEnabled(this)) return cols;
+    List<Column> withSys = Lists.newArrayList(cols);
+    withSys.addAll(PaimonMorSystemColumns.create(cols.size()));
+    return withSys;
+  }
+
+  @Override
+  public Column getColumn(String name) {
+    Column col = super.getColumn(name);
+    if (col != null || !PaimonMorSystemColumns.isEnabled(this)) return col;
+    for (PaimonColumn sys : PaimonMorSystemColumns.create(super.getColumns().size())) {
+      if (sys.getName().equalsIgnoreCase(name)) return sys;
+    }
+    return null;
   }
 
   @Override

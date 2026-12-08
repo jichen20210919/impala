@@ -49,6 +49,7 @@
 #include "exec/kudu/kudu-util.h"
 #include "exec/nested-loop-join-node.h"
 #include "exec/paimon/paimon-delete-node.h"
+#include "exec/paimon/paimon-mor-scan-node.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/partial-sort-node.h"
 #include "exec/partitioned-hash-join-node.h"
@@ -260,6 +261,9 @@ Status PlanNode::CreatePlanNode(
       break;
     case TPlanNodeType::PAIMON_DELETE_NODE:
       *node = pool->Add(new PaimonDeletePlanNode());
+      break;
+    case TPlanNodeType::PAIMON_MOR_SCAN_NODE:
+      *node = pool->Add(new PaimonMorScanPlanNode());
       break;
     case TPlanNodeType::UNPIVOT_NODE:
       *node = pool->Add(new UnpivotPlanNode());
