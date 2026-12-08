@@ -405,11 +405,11 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
 
 @SkipIf.not_hdfs
 class TestPaimonNativeHdfsForced(ImpalaTestSuite):
-  """C06/C09/C15: forced and AUTO NATIVE_HDFS on raw Parquet append tables.
+  """C06/C09/C15/C16: forced and AUTO NATIVE_HDFS on raw Parquet append tables.
 
-  Tables with no deletion vector compare with JNI and paimon-cpp NATIVE.
-  Forced raw+DV uses PAIMON DELETE over SCAN HDFS and matches JNI. AUTO still
-  leaves raw+DV on SCAN PAIMON. Non-raw MOR fails closed when NATIVE_HDFS is
+  Tables with or without deletion vectors compare with JNI and paimon-cpp
+  NATIVE when selected. Raw+DV uses PAIMON DELETE over SCAN HDFS under both
+  forced NATIVE_HDFS and AUTO. Non-raw MOR fails closed when NATIVE_HDFS is
   forced.
   """
 
@@ -462,14 +462,15 @@ class TestPaimonNativeHdfsForced(ImpalaTestSuite):
         'select userid, movieid, rating from %s where userid = 1 '
         'order by movieid limit 5' % base)
 
-  def test_append_dv_forced_matches_jni(self, vector):
-    """Forced NATIVE_HDFS applies DVs. AUTO still uses the table-state scan."""
+  def test_append_dv_forced_and_auto_match_jni(self, vector):
+    """C15/C16: forced and AUTO NATIVE_HDFS apply DVs and match JNI."""
     base = 'functional_parquet.paimon_append_dv'
     count_sql = 'select count(*), sum(id) from %s' % base
-    forced = self._explain_text(count_sql, 'native_hdfs')
-    assert 'SCAN HDFS' in forced
-    assert 'PAIMON DELETE' in forced
-    assert 'SCAN PAIMON' not in forced
+    for mode in ('native_hdfs', 'auto'):
+      explain = self._explain_text(count_sql, mode)
+      assert 'SCAN HDFS' in explain
+      assert 'PAIMON DELETE' in explain
+      assert 'SCAN PAIMON' not in explain
     # Conjuncts stay on the scan, under the delete node.
     pred_sql = 'select id from %s where id > 0 order by id' % base
     pred = self._explain_text(pred_sql, 'native_hdfs')
@@ -482,10 +483,6 @@ class TestPaimonNativeHdfsForced(ImpalaTestSuite):
     limit_sql = 'select id from %s order by id limit 2' % base
     limited = self._explain_text(limit_sql, 'native_hdfs')
     assert limited.find('limit:') < limited.find('PAIMON DELETE')
-    auto = self._explain_text(count_sql, 'auto')
-    assert 'SCAN PAIMON' in auto
-    assert 'PAIMON DELETE' not in auto
-    assert 'SCAN HDFS' not in auto
 
     queries = (
         count_sql,
@@ -495,12 +492,13 @@ class TestPaimonNativeHdfsForced(ImpalaTestSuite):
     )
     for sql in queries:
       jni_rows = self._query_rows(sql, 'jni')
-      for codegen in ('0', '1'):
-        hdfs_rows = sorted(self.execute_query(sql, {
-            'paimon_scan_type': 'native_hdfs',
-            'disable_codegen': codegen,
-        }).data)
-        assert hdfs_rows == jni_rows, sql
+      for mode in ('native_hdfs', 'auto'):
+        for codegen in ('0', '1'):
+          hdfs_rows = sorted(self.execute_query(sql, {
+              'paimon_scan_type': mode,
+              'disable_codegen': codegen,
+          }).data)
+          assert hdfs_rows == jni_rows, '%s mode=%s' % (sql, mode)
 
   def test_mor_still_fail_closed(self, vector):
     sql = 'select count(*) from functional_parquet.paimon_pk_mor'
