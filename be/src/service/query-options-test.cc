@@ -224,6 +224,8 @@ TEST(QueryOptions, SetEnumOptions) {
   TQueryOptions options;
   TestEnumCase(options, CASE(prefetch_mode, TPrefetchMode, (NONE, HT_BUCKET)), true);
   TestEnumCase(options, CASE(paimon_scan_type, TPaimonScanTypeMode,
+      (JNI, AUTO, NATIVE, NATIVE_HDFS)), true);
+  TestEnumCase(options, CASE(paimon_write_type, TPaimonWriteTypeMode,
       (JNI, AUTO, NATIVE)), true);
   {
     TQueryOptions opts;

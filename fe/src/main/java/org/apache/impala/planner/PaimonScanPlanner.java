@@ -23,19 +23,25 @@ import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.TableRef;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.thrift.TPaimonScanTypeMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
 /**
- * ScanNode factory for Paimon. C02 introduces a shared {@link PaimonScanPlanContext}
- * so later NATIVE_HDFS eligibility and the existing JNI/paimon-cpp reader consume
- * one snapshot/split plan. Routing is unchanged in this commit.
+ * ScanNode factory for Paimon. Shared {@link PaimonScanPlanContext} keeps one
+ * split plan for later NATIVE_HDFS eligibility. C03 adds fail-closed plumbing for
+ * forced {@code NATIVE_HDFS}; AUTO still uses the existing table-state router.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
+
+  /** Explain/profile label until HDFS eligibility records a precise reason. */
+  public static final String NATIVE_HDFS_NOT_IMPLEMENTED =
+      "not implemented";
 
   private Analyzer analyzer_;
   private PlannerContext ctx_;
@@ -57,6 +63,17 @@ public class PaimonScanPlanner {
   }
 
   public PlanNode createPaimonScanPlan() throws ImpalaException {
+    TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
+    if (mode == null) mode = TPaimonScanTypeMode.AUTO;
+    // C03: forced NATIVE_HDFS fails closed; do not silently use JNI or paimon-cpp.
+    if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
+      throw new AnalysisException(
+          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: "
+              + NATIVE_HDFS_NOT_IMPLEMENTED
+              + " (native_hdfs_eligibility_reason="
+              + NATIVE_HDFS_NOT_IMPLEMENTED
+              + "; existing_table_state_route=deferred; final_backend=none)");
+    }
     // Existing JNI / paimon-cpp path. Split discovery runs once inside init() via
     // PaimonScanPlanContext; later commits inject a preplanned context here for
     // shared eligibility without a second ReadBuilder.plan().

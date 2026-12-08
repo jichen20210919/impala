@@ -1864,6 +1864,15 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * C03: NATIVE_HDFS option fails closed; AUTO/JNI/NATIVE routing unchanged.
+   */
+  @Test
+  public void testPaimonNativeHdfsOption() {
+    runPlannerTestFile("paimon-native-hdfs-option", "functional_parquet",
+        ImmutableSet.of(PlannerTestOption.VALIDATE_CARDINALITY));
+  }
+
+  /**
    * Checks native vs JNI scan selection for paimon tables, including the
    * PAIMON_SCAN_TYPE query option.
    */

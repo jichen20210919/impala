@@ -165,10 +165,14 @@ enum TPrefetchMode {
 enum TPaimonScanTypeMode {
   // Force the JNI reader.
   JNI = 0
-  // Automatic selection. Currently selects JNI; routing is added later.
+  // Automatic selection between existing paimon-cpp NATIVE and JNI. Later commits
+  // may prefer NATIVE_HDFS when wholly eligible; until then AUTO is unchanged.
   AUTO = 1
   // Force the native paimon-cpp reader.
   NATIVE = 2
+  // Force Impala HDFS Parquet/ORC/Avro readers (+ DV/MOR when those milestones
+  // land). Distinct from NATIVE. Fails closed when ineligible or unimplemented.
+  NATIVE_HDFS = 3
 }
 
 // A TNetworkAddress is the standard host, port representation of a

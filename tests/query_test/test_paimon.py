@@ -381,6 +381,18 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
       assert 'SCAN HDFS' not in explain
       assert 'SCAN PAIMON' in explain
 
+  def test_forced_native_hdfs_fails_closed(self, vector):
+    """C03: forced NATIVE_HDFS must not silently use JNI or paimon-cpp."""
+    sql = 'select count(*) from functional_parquet.paimon_non_partitioned'
+    try:
+      self.execute_query(sql, {'paimon_scan_type': 'native_hdfs'})
+      assert False, 'expected AnalysisException for unimplemented NATIVE_HDFS'
+    except Exception as e:
+      msg = str(e)
+      assert 'NATIVE_HDFS is not eligible' in msg
+      assert 'not implemented' in msg
+      assert 'native_hdfs_eligibility_reason' in msg
+
 
 @SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):

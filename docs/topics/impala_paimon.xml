@@ -360,6 +360,10 @@ SELECT * FROM paimon_tbl.branch_feature;
         <codeph>EXPLAIN</codeph> prints the reason after
         <codeph>scan type: jni</codeph>. Set the option to
         <codeph>JNI</codeph> to force the JNI reader.
+        <codeph>NATIVE_HDFS</codeph> forces Impala's direct HDFS Parquet/ORC/Avro
+        path for wholly eligible scans. Until that path is implemented for a
+        table shape, Impala fails analysis instead of substituting JNI or
+        paimon-cpp <codeph>NATIVE</codeph>.
         <codeph>PAIMON_SCAN_OPTIONS</codeph> accepts semicolon- or comma-separated
         <codeph>key=value</codeph> overrides from the allow-list
         <codeph>scan.*</codeph>, <codeph>source.split.*</codeph>,

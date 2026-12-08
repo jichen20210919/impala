@@ -1132,8 +1132,9 @@ enum TImpalaQueryOptions {
   // every grouping set.
   CHAIN_GROUPING_SETS_PREAGG = 209
 
-  // Selects the Paimon reader: JNI, AUTO (default), or NATIVE. AUTO currently
-  // selects JNI. Case-insensitive.
+  // Selects the Paimon reader: JNI, AUTO (default), NATIVE (paimon-cpp), or
+  // NATIVE_HDFS (Impala HDFS scanners). AUTO preserves the existing table-state
+  // NATIVE/JNI route until NATIVE_HDFS AUTO enablement commits. Case-insensitive.
   PAIMON_SCAN_TYPE = 210
 
   // Disables count(*) optimization for native Paimon scans. When false (default),
