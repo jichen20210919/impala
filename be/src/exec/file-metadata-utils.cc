@@ -52,6 +52,8 @@ Tuple* FileMetadataUtils::CreateTemplateTuple(int64_t partition_id, MemPool* mem
     AddIcebergColumns(mem_pool, &template_tuple, slot_descs_written);
 
     PopulateIcebergDefaults(template_tuple, mem_pool);
+  } else if (scan_node_->hdfs_table()->IsPaimonHdfsTable()) {
+    AddPaimonPartitionColumns(mem_pool, &template_tuple, slot_descs_written);
   }
   return template_tuple;
 }
@@ -245,6 +247,58 @@ void FileMetadataUtils::AddIcebergColumns(MemPool* mem_pool, Tuple** template_tu
   }
 }
 
+void FileMetadataUtils::AddPaimonPartitionColumns(MemPool* mem_pool,
+    Tuple** template_tuple,
+    std::map<const SlotId, const SlotDescriptor*>* slot_descs_written) {
+  using namespace org::apache::impala::fb;
+  DCHECK(scan_node_->hdfs_table()->IsPaimonHdfsTable());
+  DCHECK(slot_descs_written != nullptr);
+  if (file_desc_->file_metadata == nullptr) return;
+  const FbPaimonSplitMetadata* paimon_md =
+      file_desc_->file_metadata->paimon_metadata();
+  if (paimon_md == nullptr || paimon_md->partition_values() == nullptr) return;
+  auto values = paimon_md->partition_values();
+  if (values->size() == 0) return;
+
+  TextConverter text_converter = CreateTextConverter();
+  const TupleDescriptor* tuple_desc = scan_node_->tuple_desc();
+  if (*template_tuple == nullptr) {
+    *template_tuple = Tuple::Create(tuple_desc->byte_size(), mem_pool);
+  }
+  for (const SlotDescriptor* slot_desc : scan_node_->tuple_desc()->slots()) {
+    if (slot_desc->IsVirtual()) continue;
+    const SchemaPath& path = slot_desc->col_path();
+    if (path.size() != 1) continue;
+    const ColumnDescriptor& col_desc =
+        scan_node_->hdfs_table()->col_descs()[path.front()];
+    int field_id = col_desc.field_id();
+    for (int i = 0; i < values->size(); ++i) {
+      auto part_val = values->Get(i);
+      if (part_val->field_id() != field_id) continue;
+      if (part_val->is_null()) {
+        (*template_tuple)->SetNull(slot_desc->null_indicator_offset());
+        slot_descs_written->insert({slot_desc->id(), slot_desc});
+        break;
+      }
+      if (part_val->value() == nullptr) break;
+      const char* data =
+          reinterpret_cast<const char*>(part_val->value()->data());
+      int len = static_cast<int>(part_val->value()->size());
+      if (!text_converter.WriteSlot(slot_desc, *template_tuple, data, len,
+              /* copy_string */ true, /* need_escape */ false, mem_pool)) {
+        ErrorMsg error_msg(TErrorCode::GENERAL,
+            Substitute("Could not parse Paimon partition value for column '$0' "
+                       "in file '$1'",
+                col_desc.name(), file_desc_->filename));
+        state_->LogError(error_msg);
+      } else {
+        slot_descs_written->insert({slot_desc->id(), slot_desc});
+      }
+      break;
+    }
+  }
+}
+
 void FileMetadataUtils::AddVirtualIcebergColumn(MemPool* mem_pool, Tuple* template_tuple,
       const org::apache::impala::fb::FbIcebergSplitMetadata& ice_metadata,
       const SlotDescriptor* slot_desc) {
@@ -288,6 +342,24 @@ bool FileMetadataUtils::IsValuePartitionCol(const SlotDescriptor* slot_desc) {
   if (slot_desc->col_pos() < scan_node_->num_partition_keys() &&
       !slot_desc->IsVirtual()) {
     return true;
+  }
+
+  if (scan_node_->hdfs_table()->IsPaimonHdfsTable()) {
+    using namespace org::apache::impala::fb;
+    const SchemaPath& path = slot_desc->col_path();
+    if (path.size() != 1) return false;
+    if (file_desc_->file_metadata == nullptr) return false;
+    const FbPaimonSplitMetadata* paimon_md =
+        file_desc_->file_metadata->paimon_metadata();
+    if (paimon_md == nullptr || paimon_md->partition_values() == nullptr) {
+      return false;
+    }
+    int field_id = scan_node_->hdfs_table()->col_descs()[path.front()].field_id();
+    auto values = paimon_md->partition_values();
+    for (int i = 0; i < values->size(); ++i) {
+      if (values->Get(i)->field_id() == field_id) return true;
+    }
+    return false;
   }
 
   if (!scan_node_->hdfs_table()->IsIcebergTable()) return false;

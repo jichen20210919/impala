@@ -1461,6 +1461,7 @@ Status HdfsParquetScanner::FindSkipRangesForPagesWithMinMaxFilters(
       // IMPALA-11147: It's possible that 'node' is also a partitioning column. In that
       // case we don't have a scalar reader for it.
       DCHECK(scan_node_->hdfs_table()->IsIcebergTable() ||
+             scan_node_->hdfs_table()->IsPaimonHdfsTable() ||
              slot_desc->col_pos() < scan_node_->num_partition_keys());
       continue;
     }

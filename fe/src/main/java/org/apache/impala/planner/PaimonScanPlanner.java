@@ -18,36 +18,53 @@
 package org.apache.impala.planner;
 
 import com.google.common.base.Preconditions;
+
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.TableRef;
+import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
+import org.apache.impala.catalog.paimon.FePaimonIncrementalSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonSearchTable;
+import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.paimon.PaimonJniReadFilter;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility;
+import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility.Outcome;
+import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility.Result;
 import org.apache.impala.planner.paimon.PaimonScanPlanContext;
 import org.apache.impala.planner.paimon.PaimonSplit;
 import org.apache.impala.thrift.TPaimonScanTypeMode;
+import org.apache.paimon.CoreOptions;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.table.source.DataSplit;
+import org.apache.paimon.table.source.RawFile;
+import org.apache.paimon.table.source.Split;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 
 /**
- * ScanNode factory for Paimon. Shared {@link PaimonScanPlanContext} keeps one
- * split plan for later NATIVE_HDFS eligibility. C03 adds fail-closed plumbing for
- * forced {@code NATIVE_HDFS}; AUTO still uses the existing table-state router.
+ * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
+ * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} only for raw
+ * Parquet with no deletion vector. {@code AUTO} still uses the table-state router.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
 
-  /** Explain/profile label until HDFS eligibility records a precise reason. */
-  public static final String NATIVE_HDFS_NOT_IMPLEMENTED =
-      "not implemented";
+  /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
+  public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
+
+  /** Raw files that carry a deletion vector. Applied in a later commit. */
+  public static final String DV_NOT_WIRED =
+      PaimonNativeHdfsReadEligibility.DELETION_VECTOR_SUPPORT_DISABLED + ":not-wired";
 
   private Analyzer analyzer_;
   private PlannerContext ctx_;
@@ -71,19 +88,10 @@ public class PaimonScanPlanner {
   public PlanNode createPaimonScanPlan() throws ImpalaException {
     TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
-    // C04/C05: forced NATIVE_HDFS reports precise eligibility reasons but still
-    // does not select an HDFS execution path (no silent JNI/paimon-cpp
-    // substitution). File metadata from C05 is not consulted here.
+    // AUTO must not select NATIVE_HDFS (that is a later routing commit).
     if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
-      String reason = diagnoseNativeHdfsIneligibility();
-      throw new AnalysisException(
-          "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason
-              + " (native_hdfs_eligibility_reason=" + reason
-              + "; existing_table_state_route=deferred; final_backend=none)");
+      return createNativeHdfsScanPlan();
     }
-    // Existing JNI / paimon-cpp path. Split discovery runs once inside init() via
-    // PaimonScanPlanContext; later commits inject a preplanned context here for
-    // shared eligibility without a second ReadBuilder.plan().
     PaimonScanNode ret = new PaimonScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, aggInfo_, table_);
     ret.init(analyzer_);
@@ -94,21 +102,86 @@ public class PaimonScanPlanner {
     return ret;
   }
 
-  /**
-   * Runs table/split eligibility without selecting NATIVE_HDFS execution. AUTO still
-   * ignores the result and uses the existing table-state router.
-   */
-  private String diagnoseNativeHdfsIneligibility() {
+  private PlanNode createNativeHdfsScanPlan() throws ImpalaException {
+    String structural = structuralBlockReason();
+    if (structural != null) throw ineligible(structural);
     Table apiTable = table_.getPaimonApiTable();
-    if (!(apiTable instanceof DataTable)) return "not a DataTable";
-    PaimonScanPlanContext ctx = PaimonScanPlanContext.plan(apiTable,
-        org.apache.impala.planner.paimon.PaimonJniReadFilter.empty(),
-        Collections.emptyList(), /* topN */ null, /* limit */ -1,
-        /* canPushLimit */ false);
-    List<PaimonSplit> splits = ctx.getPaimonSplits();
-    String reason = PaimonNativeHdfsReadEligibility.ineligibleReason(
-        (DataTable) apiTable, splits);
-    // Eligible today still cannot execute until later commits wire the scan node.
-    return reason == null ? NATIVE_HDFS_NOT_IMPLEMENTED : reason;
+    PaimonScanPlanContext planCtx = PaimonScanPlanContext.plan(apiTable,
+        PaimonJniReadFilter.empty(), Collections.emptyList(), /* topN */ null,
+        /* limit */ -1, /* canPushLimit */ false);
+    String block = executionBlockReason((DataTable) apiTable, planCtx);
+    if (block != null) throw ineligible(block);
+    PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
+        ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, planCtx);
+    scan.init(analyzer_);
+    LOG.info("Paimon scan of {} uses Impala HDFS Parquet readers",
+        table_.getFullName());
+    return scan;
+  }
+
+  private static AnalysisException ineligible(String reason) {
+    return new AnalysisException(
+        "PAIMON_SCAN_TYPE=NATIVE_HDFS is not eligible: " + reason
+            + " (native_hdfs_eligibility_reason=" + reason
+            + "; existing_table_state_route=deferred; final_backend=none)");
+  }
+
+  /** Table shapes this commit does not execute, before split planning. */
+  private String structuralBlockReason() {
+    if (table_ instanceof PaimonSearchTable) return "search table";
+    if (table_ instanceof FePaimonIncrementalSupport) return "incremental read";
+    if (table_ instanceof FePaimonBranchSupport) return "branch table";
+    if (table_ instanceof PaimonTimeTravelTable) {
+      FePaimonTable base = ((PaimonTimeTravelTable) table_).getBase();
+      if (base instanceof FePaimonBranchSupport) return "branch table";
+    }
+    if (!(table_.getPaimonApiTable() instanceof DataTable)) return "not a DataTable";
+    return null;
+  }
+
+  /**
+   * Forced execution is raw Parquet with no DV. Other eligible outcomes stay
+   * fail-closed until their own commits. {@code AUTO} does not call this.
+   */
+  private static String executionBlockReason(DataTable table,
+      PaimonScanPlanContext planCtx) {
+    List<PaimonSplit> splits = planCtx.getPaimonSplits();
+    Result result = PaimonNativeHdfsReadEligibility.evaluate(table, splits);
+    if (!result.isEligible()) return result.getReason();
+    if (result.getOutcome() == Outcome.NATIVE_HDFS_RAW_WITH_DV) return DV_NOT_WIRED;
+    if (result.getOutcome() != Outcome.NATIVE_HDFS_RAW_NO_DV) {
+      return "unsupported outcome " + result.getOutcome().name();
+    }
+    String tableFormat = new CoreOptions(table.options()).fileFormatString();
+    String formatBlock = nonParquetReason(tableFormat);
+    if (formatBlock != null) return formatBlock;
+    return nonParquetFileReason(splits);
+  }
+
+  /** ORC/Avro raw scans are later commits. Null or empty format is Parquet. */
+  private static String nonParquetReason(String format) {
+    if (format == null || format.isEmpty()) return null;
+    String normalized = format.toLowerCase(Locale.ROOT);
+    if ("parquet".equals(normalized)) return null;
+    return "PARQUET_ONLY:" + normalized + ":not-wired";
+  }
+
+  private static String nonParquetFileReason(List<PaimonSplit> splits) {
+    if (splits == null) return null;
+    for (PaimonSplit paimonSplit : splits) {
+      if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
+      for (Split split : paimonSplit.getSplit()) {
+        if (!(split instanceof DataSplit)) continue;
+        DataSplit dataSplit = (DataSplit) split;
+        Optional<List<RawFile>> raws = dataSplit.convertToRawFiles();
+        if (!raws.isPresent()) continue;
+        for (RawFile raw : raws.get()) {
+          if (raw == null) continue;
+          String block = nonParquetReason(raw.format());
+          if (block != null) return block;
+        }
+      }
+    }
+    return null;
   }
 }

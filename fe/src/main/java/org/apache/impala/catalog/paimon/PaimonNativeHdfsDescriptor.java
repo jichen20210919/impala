@@ -26,7 +26,7 @@ import java.util.Set;
  * {@link FePaimonTable} instances are shared across queries, so a mutable field
  * on the table would leak into later plans. Planning enables a table on the
  * current thread; {@link #clear()} runs after descriptor serialization.
- * C05 does not select the HDFS execution route.
+ * Forced NATIVE_HDFS planning enables the marker; AUTO does not.
  */
 public final class PaimonNativeHdfsDescriptor {
   private static final ThreadLocal<Set<FePaimonTable>> ENABLED =

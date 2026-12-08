@@ -397,16 +397,92 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
       assert 'SCAN PAIMON' in explain
 
   def test_forced_native_hdfs_fails_closed(self, vector):
-    """C03: forced NATIVE_HDFS must not silently use JNI or paimon-cpp."""
-    sql = 'select count(*) from functional_parquet.paimon_non_partitioned'
+    """C06: ineligible forced NATIVE_HDFS still fails. MOR is not raw."""
+    sql = 'select count(*) from functional_parquet.paimon_pk_mor'
     try:
       self.execute_query(sql, {'paimon_scan_type': 'native_hdfs'})
-      assert False, 'expected AnalysisException for unimplemented NATIVE_HDFS'
+      assert False, 'expected AnalysisException for ineligible NATIVE_HDFS'
     except Exception as e:
       msg = str(e)
       assert 'NATIVE_HDFS is not eligible' in msg
-      assert 'not implemented' in msg
+      assert 'REQUIRES_LSM_MERGE' in msg
       assert 'native_hdfs_eligibility_reason' in msg
+      assert 'SCAN HDFS' not in msg
+
+
+@SkipIf.not_hdfs
+class TestPaimonNativeHdfsForced(ImpalaTestSuite):
+  """C06: forced NATIVE_HDFS on raw Parquet append tables with no DV.
+
+  Compares results with JNI and paimon-cpp NATIVE. AUTO must stay on SCAN PAIMON.
+  Tables with deletion vectors and non-raw MOR fail closed.
+  """
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonNativeHdfsForced, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def _query_rows(self, sql, scan_type):
+    return sorted(self.execute_query(sql, {'paimon_scan_type': scan_type}).data)
+
+  def _explain_text(self, sql, scan_type):
+    return '\n'.join(self.execute_query_expect_success(
+        self.client, 'explain ' + sql, {'paimon_scan_type': scan_type}).data)
+
+  def _assert_forced_hdfs_matches(self, sql):
+    explain = self._explain_text(sql, 'native_hdfs')
+    assert 'SCAN HDFS' in explain
+    assert 'SCAN PAIMON' not in explain
+    auto_explain = self._explain_text(sql, 'auto')
+    assert 'SCAN PAIMON' in auto_explain
+    assert 'SCAN HDFS' not in auto_explain
+    hdfs_rows = self._query_rows(sql, 'native_hdfs')
+    jni_rows = self._query_rows(sql, 'jni')
+    native_rows = self._query_rows(sql, 'native')
+    assert hdfs_rows == jni_rows
+    assert hdfs_rows == native_rows
+
+  def test_append_unpartitioned_count_sum_project(self, vector):
+    base = 'functional_parquet.paimon_non_partitioned'
+    self._assert_forced_hdfs_matches('select count(*) from %s' % base)
+    self._assert_forced_hdfs_matches(
+        'select sum(cast(movieid as bigint)) from %s' % base)
+    self._assert_forced_hdfs_matches(
+        'select userid, movieid from %s order by userid, movieid limit 5' % base)
+
+  def test_append_partitioned_count_sum_project(self, vector):
+    base = 'functional_parquet.paimon_partitioned'
+    self._assert_forced_hdfs_matches('select count(*) from %s' % base)
+    self._assert_forced_hdfs_matches(
+        'select sum(cast(movieid as bigint)) from %s' % base)
+    self._assert_forced_hdfs_matches(
+        'select userid, movieid, rating from %s where userid = 1 '
+        'order by movieid limit 5' % base)
+
+  def test_append_dv_and_mor_fail_closed(self, vector):
+    cases = (
+        ('select count(*) from functional_parquet.paimon_append_dv',
+         'DELETION_VECTOR_SUPPORT_DISABLED:not-wired'),
+        ('select count(*) from functional_parquet.paimon_pk_mor',
+         'REQUIRES_LSM_MERGE'),
+    )
+    for sql, reason in cases:
+      try:
+        self.execute_query(sql, {'paimon_scan_type': 'native_hdfs'})
+        assert False, 'expected AnalysisException for %s' % sql
+      except Exception as e:
+        msg = str(e)
+        assert 'NATIVE_HDFS is not eligible' in msg
+        assert reason in msg
+      auto_explain = self._explain_text(sql, 'auto')
+      assert 'SCAN PAIMON' in auto_explain
+      assert 'SCAN HDFS' not in auto_explain
 
 
 @SkipIf.not_hdfs

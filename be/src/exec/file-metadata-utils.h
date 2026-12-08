@@ -97,6 +97,10 @@ private:
   void AddIcebergColumns(MemPool* mem_pool, Tuple** template_tuple,
       std::map<const SlotId, const SlotDescriptor*>* slot_descs_written);
 
+  /// Writes Paimon identity partition columns from FbPaimonSplitMetadata.
+  void AddPaimonPartitionColumns(MemPool* mem_pool, Tuple** template_tuple,
+      std::map<const SlotId, const SlotDescriptor*>* slot_descs_written);
+
   /// Writes Iceberg-related virtual column values to the template tuple.
   void AddVirtualIcebergColumn(MemPool* mem_pool, Tuple* template_tuple,
       const org::apache::impala::fb::FbIcebergSplitMetadata& ice_metadata,
