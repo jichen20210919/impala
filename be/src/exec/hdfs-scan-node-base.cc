@@ -847,14 +847,16 @@ void HdfsScanNodeBase::SkipScanRange(io::ScanRange* scan_range) {
                                << " partition_id=" << partition_id << "\n"
                                << runtime_state_->instance_ctx();
   const HdfsFileDesc* desc = GetFileDesc(partition_id, *scan_range->file_string());
+  // Paimon mixed scans must count the file's own format, not the shell partition.
+  THdfsFileFormat::type skip_format = hdfs_table_->IsPaimonHdfsTable() ?
+      desc->file_format : partition->file_format();
   if (metadata->is_sequence_header) {
     // File ranges haven't been issued yet, skip entire file.
     UpdateRemainingScanRangeSubmissions(-1);
-    SkipFile(partition->file_format(), desc);
+    SkipFile(skip_format, desc);
   } else {
     // Mark this scan range as done.
-    HdfsScanNodeBase::RangeComplete(
-        partition->file_format(), desc->file_compression, true);
+    HdfsScanNodeBase::RangeComplete(skip_format, desc->file_compression, true);
   }
 }
 

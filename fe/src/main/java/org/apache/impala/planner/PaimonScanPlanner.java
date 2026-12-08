@@ -53,8 +53,9 @@ import java.util.Optional;
 
 /**
  * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
- * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} only for raw
- * Parquet with no deletion vector. {@code AUTO} still uses the table-state router.
+ * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} for raw
+ * Parquet or ORC with no deletion vector, including a mix of those formats.
+ * {@code AUTO} still uses the table-state router.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -114,7 +115,7 @@ public class PaimonScanPlanner {
     PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
         ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, planCtx);
     scan.init(analyzer_);
-    LOG.info("Paimon scan of {} uses Impala HDFS Parquet readers",
+    LOG.info("Paimon scan of {} uses Impala HDFS Parquet/ORC readers",
         table_.getFullName());
     return scan;
   }
@@ -140,8 +141,8 @@ public class PaimonScanPlanner {
   }
 
   /**
-   * Forced execution is raw Parquet with no DV. Other eligible outcomes stay
-   * fail-closed until their own commits. {@code AUTO} does not call this.
+   * Forced execution is raw Parquet or ORC with no DV. Other eligible outcomes
+   * stay fail-closed until their own commits. {@code AUTO} does not call this.
    */
   private static String executionBlockReason(DataTable table,
       PaimonScanPlanContext planCtx) {
@@ -153,20 +154,23 @@ public class PaimonScanPlanner {
       return "unsupported outcome " + result.getOutcome().name();
     }
     String tableFormat = new CoreOptions(table.options()).fileFormatString();
-    String formatBlock = nonParquetReason(tableFormat);
+    String formatBlock = unsupportedRawFormatReason(tableFormat);
     if (formatBlock != null) return formatBlock;
-    return nonParquetFileReason(splits);
+    return unsupportedRawFileReason(splits);
   }
 
-  /** ORC/Avro raw scans are later commits. Null or empty format is Parquet. */
-  private static String nonParquetReason(String format) {
+  /**
+   * Avro and other formats stay fail-closed. Null or empty format is Parquet.
+   * ORC is executed by {@code HdfsOrcScanner}.
+   */
+  private static String unsupportedRawFormatReason(String format) {
     if (format == null || format.isEmpty()) return null;
     String normalized = format.toLowerCase(Locale.ROOT);
-    if ("parquet".equals(normalized)) return null;
-    return "PARQUET_ONLY:" + normalized + ":not-wired";
+    if ("parquet".equals(normalized) || "orc".equals(normalized)) return null;
+    return "UNSUPPORTED_FILE_FORMAT:" + normalized + ":not-wired";
   }
 
-  private static String nonParquetFileReason(List<PaimonSplit> splits) {
+  private static String unsupportedRawFileReason(List<PaimonSplit> splits) {
     if (splits == null) return null;
     for (PaimonSplit paimonSplit : splits) {
       if (paimonSplit == null || paimonSplit.getSplit() == null) continue;
@@ -177,7 +181,7 @@ public class PaimonScanPlanner {
         if (!raws.isPresent()) continue;
         for (RawFile raw : raws.get()) {
           if (raw == null) continue;
-          String block = nonParquetReason(raw.format());
+          String block = unsupportedRawFormatReason(raw.format());
           if (block != null) return block;
         }
       }
