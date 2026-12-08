@@ -30,6 +30,7 @@ import org.apache.impala.catalog.paimon.PaimonSearchTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.paimon.PaimonFilePositionSlots;
 import org.apache.impala.planner.paimon.PaimonJniReadFilter;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility;
 import org.apache.impala.planner.paimon.PaimonNativeHdfsReadEligibility.Outcome;
@@ -55,8 +56,11 @@ import java.util.Optional;
  * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
  * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} for raw
  * Parquet or ORC with no deletion vector, including a mix of those formats.
- * {@code AUTO} selects that path only when every split is the same raw shape.
- * Any other shape keeps the table-state JNI or paimon-cpp scanner.
+ * When the query references {@code INPUT__FILE__NAME} or {@code FILE__POSITION},
+ * those hidden slots are materialized on that scan. Deletion vectors are not
+ * applied. {@code AUTO} selects the HDFS path only when every split is the
+ * same raw shape with no deletion vector. Any other shape keeps the
+ * table-state JNI or paimon-cpp scanner.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -125,6 +129,9 @@ public class PaimonScanPlanner {
     if (block != null) return blocked(failClosed, block);
     PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
         ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, planCtx);
+    // File-global positions for queries that name the virtual columns. No
+    // PaimonDeleteNode: deletion vectors stay fail-closed.
+    PaimonFilePositionSlots.materializeIfReferenced(analyzer_, tblRef_);
     scan.init(analyzer_);
     LOG.info("Paimon scan of {} uses Impala HDFS Parquet/ORC readers",
         table_.getFullName());

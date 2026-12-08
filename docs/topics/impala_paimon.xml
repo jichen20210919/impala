@@ -364,6 +364,11 @@ SELECT * FROM paimon_tbl.branch_feature;
         path for wholly eligible scans. Until that path is implemented for a
         table shape, Impala fails analysis instead of substituting JNI or
         paimon-cpp <codeph>NATIVE</codeph>.
+        On a forced Parquet or ORC <codeph>NATIVE_HDFS</codeph> scan, a query
+        that projects <codeph>INPUT__FILE__NAME</codeph> or
+        <codeph>FILE__POSITION</codeph> materializes the data-file path and the
+        file-global physical row position. That position survives scanner
+        predicates and runtime filters. Deletion vectors are not applied.
         <codeph>PAIMON_SCAN_OPTIONS</codeph> accepts semicolon- or comma-separated
         <codeph>key=value</codeph> overrides from the allow-list
         <codeph>scan.*</codeph>, <codeph>source.split.*</codeph>,
