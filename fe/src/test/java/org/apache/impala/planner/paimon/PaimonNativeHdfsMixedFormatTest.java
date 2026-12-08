@@ -18,10 +18,13 @@
 package org.apache.impala.planner.paimon;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.apache.impala.catalog.HdfsFileFormat;
+import org.apache.impala.planner.PaimonNativeHdfsScanNode;
+import org.apache.impala.planner.PaimonScanPlanner;
 import org.apache.impala.catalog.paimon.PaimonFileDescriptor;
 import org.apache.impala.catalog.paimon.PaimonFileMetadataLoader;
 import org.apache.hadoop.fs.BlockLocation;
@@ -123,6 +126,66 @@ public class PaimonNativeHdfsMixedFormatTest {
         }
       }
       assertEquals(EnumSet.of(HdfsFileFormat.PARQUET, HdfsFileFormat.ORC), loaded);
+      assertTrue(PaimonNativeHdfsScanNode.allColumnarFormats(loaded));
+    }
+  }
+
+  /**
+   * Parquet, ORC, and Avro in one append snapshot stay raw-no-DV. Avro keeps
+   * the scan from being all-columnar. AUTO still refuses Avro; forced does
+   * not. ALTER TABLE cannot change file.format, so there is no SQL fixture
+   * for this mix.
+   */
+  @Test
+  public void testMixedParquetOrcAvroRawNoDv() throws Exception {
+    try (Env env = Env.open()) {
+      Identifier id = Identifier.create(DB, "mixed_avro");
+      Schema schema = Schema.newBuilder()
+          .column("id", DataTypes.INT())
+          .column("name", DataTypes.STRING())
+          .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+          .build();
+      FileStoreTable table = env.create(schema, id);
+      write(table, GenericRow.of(1, BinaryString.fromString("parquet")));
+      table = (FileStoreTable) env.catalog.getTable(id);
+      FileStoreTable orc = table.copy(Collections.singletonMap(
+          CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_ORC));
+      write(orc, GenericRow.of(2, BinaryString.fromString("orc")));
+      table = (FileStoreTable) env.catalog.getTable(id);
+      FileStoreTable avro = table.copy(Collections.singletonMap(
+          CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_AVRO));
+      write(avro, GenericRow.of(3, BinaryString.fromString("avro")));
+      table = (FileStoreTable) env.catalog.getTable(id);
+
+      List<Split> splits = table.newReadBuilder().newScan().plan().splits();
+      List<PaimonSplit> wrapped = new ArrayList<>();
+      Set<String> rawFormats = new TreeSet<>();
+      for (Split split : splits) {
+        wrapped.add(new PaimonSplit(split));
+        DataSplit dataSplit = (DataSplit) split;
+        assertTrue(dataSplit.rawConvertible());
+        for (RawFile raw : dataSplit.convertToRawFiles().get()) {
+          rawFormats.add(raw.format().toLowerCase(Locale.ROOT));
+        }
+      }
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table, wrapped);
+      assertTrue(result.isEligible());
+      assertEquals(PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_RAW_NO_DV,
+          result.getOutcome());
+      assertEquals(Arrays.asList("avro", "orc", "parquet"), new ArrayList<>(rawFormats));
+
+      Set<HdfsFileFormat> formats = EnumSet.of(HdfsFileFormat.PARQUET,
+          HdfsFileFormat.ORC, HdfsFileFormat.AVRO);
+      assertFalse(PaimonNativeHdfsScanNode.allColumnarFormats(formats));
+      assertTrue(PaimonNativeHdfsScanNode.allColumnarFormats(
+          EnumSet.of(HdfsFileFormat.PARQUET, HdfsFileFormat.ORC)));
+      // Per-file routing. Parquet and ORC stay selected under AUTO.
+      assertNull(PaimonScanPlanner.rawFormatBlock("parquet", true));
+      assertNull(PaimonScanPlanner.rawFormatBlock("orc", true));
+      assertEquals("UNSUPPORTED_FILE_FORMAT:avro:not-wired",
+          PaimonScanPlanner.rawFormatBlock("avro", true));
+      assertNull(PaimonScanPlanner.rawFormatBlock("avro", false));
     }
   }
 

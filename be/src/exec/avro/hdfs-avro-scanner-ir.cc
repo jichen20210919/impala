@@ -49,6 +49,9 @@ int HdfsAvroScanner::DecodeAvroData(int max_tuples, MemPool* pool, uint8_t** dat
       return 0;
     }
     tuple_row->SetTuple(0, tuple);
+    // Row-level filters are applied here so codegen can replace this call.
+    // Columnar scanners do the same in ProcessScratchBatch.
+    if (!EvalRuntimeFilters(tuple_row)) continue;
     if (EvalConjuncts(tuple_row)) {
       if (copy_strings) {
         if (UNLIKELY(!tuple->CopyStrings("HdfsAvroScanner::DecodeAvroData()",
