@@ -51,8 +51,8 @@ import java.util.Map;
  * Dedup, thin-aggregation, and first-row MOR gates. Partial-update stays
  * parked. Forced execution is enabled for Parquet/ORC dedup, the
  * sum/last_non_null/last_value/primary_key matrix, and first-row, including
- * deletion vectors. AUTO selects aggregation through its own planner flag
- * and does not select first-row until that flag is set.
+ * deletion vectors. AUTO selects aggregation and first-row through their
+ * own planner flags.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";

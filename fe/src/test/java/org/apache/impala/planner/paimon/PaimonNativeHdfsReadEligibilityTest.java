@@ -236,10 +236,10 @@ public class PaimonNativeHdfsReadEligibilityTest {
     assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "aggregation"));
     assertNull(PaimonScanPlanner.morAutoBlock(true, false, false, "aggregation"));
     assertNull(PaimonScanPlanner.morAutoBlock(true, true, true, "aggregation"));
-    // C31c: forced first-row is eligible, AUTO still blocks it.
+    // C31d: AUTO selects first-row. ORC and deletion vectors still follow
+    // AUTO_PARQUET_ORC_MOR_DV.
     assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "first-row"));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, false, false, "first-row"));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, false, false, "first-row"));
   }
 
   @Test

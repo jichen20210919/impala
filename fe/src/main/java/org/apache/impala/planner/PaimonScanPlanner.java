@@ -115,9 +115,10 @@ public class PaimonScanPlanner {
 
   /**
    * AUTO selects first-row MOR. Forced NATIVE_HDFS does not consult this
-   * flag. C31c keeps this false so AUTO stays on the table-state route.
+   * flag. Revert this commit to keep first-row on the table-state route
+   * while forced execution from C31c remains.
    */
-  static final boolean AUTO_FIRST_ROW_MOR = false;
+  static final boolean AUTO_FIRST_ROW_MOR = true;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";

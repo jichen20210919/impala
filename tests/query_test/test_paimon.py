@@ -447,7 +447,7 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'PostMergeConjuncts: interpreted' in off_result.runtime_profile
 
   def test_forced_native_hdfs_mor_first_row(self, vector, unique_database):
-    """C31c: forced first-row keeps the oldest value. AUTO stays table-state.
+    """C31c/C31d: forced and AUTO first-row keep the oldest value.
 
     qm_04_pk_first_row is raw-convertible, so this builds an overlapping
     bucket instead. Two inserts of the same key must not become a later value.
@@ -466,12 +466,15 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     jni = self._query_rows(sql, 'jni')
     hdfs = self._query_rows(sql, 'native_hdfs')
     native = self._query_rows(sql, 'native')
+    auto = self._query_rows(sql, 'auto')
     assert jni == hdfs
     assert jni == native
+    assert auto == hdfs
     assert len(jni) == 1
     assert jni[0].endswith('old')
     auto_explain = self._explain_text(sql, 'auto')
-    assert 'SCAN PAIMON MOR' not in auto_explain
+    assert 'SCAN PAIMON MOR' in auto_explain
+    assert 'merge engine: first-row' in auto_explain
     jni_explain = self._explain_text(sql, 'jni')
     native_explain = self._explain_text(sql, 'native')
     assert 'SCAN PAIMON MOR' not in jni_explain
