@@ -52,8 +52,8 @@ import java.util.Map;
  * Sequence-group partial-update stays parked. Forced execution covers
  * Parquet/ORC dedup, the sum/last_non_null/last_value/primary_key matrix,
  * first-row, and thin partial-update, including deletion vectors. AUTO
- * selects aggregation and first-row through their own planner flags and
- * does not select partial-update until that flag is set.
+ * selects aggregation, first-row, and thin partial-update through their
+ * own planner flags. Sequence-group partial-update stays parked.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";

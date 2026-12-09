@@ -481,7 +481,7 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'SCAN PAIMON MOR' not in native_explain
 
   def test_forced_native_hdfs_mor_partial_update(self, vector, unique_database):
-    """C31e: forced thin partial-update covers non-null fields. AUTO stays off.
+    """C31e/C31f: forced and AUTO thin partial-update cover non-null fields.
 
     A null in a later version must not erase the earlier value. Sequence-group
     tables stay on the table-state route.
@@ -501,13 +501,16 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     jni = self._query_rows(sql, 'jni')
     hdfs = self._query_rows(sql, 'native_hdfs')
     native = self._query_rows(sql, 'native')
+    auto = self._query_rows(sql, 'auto')
     assert jni == hdfs
     assert jni == native
+    assert auto == hdfs
     assert len(jni) == 1
     assert 'keep' in jni[0]
     assert jni[0].endswith('new')
     auto_explain = self._explain_text(sql, 'auto')
-    assert 'SCAN PAIMON MOR' not in auto_explain
+    assert 'SCAN PAIMON MOR' in auto_explain
+    assert 'merge engine: partial-update' in auto_explain
     jni_explain = self._explain_text(sql, 'jni')
     native_explain = self._explain_text(sql, 'native')
     assert 'SCAN PAIMON MOR' not in jni_explain

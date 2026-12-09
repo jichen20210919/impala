@@ -240,11 +240,12 @@ public class PaimonNativeHdfsReadEligibilityTest {
     // AUTO_PARQUET_ORC_MOR_DV.
     assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "first-row"));
     assertNull(PaimonScanPlanner.morAutoBlock(true, false, false, "first-row"));
-    // C31e: forced thin partial-update is eligible, AUTO still blocks it.
+    // C31f: AUTO selects thin partial-update. Sequence-group is a separate
+    // eligibility gate, not this flag.
     assertNull(PaimonScanPlanner.morAutoBlock(
         false, false, false, "partial-update"));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, false, false, "partial-update"));
+    assertNull(PaimonScanPlanner.morAutoBlock(
+        true, false, false, "partial-update"));
   }
 
   @Test
