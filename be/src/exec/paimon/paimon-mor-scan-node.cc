@@ -26,6 +26,7 @@
 #include "exec/paimon/paimon-dedup-merge-function.h"
 #include "exec/paimon/paimon-first-row-merge-function.h"
 #include "exec/paimon/paimon-merge-function.h"
+#include "exec/paimon/paimon-partial-update-merge-function.h"
 
 #include "codegen/llvm-codegen.h"
 #include "exec/exec-node-util.h"
@@ -64,7 +65,7 @@ string NormalizeMergeEngine(string engine) {
 
 bool IsSupportedMorEngine(const string& engine) {
   return engine == "deduplicate" || engine == "aggregation"
-      || engine == "first-row";
+      || engine == "first-row" || engine == "partial-update";
 }
 
 bool SameFile(const string& range_path, const string& file_path) {
@@ -194,8 +195,8 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
   }
   if (!IsSupportedMorEngine(merge_engine_)) {
     return Status(Substitute(
-        "Paimon NATIVE_HDFS MOR only supports deduplicate, aggregation, and "
-        "first-row, got '$0'",
+        "Paimon NATIVE_HDFS MOR only supports deduplicate, aggregation, "
+        "first-row, and partial-update, got '$0'",
         merge_engine_));
   }
   merge_varlen_pool_ = make_unique<MemPool>(mem_tracker());
@@ -433,13 +434,31 @@ Status PaimonMorScanNode::CreateMergeFunction(unique_ptr<PaimonMergeFunction>* o
     return Status::OK();
   }
   bool ignore_delete = false;
+  bool remove_on_delete = false;
   const TPlanNode* tnode = plan_node_.tnode_;
-  if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node
-      && tnode->paimon_mor_scan_node.__isset.ignore_delete) {
-    ignore_delete = tnode->paimon_mor_scan_node.ignore_delete;
+  if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node) {
+    const TPaimonMorScanNode& mor = tnode->paimon_mor_scan_node;
+    if (mor.__isset.ignore_delete) ignore_delete = mor.ignore_delete;
+    if (mor.__isset.remove_record_on_delete) {
+      remove_on_delete = mor.remove_record_on_delete;
+    }
   }
   if (merge_engine_ == "first-row") {
     *out = make_unique<PaimonFirstRowMergeFunction>(ignore_delete);
+    return Status::OK();
+  }
+  if (merge_engine_ == "partial-update") {
+    vector<const SlotDescriptor*> value_slots;
+    for (const SlotDescriptor* slot : materialized_slots()) {
+      if (slot == sequence_slot_ || slot == value_kind_slot_
+          || slot == file_pos_slot_) {
+        continue;
+      }
+      value_slots.push_back(slot);
+    }
+    *out = make_unique<PaimonPartialUpdateMergeFunction>(
+        tuple_desc(), std::move(value_slots), remove_on_delete, ignore_delete,
+        merge_varlen_pool_.get());
     return Status::OK();
   }
   if (merge_engine_ != "aggregation") {
@@ -447,12 +466,8 @@ Status PaimonMorScanNode::CreateMergeFunction(unique_ptr<PaimonMergeFunction>* o
         "Paimon NATIVE_HDFS MOR unsupported merge engine '$0'", merge_engine_));
   }
   unordered_map<string, string> agg_by_col;
-  bool remove_on_delete = false;
   if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node) {
     const TPaimonMorScanNode& mor = tnode->paimon_mor_scan_node;
-    if (mor.__isset.remove_record_on_delete) {
-      remove_on_delete = mor.remove_record_on_delete;
-    }
     if (mor.__isset.agg_columns) {
       for (const TPaimonAggColumn& col : mor.agg_columns) {
         agg_by_col[ToLower(col.column_name)] = ToLower(col.aggregate_function);

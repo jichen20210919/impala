@@ -120,6 +120,13 @@ public class PaimonScanPlanner {
    */
   static final boolean AUTO_FIRST_ROW_MOR = true;
 
+  /**
+   * AUTO selects thin partial-update MOR with no sequence-group. Forced
+   * NATIVE_HDFS does not consult this flag. C31e keeps this false so AUTO
+   * stays on the table-state route for partial-update tables.
+   */
+  static final boolean AUTO_PARTIAL_UPDATE_MOR = false;
+
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
 
@@ -307,7 +314,8 @@ public class PaimonScanPlanner {
    * {@link #AUTO_PARQUET_DEDUP_MOR_NO_DV}. ORC and any deletion vector follow
    * {@link #AUTO_PARQUET_ORC_MOR_DV}. Aggregation follows
    * {@link #AUTO_AGGREGATION_MOR}. First-row follows
-   * {@link #AUTO_FIRST_ROW_MOR}. Forced mode is not blocked here.
+   * {@link #AUTO_FIRST_ROW_MOR}. Thin partial-update follows
+   * {@link #AUTO_PARTIAL_UPDATE_MOR}. Forced mode is not blocked here.
    * {@code mergeEngine} is the lowercase engine from
    * {@link PaimonMorEligibility#mergeEngine}.
    */
@@ -323,6 +331,9 @@ public class PaimonScanPlanner {
       return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
     }
     if ("first-row".equals(mergeEngine) && !AUTO_FIRST_ROW_MOR) {
+      return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+    }
+    if ("partial-update".equals(mergeEngine) && !AUTO_PARTIAL_UPDATE_MOR) {
       return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
     }
     if (orc || hasDeletionVector) {

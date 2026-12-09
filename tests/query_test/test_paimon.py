@@ -480,6 +480,39 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'SCAN PAIMON MOR' not in jni_explain
     assert 'SCAN PAIMON MOR' not in native_explain
 
+  def test_forced_native_hdfs_mor_partial_update(self, vector, unique_database):
+    """C31e: forced thin partial-update covers non-null fields. AUTO stays off.
+
+    A null in a later version must not erase the earlier value. Sequence-group
+    tables stay on the table-state route.
+    """
+    tbl = '%s.paimon_partial_update_mor' % unique_database
+    self.execute_query(
+        "create table %s (id int, a string, b string, primary key(id)) "
+        "stored as paimon tblproperties ('bucket'='1', "
+        "'merge-engine'='partial-update', 'deletion-vectors.enabled'='false')"
+        % tbl)
+    self.execute_query("insert into %s values (1, 'keep', 'old')" % tbl)
+    self.execute_query("insert into %s values (1, NULL, 'new')" % tbl)
+    sql = 'select id, a, b from %s order by id' % tbl
+    explain = self._explain_text(sql, 'native_hdfs')
+    assert 'SCAN PAIMON MOR' in explain
+    assert 'merge engine: partial-update' in explain
+    jni = self._query_rows(sql, 'jni')
+    hdfs = self._query_rows(sql, 'native_hdfs')
+    native = self._query_rows(sql, 'native')
+    assert jni == hdfs
+    assert jni == native
+    assert len(jni) == 1
+    assert 'keep' in jni[0]
+    assert jni[0].endswith('new')
+    auto_explain = self._explain_text(sql, 'auto')
+    assert 'SCAN PAIMON MOR' not in auto_explain
+    jni_explain = self._explain_text(sql, 'jni')
+    native_explain = self._explain_text(sql, 'native')
+    assert 'SCAN PAIMON MOR' not in jni_explain
+    assert 'SCAN PAIMON MOR' not in native_explain
+
   def test_forced_native_hdfs_mor_dedup(self, vector):
     """C24/C26: forced NATIVE_HDFS selects direct Parquet dedup MOR."""
     sql = 'select count(*) from functional_parquet.paimon_pk_mor'

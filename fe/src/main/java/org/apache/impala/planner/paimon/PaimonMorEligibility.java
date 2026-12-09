@@ -37,12 +37,15 @@ import java.util.Set;
 
 /**
  * Gates for direct {@code NATIVE_HDFS} MOR. A null return means the splits
- * are Parquet or ORC dedup, thin-aggregation, or first-row merge units.
- * Partial-update stays parked. {@link #EXECUTION_ENABLED} selects a MOR
+ * are Parquet or ORC dedup, thin-aggregation, first-row, or thin
+ * partial-update merge units. Sequence-group partial-update stays parked.
+ * {@link #EXECUTION_ENABLED} selects a MOR
  * outcome for a null result. Deletion vectors and ORC are executed only
  * when {@link #DV_ORC_EXECUTION_ENABLED} is set. AUTO selects aggregation
- * when {@code PaimonScanPlanner.AUTO_AGGREGATION_MOR} is set, and first-row
- * when {@code PaimonScanPlanner.AUTO_FIRST_ROW_MOR} is set.
+ * when {@code PaimonScanPlanner.AUTO_AGGREGATION_MOR} is set, first-row
+ * when {@code PaimonScanPlanner.AUTO_FIRST_ROW_MOR} is set, and thin
+ * partial-update when {@code PaimonScanPlanner.AUTO_PARTIAL_UPDATE_MOR}
+ * is set.
  */
 public final class PaimonMorEligibility {
   /**
@@ -65,7 +68,8 @@ public final class PaimonMorEligibility {
 
   /**
    * Null when every non-raw split is a Parquet or ORC dedup, supported
-   * aggregation, or first-row merge unit with one schema id. A deletion
+   * aggregation, first-row, or thin partial-update merge unit with one
+   * schema id. A deletion
    * vector is allowed when {@link #DV_ORC_EXECUTION_ENABLED} is set.
    * Non-null is a short
    * reason. Parked engines use the {@code merge-engine:} prefix. Unsupported
@@ -85,6 +89,9 @@ public final class PaimonMorEligibility {
       if (aggReason != null) return aggReason;
     } else if ("first-row".equals(engine)) {
       // Retracts require ignore-delete at execution time.
+    } else if ("partial-update".equals(engine)) {
+      String puReason = ineligiblePartialUpdateReason(options);
+      if (puReason != null) return puReason;
     } else {
       return "merge-engine:" + engine;
     }
@@ -208,6 +215,28 @@ public final class PaimonMorEligibility {
       if (value != null && Boolean.parseBoolean(value)) return true;
     }
     return false;
+  }
+
+  /**
+   * Null when partial-update has no sequence-group options. Sequence-group
+   * stays on the table-state route until its own commit.
+   */
+  static String ineligiblePartialUpdateReason(Map<String, String> options) {
+    if (options == null) return null;
+    for (String key : options.keySet()) {
+      if (key == null) continue;
+      if (key.toLowerCase(Locale.ROOT).contains("sequence-group")) {
+        return "merge-engine:partial-update-sequence-group";
+      }
+    }
+    return null;
+  }
+
+  public static boolean partialUpdateRemoveRecordOnDelete(DataTable table) {
+    Map<String, String> options = table.options() == null
+        ? Collections.emptyMap() : table.options();
+    String value = options.get("partial-update.remove-record-on-delete");
+    return value != null && Boolean.parseBoolean(value);
   }
 
   public static boolean aggregationRemoveRecordOnDelete(DataTable table) {
