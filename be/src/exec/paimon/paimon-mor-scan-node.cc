@@ -18,8 +18,13 @@
 #include "exec/paimon/paimon-mor-scan-node.h"
 
 #include <cctype>
+#include <unordered_map>
 
 #include <gutil/strings/substitute.h>
+
+#include "exec/paimon/paimon-aggregation-merge-function.h"
+#include "exec/paimon/paimon-dedup-merge-function.h"
+#include "exec/paimon/paimon-merge-function.h"
 
 #include "codegen/llvm-codegen.h"
 #include "exec/exec-node-util.h"
@@ -48,6 +53,16 @@ namespace {
 string ToLower(string s) {
   for (char& c : s) c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
   return s;
+}
+
+string NormalizeMergeEngine(string engine) {
+  engine = ToLower(std::move(engine));
+  if (engine == "aggregate") return "aggregation";
+  return engine;
+}
+
+bool IsSupportedMorEngine(const string& engine) {
+  return engine == "deduplicate" || engine == "aggregation";
 }
 
 bool SameFile(const string& range_path, const string& file_path) {
@@ -145,6 +160,12 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
     if (mor.__isset.primary_keys) {
       for (const string& pk : mor.primary_keys) pk_names.push_back(ToLower(pk));
     }
+    bool thrift_engine = false;
+    if (mor.__isset.merge_engine) {
+      merge_engine_ = NormalizeMergeEngine(mor.merge_engine);
+      thrift_engine = true;
+    }
+    bool saw_split_engine = false;
     owned_splits_.reserve(mor.merge_splits.size());
     for (const string& bytes : mor.merge_splits) {
       OwnedSplit owned;
@@ -154,15 +175,27 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
         return Status("Paimon MOR merge split could not be decoded");
       }
       if (owned.split->merge_engine() != nullptr) {
-        string engine = ToLower(owned.split->merge_engine()->str());
-        if (!engine.empty() && engine != "deduplicate") {
-          return Status(Substitute(
-              "Paimon NATIVE_HDFS MOR only supports deduplicate, got '$0'", engine));
+        string engine = NormalizeMergeEngine(owned.split->merge_engine()->str());
+        if (!engine.empty()) {
+          if (!thrift_engine && !saw_split_engine) {
+            merge_engine_ = engine;
+            saw_split_engine = true;
+          } else if (engine != merge_engine_) {
+            return Status(Substitute(
+                "Paimon MOR merge split engine '$0' does not match '$1'",
+                engine, merge_engine_));
+          }
         }
       }
       owned_splits_.push_back(std::move(owned));
     }
   }
+  if (!IsSupportedMorEngine(merge_engine_)) {
+    return Status(Substitute(
+        "Paimon NATIVE_HDFS MOR only supports deduplicate and aggregation, got '$0'",
+        merge_engine_));
+  }
+  merge_varlen_pool_ = make_unique<MemPool>(mem_tracker());
   // Pointers must be refreshed after the vector stops growing.
   for (OwnedSplit& owned : owned_splits_) {
     owned.split = flatbuffers::GetRoot<FbPaimonMergeSplit>(owned.bytes.data());
@@ -228,7 +261,10 @@ Status PaimonMorScanNode::OpenMergeUnit(
       COUNTER_ADD(merge_files_counter_, 1);
     }
   }
-  unique_ptr<PaimonMorMerger> merger = make_unique<PaimonMorMerger>();
+  unique_ptr<PaimonMergeFunction> merge_fn;
+  RETURN_IF_ERROR(CreateMergeFunction(&merge_fn));
+  unique_ptr<PaimonMorMerger> merger =
+      make_unique<PaimonMorMerger>(std::move(merge_fn));
   RETURN_IF_ERROR(merger->Init(std::move(readers)));
   mergers_.push_back(std::move(merger));
   COUNTER_ADD(merge_splits_counter_, 1);
@@ -380,7 +416,72 @@ void PaimonMorScanNode::Close(RuntimeState* state) {
     if (merger != nullptr) merger->Close(state);
   }
   mergers_.clear();
+  if (merge_varlen_pool_ != nullptr) {
+    merge_varlen_pool_->FreeAll();
+    merge_varlen_pool_.reset();
+  }
   HdfsScanNodeBase::Close(state);
+}
+
+Status PaimonMorScanNode::CreateMergeFunction(unique_ptr<PaimonMergeFunction>* out) {
+  DCHECK(out != nullptr);
+  if (merge_engine_ == "deduplicate" || merge_engine_.empty()) {
+    *out = make_unique<PaimonDedupMergeFunction>();
+    return Status::OK();
+  }
+  if (merge_engine_ != "aggregation") {
+    return Status(Substitute(
+        "Paimon NATIVE_HDFS MOR unsupported merge engine '$0'", merge_engine_));
+  }
+  unordered_map<string, string> agg_by_col;
+  bool remove_on_delete = false;
+  const TPlanNode* tnode = plan_node_.tnode_;
+  if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node) {
+    const TPaimonMorScanNode& mor = tnode->paimon_mor_scan_node;
+    if (mor.__isset.remove_record_on_delete) {
+      remove_on_delete = mor.remove_record_on_delete;
+    }
+    if (mor.__isset.agg_columns) {
+      for (const TPaimonAggColumn& col : mor.agg_columns) {
+        agg_by_col[ToLower(col.column_name)] = ToLower(col.aggregate_function);
+      }
+    }
+  }
+  vector<PaimonAggColumnSpec> specs;
+  for (const SlotDescriptor* slot : materialized_slots()) {
+    if (slot == sequence_slot_ || slot == value_kind_slot_
+        || slot == file_pos_slot_) {
+      continue;
+    }
+    const string col_name = hdfs_table()->GetColumnDesc(slot).name();
+    const string lower = ToLower(col_name);
+    PaimonAggKind kind = PaimonAggKind::LAST_NON_NULL;
+    auto it = agg_by_col.find(lower);
+    if (it != agg_by_col.end()) {
+      if (!ParsePaimonAggKind(it->second, &kind)) {
+        return Status(Substitute(
+            "Paimon aggregation function '$0' is not supported for column '$1'",
+            it->second, col_name));
+      }
+    } else {
+      bool is_pk = false;
+      for (const SlotDescriptor* pk : key_slots_) {
+        if (pk == slot) {
+          is_pk = true;
+          break;
+        }
+      }
+      kind = is_pk ? PaimonAggKind::PRIMARY_KEY : PaimonAggKind::LAST_NON_NULL;
+    }
+    if (kind == PaimonAggKind::SUM_BIGINT && slot->type().type != TYPE_BIGINT) {
+      return Status(Substitute(
+          "Paimon aggregation 'sum' only supports BIGINT column '$0'", col_name));
+    }
+    specs.push_back(PaimonAggColumnSpec{slot, kind});
+  }
+  *out = make_unique<PaimonAggregationMergeFunction>(
+      tuple_desc(), std::move(specs), remove_on_delete, merge_varlen_pool_.get());
+  return Status::OK();
 }
 
 } // namespace impala

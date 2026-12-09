@@ -19,9 +19,15 @@
 
 #include <gutil/strings/substitute.h>
 
+#include "exec/paimon/paimon-dedup-merge-function.h"
+
 #include "common/names.h"
 
 namespace impala {
+
+PaimonMorMerger::PaimonMorMerger(unique_ptr<PaimonMergeFunction> merge_fn)
+  : merge_fn_(merge_fn != nullptr ? std::move(merge_fn) :
+        unique_ptr<PaimonMergeFunction>(new PaimonDedupMergeFunction())) {}
 
 namespace {
 
@@ -145,16 +151,16 @@ Status PaimonMorMerger::GetNextSingleRun(PaimonKeyValue* out, bool* eos) {
       return Status::OK();
     }
     PaimonKeyValue first = std::move(batches_[kIdx].rows[batch_pos_[kIdx]++]);
-    merge_fn_.Reset();
-    merge_fn_.Add(first);
+    merge_fn_->Reset();
+    merge_fn_->Add(first);
     while (true) {
       RETURN_IF_ERROR(EnsureCurrent(kIdx));
       if (batch_pos_[kIdx] >= batches_[kIdx].rows.size()) break;
       if (cmp_.CompareKeys(batches_[kIdx].rows[batch_pos_[kIdx]], first) != 0) break;
       PaimonKeyValue same = std::move(batches_[kIdx].rows[batch_pos_[kIdx]++]);
-      merge_fn_.Add(same);
+      merge_fn_->Add(same);
     }
-    std::optional<PaimonKeyValue> result = merge_fn_.Result();
+    std::optional<PaimonKeyValue> result = merge_fn_->Result();
     if (!result.has_value()) continue;
     *out = std::move(*result);
     return Status::OK();
@@ -169,15 +175,15 @@ Status PaimonMorMerger::GetNextMultiRun(PaimonKeyValue* out, bool* eos) {
       return Status::OK();
     }
     HeapEntry top = MovePriorityQueueTop(&heap_);
-    merge_fn_.Reset();
-    merge_fn_.Add(top.kv);
+    merge_fn_->Reset();
+    merge_fn_->Add(top.kv);
     RETURN_IF_ERROR(AdvanceHeap(top.reader_idx));
     while (!heap_.empty() && cmp_.CompareKeys(heap_.top().kv, top.kv) == 0) {
       HeapEntry same = MovePriorityQueueTop(&heap_);
-      merge_fn_.Add(same.kv);
+      merge_fn_->Add(same.kv);
       RETURN_IF_ERROR(AdvanceHeap(same.reader_idx));
     }
-    std::optional<PaimonKeyValue> result = merge_fn_.Result();
+    std::optional<PaimonKeyValue> result = merge_fn_->Result();
     if (!result.has_value()) continue;
     *out = std::move(*result);
     return Status::OK();

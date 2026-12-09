@@ -105,6 +105,13 @@ public class PaimonScanPlanner {
    */
   static final boolean AUTO_PARQUET_ORC_MOR_DV = true;
 
+  /**
+   * AUTO selects aggregation MOR when the thin aggregator matrix matches.
+   * Forced NATIVE_HDFS does not consult this flag. C31a keeps this false so
+   * AUTO stays on the table-state route for aggregation tables.
+   */
+  static final boolean AUTO_AGGREGATION_MOR = false;
+
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
 
@@ -173,8 +180,11 @@ public class PaimonScanPlanner {
       PaimonMorScanNode mor = new PaimonMorScanNode(
           ctx_.getNextNodeId(), tblRef_, conjuncts_, table_, planCtx.getPaimonSplits());
       mor.init(analyzer_);
-      LOG.info("Paimon scan of {} uses Impala HDFS readers for dedup merge",
-          table_.getFullName());
+      String engine = PaimonMorEligibility.mergeEngine(
+          ((DataTable) apiTable).options() == null ? Collections.emptyMap()
+              : ((DataTable) apiTable).options());
+      LOG.info("Paimon scan of {} uses Impala HDFS readers for {} merge",
+          table_.getFullName(), engine);
       return mor;
     }
     PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
@@ -238,7 +248,9 @@ public class PaimonScanPlanner {
         || result.getOutcome() == Outcome.NATIVE_HDFS_MOR_WITH_DV) {
       boolean hasDv = result.getOutcome() == Outcome.NATIVE_HDFS_MOR_WITH_DV;
       boolean orc = PaimonMorEligibility.usesOrc(table, splits);
-      String autoBlock = morAutoBlock(autoRoute, orc, hasDv);
+      String engine = PaimonMorEligibility.mergeEngine(
+          table.options() == null ? Collections.emptyMap() : table.options());
+      String autoBlock = morAutoBlock(autoRoute, orc, hasDv, engine);
       if (autoBlock != null) return autoBlock;
       // Dynamic bucket and map shredding stay on the table-state scanner.
       // Forced NATIVE_HDFS does not consult that scanner's gates.
@@ -285,11 +297,22 @@ public class PaimonScanPlanner {
    * AUTO block for direct MOR. Null when the shape may use
    * {@code PaimonMorScanNode}. Parquet dedup with no deletion vector follows
    * {@link #AUTO_PARQUET_DEDUP_MOR_NO_DV}. ORC and any deletion vector follow
-   * {@link #AUTO_PARQUET_ORC_MOR_DV}. Forced mode is not blocked here.
+   * {@link #AUTO_PARQUET_ORC_MOR_DV}. Aggregation follows
+   * {@link #AUTO_AGGREGATION_MOR}. Forced mode is not blocked here.
+   * {@code mergeEngine} is the lowercase engine from
+   * {@link PaimonMorEligibility#mergeEngine}.
    */
   public static String morAutoBlock(boolean autoRoute, boolean orc,
       boolean hasDeletionVector) {
+    return morAutoBlock(autoRoute, orc, hasDeletionVector, "deduplicate");
+  }
+
+  public static String morAutoBlock(boolean autoRoute, boolean orc,
+      boolean hasDeletionVector, String mergeEngine) {
     if (!autoRoute) return null;
+    if ("aggregation".equals(mergeEngine) && !AUTO_AGGREGATION_MOR) {
+      return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+    }
     if (orc || hasDeletionVector) {
       if (!AUTO_PARQUET_ORC_MOR_DV) {
         return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;

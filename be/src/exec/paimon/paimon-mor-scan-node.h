@@ -31,10 +31,11 @@
 namespace impala {
 
 class MemPool;
+class PaimonMergeFunction;
 class ScalarExprEvaluator;
 class TupleRow;
 
-/// Plan-time state for direct NATIVE_HDFS dedup MOR.
+/// Plan-time state for direct NATIVE_HDFS MOR.
 class PaimonMorScanPlanNode : public HdfsScanPlanNode {
  public:
   Status Init(const TPlanNode& tnode, FragmentState* state) override;
@@ -98,6 +99,8 @@ class PaimonMorScanNode : public HdfsScanNodeBase, public PaimonParquetRunHost {
 
   Status OpenMergeUnit(RuntimeState* state,
       const org::apache::impala::fb::FbPaimonMergeSplit* split);
+  /// Dedup, or aggregation from thrift agg_columns. Unknown engines fail.
+  Status CreateMergeFunction(std::unique_ptr<PaimonMergeFunction>* out);
   bool RuntimeFiltersPass(TupleRow* row) const;
   bool EvalPostMergeConjuncts(TupleRow* row) const;
   Status MaterializeKeyValue(const PaimonKeyValue& kv, Tuple* tuple, MemPool* pool);
@@ -112,6 +115,10 @@ class PaimonMorScanNode : public HdfsScanNodeBase, public PaimonParquetRunHost {
   const SlotDescriptor* sequence_slot_ = nullptr;
   const SlotDescriptor* value_kind_slot_ = nullptr;
   const SlotDescriptor* file_pos_slot_ = nullptr;
+  /// deduplicate | aggregation. Forced mode never substitutes another engine.
+  std::string merge_engine_ = "deduplicate";
+  /// Owns varlen copies produced while aggregating string columns.
+  std::unique_ptr<MemPool> merge_varlen_pool_;
   bool no_merge_units_ = false;
 
   /// Owned by the plan node that created this instance.

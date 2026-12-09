@@ -231,10 +231,36 @@ public class PaimonNativeHdfsReadEligibilityTest {
     assertNull(PaimonScanPlanner.morAutoBlock(true, true, false));
     assertNull(PaimonScanPlanner.morAutoBlock(true, false, true));
     assertNull(PaimonScanPlanner.morAutoBlock(true, true, true));
+    // C31a: forced aggregation is eligible, AUTO still blocks it.
+    assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "aggregation"));
+    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
+        PaimonScanPlanner.morAutoBlock(true, false, false, "aggregation"));
   }
 
   @Test
-  public void testParkedMergeEngineUnsupported() throws Exception {
+  public void testAggregationNonRawIsMor() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("amount", DataTypes.BIGINT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.amount.aggregate-function", "sum")
+        .build();
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(dataSplit("data-1.parquet"))));
+      assertEquals(PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_MOR_NO_DV,
+          result.getOutcome());
+    }
+  }
+
+  @Test
+  public void testUnsupportedAggregationFunction() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
@@ -243,9 +269,14 @@ public class PaimonNativeHdfsReadEligibilityTest {
         .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
         .option(CoreOptions.MERGE_ENGINE.key(),
             CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.v.aggregate-function", "min")
         .build();
-    assertEquals("UNSUPPORTED_MERGE_ENGINE:aggregation", checkWithSplits(schema,
+    assertEquals("UNSUPPORTED_MERGE_ENGINE:agg-function:v=min", checkWithSplits(schema,
         new PaimonSplit(dataSplit("data-1.parquet"))));
+  }
+
+  @Test
+  public void testParkedMergeEngineUnsupported() throws Exception {
     Schema partial = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())

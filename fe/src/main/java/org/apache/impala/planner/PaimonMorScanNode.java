@@ -38,8 +38,10 @@ import org.apache.impala.catalog.paimon.PaimonStructField;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.paimon.PaimonMorEligibility;
 import org.apache.impala.service.BackendConfig;
 import org.apache.impala.thrift.TExplainLevel;
+import org.apache.impala.thrift.TPaimonAggColumn;
 import org.apache.impala.thrift.THdfsCompression;
 import org.apache.impala.thrift.THdfsFileSplit;
 import org.apache.impala.thrift.THdfsScanNode;
@@ -54,15 +56,19 @@ import org.apache.impala.thrift.TScanRangeLocationList;
 import org.apache.impala.thrift.TScanRangeSpec;
 import org.apache.impala.util.BitUtil;
 import org.apache.paimon.io.DataFileMeta;
+import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.Split;
 
 import java.nio.ByteBuffer;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Direct NATIVE_HDFS dedup merge. Each DataSplit is one merge unit. The
+ * Direct NATIVE_HDFS merge. Each DataSplit is one merge unit. Dedup and
+ * thin aggregation are executed. The
  * FlatBuffer is carried on {@link TPaimonMorScanNode}, not on
  * {@code TScanRange.file_metadata}. The scheduling range is the first file
  * only; the backend opens every file in the unit.
@@ -71,6 +77,7 @@ public class PaimonMorScanNode extends ScanNode {
   private static final long SYNTHETIC_PARTITION_ID = 0L;
 
   private final FePaimonTable table_;
+  private final String mergeEngine_;
   private final List<ByteBuffer> mergeSplits_ = Lists.newArrayList();
   private final List<String> anchorPaths_ = Lists.newArrayList();
   private final List<Long> anchorSizes_ = Lists.newArrayList();
@@ -84,6 +91,8 @@ public class PaimonMorScanNode extends ScanNode {
     table_.enableMorSystemColumns();
     conjuncts_ = conjuncts;
     Table api = table_.getPaimonApiTable();
+    mergeEngine_ = PaimonMorEligibility.mergeEngine(
+        api.options() == null ? Collections.emptyMap() : api.options());
     long splitId = 0;
     for (org.apache.impala.planner.paimon.PaimonSplit paimonSplit : splits) {
       for (Split split : paimonSplit.getSplit()) {
@@ -205,6 +214,17 @@ public class PaimonMorScanNode extends ScanNode {
     if (api.primaryKeys() != null) {
       for (String pk : api.primaryKeys()) mor.addToPrimary_keys(pk.toLowerCase());
     }
+    mor.setMerge_engine(mergeEngine_);
+    if ("aggregation".equals(mergeEngine_) && api instanceof DataTable) {
+      DataTable dataTable = (DataTable) api;
+      for (Map.Entry<String, String> entry :
+          PaimonMorEligibility.resolveAggColumns(dataTable).entrySet()) {
+        mor.addToAgg_columns(new TPaimonAggColumn(
+            entry.getKey(), entry.getValue()));
+      }
+      mor.setRemove_record_on_delete(
+          PaimonMorEligibility.aggregationRemoveRecordOnDelete(dataTable));
+    }
     msg.setPaimon_mor_scan_node(mor);
   }
 
@@ -233,7 +253,8 @@ public class PaimonMorScanNode extends ScanNode {
     if (detailLevel.ordinal() >= TExplainLevel.STANDARD.ordinal()) {
       output.append(detailPrefix)
           .append("merge units: ").append(mergeSplits_.size()).append("\n");
-      output.append(detailPrefix).append("merge engine: deduplicate\n");
+      output.append(detailPrefix).append("merge engine: ").append(mergeEngine_)
+          .append("\n");
       if (table_ instanceof FePaimonBranchSupport) {
         output.append(detailPrefix).append("branch: ")
             .append(((FePaimonBranchSupport) table_).getBranchName()).append("\n");
