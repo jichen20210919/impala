@@ -549,13 +549,15 @@ struct TPaimonMorScanNode {
   1: required list<binary> merge_splits
   // Lowercase primary-key column names. Must match table.primaryKeys().
   2: optional list<string> primary_keys
-  // deduplicate | aggregation. Defaults to deduplicate when unset.
+  // deduplicate | aggregation | first-row. Defaults to deduplicate when unset.
   3: optional string merge_engine
   // Value columns and their aggregators when merge_engine=aggregation.
   // Omitted columns default to last_non_null_value.
   4: optional list<TPaimonAggColumn> agg_columns
   // aggregation.remove-record-on-delete (default false).
   5: optional bool remove_record_on_delete
+  // ignore-delete, including first-row.ignore-delete (default false).
+  6: optional bool ignore_delete
 }
 
 struct TIcebergDeleteNode {

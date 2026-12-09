@@ -224,6 +224,9 @@ public class PaimonMorScanNode extends ScanNode {
       }
       mor.setRemove_record_on_delete(
           PaimonMorEligibility.aggregationRemoveRecordOnDelete(dataTable));
+    } else if ("first-row".equals(mergeEngine_) && api instanceof DataTable) {
+      mor.setIgnore_delete(
+          PaimonMorEligibility.ignoreDelete((DataTable) api));
     }
     msg.setPaimon_mor_scan_node(mor);
   }

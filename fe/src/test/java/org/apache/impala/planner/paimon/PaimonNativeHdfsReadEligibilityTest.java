@@ -236,6 +236,10 @@ public class PaimonNativeHdfsReadEligibilityTest {
     assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "aggregation"));
     assertNull(PaimonScanPlanner.morAutoBlock(true, false, false, "aggregation"));
     assertNull(PaimonScanPlanner.morAutoBlock(true, true, true, "aggregation"));
+    // C31c: forced first-row is eligible, AUTO still blocks it.
+    assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "first-row"));
+    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
+        PaimonScanPlanner.morAutoBlock(true, false, false, "first-row"));
   }
 
   @Test
@@ -289,7 +293,11 @@ public class PaimonNativeHdfsReadEligibilityTest {
         .build();
     assertEquals("UNSUPPORTED_MERGE_ENGINE:partial-update", checkWithSplits(partial,
         new PaimonSplit(dataSplit("data-1.parquet"))));
-    Schema first = Schema.newBuilder()
+  }
+
+  @Test
+  public void testFirstRowNonRawIsMor() throws Exception {
+    Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
         .primaryKey("id")
@@ -298,8 +306,14 @@ public class PaimonNativeHdfsReadEligibilityTest {
         .option(CoreOptions.MERGE_ENGINE.key(),
             CoreOptions.MergeEngine.FIRST_ROW.toString())
         .build();
-    assertEquals("UNSUPPORTED_MERGE_ENGINE:first-row", checkWithSplits(first,
-        new PaimonSplit(dataSplit("data-1.parquet"))));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(dataSplit("data-1.parquet"))));
+      assertEquals(PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_MOR_NO_DV,
+          result.getOutcome());
+    }
   }
 
   @Test

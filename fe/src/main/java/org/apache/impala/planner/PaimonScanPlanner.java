@@ -113,6 +113,12 @@ public class PaimonScanPlanner {
    */
   static final boolean AUTO_AGGREGATION_MOR = true;
 
+  /**
+   * AUTO selects first-row MOR. Forced NATIVE_HDFS does not consult this
+   * flag. C31c keeps this false so AUTO stays on the table-state route.
+   */
+  static final boolean AUTO_FIRST_ROW_MOR = false;
+
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
 
@@ -299,7 +305,8 @@ public class PaimonScanPlanner {
    * {@code PaimonMorScanNode}. Parquet dedup with no deletion vector follows
    * {@link #AUTO_PARQUET_DEDUP_MOR_NO_DV}. ORC and any deletion vector follow
    * {@link #AUTO_PARQUET_ORC_MOR_DV}. Aggregation follows
-   * {@link #AUTO_AGGREGATION_MOR}. Forced mode is not blocked here.
+   * {@link #AUTO_AGGREGATION_MOR}. First-row follows
+   * {@link #AUTO_FIRST_ROW_MOR}. Forced mode is not blocked here.
    * {@code mergeEngine} is the lowercase engine from
    * {@link PaimonMorEligibility#mergeEngine}.
    */
@@ -312,6 +319,9 @@ public class PaimonScanPlanner {
       boolean hasDeletionVector, String mergeEngine) {
     if (!autoRoute) return null;
     if ("aggregation".equals(mergeEngine) && !AUTO_AGGREGATION_MOR) {
+      return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+    }
+    if ("first-row".equals(mergeEngine) && !AUTO_FIRST_ROW_MOR) {
       return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
     }
     if (orc || hasDeletionVector) {

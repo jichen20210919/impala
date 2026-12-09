@@ -24,6 +24,7 @@
 
 #include "exec/paimon/paimon-aggregation-merge-function.h"
 #include "exec/paimon/paimon-dedup-merge-function.h"
+#include "exec/paimon/paimon-first-row-merge-function.h"
 #include "exec/paimon/paimon-merge-function.h"
 
 #include "codegen/llvm-codegen.h"
@@ -62,7 +63,8 @@ string NormalizeMergeEngine(string engine) {
 }
 
 bool IsSupportedMorEngine(const string& engine) {
-  return engine == "deduplicate" || engine == "aggregation";
+  return engine == "deduplicate" || engine == "aggregation"
+      || engine == "first-row";
 }
 
 bool SameFile(const string& range_path, const string& file_path) {
@@ -192,7 +194,8 @@ Status PaimonMorScanNode::Prepare(RuntimeState* state) {
   }
   if (!IsSupportedMorEngine(merge_engine_)) {
     return Status(Substitute(
-        "Paimon NATIVE_HDFS MOR only supports deduplicate and aggregation, got '$0'",
+        "Paimon NATIVE_HDFS MOR only supports deduplicate, aggregation, and "
+        "first-row, got '$0'",
         merge_engine_));
   }
   merge_varlen_pool_ = make_unique<MemPool>(mem_tracker());
@@ -429,13 +432,22 @@ Status PaimonMorScanNode::CreateMergeFunction(unique_ptr<PaimonMergeFunction>* o
     *out = make_unique<PaimonDedupMergeFunction>();
     return Status::OK();
   }
+  bool ignore_delete = false;
+  const TPlanNode* tnode = plan_node_.tnode_;
+  if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node
+      && tnode->paimon_mor_scan_node.__isset.ignore_delete) {
+    ignore_delete = tnode->paimon_mor_scan_node.ignore_delete;
+  }
+  if (merge_engine_ == "first-row") {
+    *out = make_unique<PaimonFirstRowMergeFunction>(ignore_delete);
+    return Status::OK();
+  }
   if (merge_engine_ != "aggregation") {
     return Status(Substitute(
         "Paimon NATIVE_HDFS MOR unsupported merge engine '$0'", merge_engine_));
   }
   unordered_map<string, string> agg_by_col;
   bool remove_on_delete = false;
-  const TPlanNode* tnode = plan_node_.tnode_;
   if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node) {
     const TPaimonMorScanNode& mor = tnode->paimon_mor_scan_node;
     if (mor.__isset.remove_record_on_delete) {

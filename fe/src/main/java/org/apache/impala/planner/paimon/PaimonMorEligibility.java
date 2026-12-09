@@ -37,11 +37,12 @@ import java.util.Set;
 
 /**
  * Gates for direct {@code NATIVE_HDFS} MOR. A null return means the splits
- * are Parquet or ORC dedup or thin-aggregation merge units. Partial-update
- * and first-row stay parked. {@link #EXECUTION_ENABLED} selects a MOR
+ * are Parquet or ORC dedup, thin-aggregation, or first-row merge units.
+ * Partial-update stays parked. {@link #EXECUTION_ENABLED} selects a MOR
  * outcome for a null result. Deletion vectors and ORC are executed only
  * when {@link #DV_ORC_EXECUTION_ENABLED} is set. AUTO selects aggregation
- * when {@code PaimonScanPlanner.AUTO_AGGREGATION_MOR} is set.
+ * when {@code PaimonScanPlanner.AUTO_AGGREGATION_MOR} is set, and first-row
+ * when {@code PaimonScanPlanner.AUTO_FIRST_ROW_MOR} is set.
  */
 public final class PaimonMorEligibility {
   /**
@@ -63,9 +64,10 @@ public final class PaimonMorEligibility {
   private PaimonMorEligibility() {}
 
   /**
-   * Null when every non-raw split is a Parquet or ORC dedup or supported
-   * aggregation merge unit with one schema id. A deletion vector is allowed
-   * when {@link #DV_ORC_EXECUTION_ENABLED} is set. Non-null is a short
+   * Null when every non-raw split is a Parquet or ORC dedup, supported
+   * aggregation, or first-row merge unit with one schema id. A deletion
+   * vector is allowed when {@link #DV_ORC_EXECUTION_ENABLED} is set.
+   * Non-null is a short
    * reason. Parked engines use the {@code merge-engine:} prefix. Unsupported
    * aggregators use the {@code agg-} prefix.
    */
@@ -81,6 +83,8 @@ public final class PaimonMorEligibility {
     } else if ("aggregation".equals(engine)) {
       String aggReason = ineligibleAggregationReason(table, options);
       if (aggReason != null) return aggReason;
+    } else if ("first-row".equals(engine)) {
+      // Retracts require ignore-delete at execution time.
     } else {
       return "merge-engine:" + engine;
     }
@@ -188,6 +192,22 @@ public final class PaimonMorEligibility {
       out.put(lower, normalized != null ? normalized : "last_non_null_value");
     }
     return out;
+  }
+
+  /**
+   * True when ignore-delete or an engine-scoped alias is set. First-row
+   * retracts are skipped only when this is true.
+   */
+  public static boolean ignoreDelete(DataTable table) {
+    Map<String, String> options = table.options() == null
+        ? Collections.emptyMap() : table.options();
+    for (String key : new String[] {
+        "ignore-delete", "first-row.ignore-delete",
+        "partial-update.ignore-delete", "deduplicate.ignore-delete"}) {
+      String value = options.get(key);
+      if (value != null && Boolean.parseBoolean(value)) return true;
+    }
+    return false;
   }
 
   public static boolean aggregationRemoveRecordOnDelete(DataTable table) {

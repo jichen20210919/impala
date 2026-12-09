@@ -48,10 +48,11 @@ import java.util.Collections;
 import java.util.Map;
 
 /**
- * Dedup and thin-aggregation MOR gates. Partial-update and first-row stay
- * parked. Forced execution is enabled for Parquet/ORC dedup and the
- * sum/last_non_null/last_value/primary_key matrix, including deletion
- * vectors. AUTO selects aggregation through its own planner flag.
+ * Dedup, thin-aggregation, and first-row MOR gates. Partial-update stays
+ * parked. Forced execution is enabled for Parquet/ORC dedup, the
+ * sum/last_non_null/last_value/primary_key matrix, and first-row, including
+ * deletion vectors. AUTO selects aggregation through its own planner flag
+ * and does not select first-row until that flag is set.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
@@ -99,9 +100,25 @@ public class PaimonMorEligibilityTest {
     assertEquals("merge-engine:partial-update",
         check(pkSchema(CoreOptions.MergeEngine.PARTIAL_UPDATE.toString()),
             nonRawSplit()));
-    assertEquals("merge-engine:first-row",
-        check(pkSchema(CoreOptions.MergeEngine.FIRST_ROW.toString()),
-            nonRawSplit()));
+  }
+
+  @Test
+  public void testFirstRowEligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.FIRST_ROW.toString())
+        .option("first-row.ignore-delete", "true")
+        .build();
+    assertNull(check(schema, nonRawSplit()));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      assertTrue(PaimonMorEligibility.ignoreDelete(table));
+    }
   }
 
   @Test
