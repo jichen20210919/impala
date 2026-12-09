@@ -231,10 +231,11 @@ public class PaimonNativeHdfsReadEligibilityTest {
     assertNull(PaimonScanPlanner.morAutoBlock(true, true, false));
     assertNull(PaimonScanPlanner.morAutoBlock(true, false, true));
     assertNull(PaimonScanPlanner.morAutoBlock(true, true, true));
-    // C31a: forced aggregation is eligible, AUTO still blocks it.
+    // C31b: AUTO selects thin aggregation. ORC and deletion vectors still
+    // follow AUTO_PARQUET_ORC_MOR_DV.
     assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "aggregation"));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, false, false, "aggregation"));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, false, false, "aggregation"));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, true, true, "aggregation"));
   }
 
   @Test

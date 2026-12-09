@@ -40,8 +40,8 @@ import java.util.Set;
  * are Parquet or ORC dedup or thin-aggregation merge units. Partial-update
  * and first-row stay parked. {@link #EXECUTION_ENABLED} selects a MOR
  * outcome for a null result. Deletion vectors and ORC are executed only
- * when {@link #DV_ORC_EXECUTION_ENABLED} is set. AUTO does not select
- * aggregation until its own flag is set.
+ * when {@link #DV_ORC_EXECUTION_ENABLED} is set. AUTO selects aggregation
+ * when {@code PaimonScanPlanner.AUTO_AGGREGATION_MOR} is set.
  */
 public final class PaimonMorEligibility {
   /**

@@ -107,10 +107,11 @@ public class PaimonScanPlanner {
 
   /**
    * AUTO selects aggregation MOR when the thin aggregator matrix matches.
-   * Forced NATIVE_HDFS does not consult this flag. C31a keeps this false so
-   * AUTO stays on the table-state route for aggregation tables.
+   * Forced NATIVE_HDFS does not consult this flag. Revert this commit to
+   * keep aggregation on the table-state route while forced execution from
+   * C31a remains.
    */
-  static final boolean AUTO_AGGREGATION_MOR = false;
+  static final boolean AUTO_AGGREGATION_MOR = true;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
