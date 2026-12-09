@@ -222,19 +222,45 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testAutoStillBlocksOrcAndMorDv() {
+  public void testAutoSelectsOrcAndMorDv() {
+    // Forced mode never consults the AUTO gate.
     assertNull(PaimonScanPlanner.morAutoBlock(false, true, true));
+    // Parquet dedup with no DV remains eligible under AUTO.
     assertNull(PaimonScanPlanner.morAutoBlock(true, false, false));
+    // C28: ORC and any deletion vector may select NATIVE_HDFS under AUTO.
+    assertNull(PaimonScanPlanner.morAutoBlock(true, true, false));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, false, true));
+    assertNull(PaimonScanPlanner.morAutoBlock(true, true, true));
+    // C31a: forced aggregation is eligible, AUTO still blocks it.
+    assertNull(PaimonScanPlanner.morAutoBlock(false, false, false, "aggregation"));
     assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, true, false));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, false, true));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(true, true, true));
+        PaimonScanPlanner.morAutoBlock(true, false, false, "aggregation"));
   }
 
   @Test
-  public void testParkedMergeEngineUnsupported() throws Exception {
+  public void testAggregationNonRawIsMor() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("amount", DataTypes.BIGINT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.amount.aggregate-function", "sum")
+        .build();
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(dataSplit("data-1.parquet"))));
+      assertEquals(PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_MOR_NO_DV,
+          result.getOutcome());
+    }
+  }
+
+  @Test
+  public void testUnsupportedAggregationFunction() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
@@ -243,9 +269,14 @@ public class PaimonNativeHdfsReadEligibilityTest {
         .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
         .option(CoreOptions.MERGE_ENGINE.key(),
             CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.v.aggregate-function", "min")
         .build();
-    assertEquals("UNSUPPORTED_MERGE_ENGINE:aggregation", checkWithSplits(schema,
+    assertEquals("UNSUPPORTED_MERGE_ENGINE:agg-function:v=min", checkWithSplits(schema,
         new PaimonSplit(dataSplit("data-1.parquet"))));
+  }
+
+  @Test
+  public void testParkedMergeEngineUnsupported() throws Exception {
     Schema partial = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
@@ -354,14 +385,14 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testAutoLeavesAvroDvOnOldRoute() {
+  public void testAutoSelectsFullFileAvroDv() {
     // Forced NATIVE_HDFS does not consult the AUTO flag.
     assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(false, true, true));
+    // Parquet/ORC deletion vectors, and Avro with no deletion vector, stay
+    // selected. Partial and multi-range Avro+DV never reach this helper.
     assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, false, true));
     assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, false));
-    // C17: AUTO still refuses Avro combined with a deletion vector.
-    assertEquals("UNSUPPORTED_DELETION_VECTOR:avro",
-        PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, true));
+    assertNull(PaimonScanPlanner.autoAvroDeletionVectorBlock(true, true, true));
   }
 
   @Test

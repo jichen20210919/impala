@@ -45,11 +45,13 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Map;
 
 /**
- * Dedup-only MOR gates. Aggregation, partial-update, and first-row are
- * parked. Forced execution is enabled for Parquet/ORC dedup, including
- * deletion vectors. AUTO still gates ORC and DV separately.
+ * Dedup and thin-aggregation MOR gates. Partial-update and first-row stay
+ * parked. Forced execution is enabled for Parquet/ORC dedup and the
+ * sum/last_non_null/last_value/primary_key matrix, including deletion
+ * vectors. AUTO still gates aggregation separately.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
@@ -97,12 +99,71 @@ public class PaimonMorEligibilityTest {
     assertEquals("merge-engine:partial-update",
         check(pkSchema(CoreOptions.MergeEngine.PARTIAL_UPDATE.toString()),
             nonRawSplit()));
-    assertEquals("merge-engine:aggregation",
-        check(pkSchema(CoreOptions.MergeEngine.AGGREGATE.toString()),
-            nonRawSplit()));
     assertEquals("merge-engine:first-row",
         check(pkSchema(CoreOptions.MergeEngine.FIRST_ROW.toString()),
             nonRawSplit()));
+  }
+
+  @Test
+  public void testAggregationDefaultLastNonNullEligible() throws Exception {
+    assertNull(check(pkSchema(CoreOptions.MergeEngine.AGGREGATE.toString()),
+        nonRawSplit()));
+  }
+
+  @Test
+  public void testAggregationSumBigintEligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("amount", DataTypes.BIGINT())
+        .column("seq", DataTypes.BIGINT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.amount.aggregate-function", "sum")
+        .option("sequence.field", "seq")
+        .option("aggregation.remove-record-on-delete", "true")
+        .build();
+    assertNull(check(schema, nonRawSplit()));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      Map<String, String> cols = PaimonMorEligibility.resolveAggColumns(table);
+      assertEquals("primary_key", cols.get("id"));
+      assertEquals("sum", cols.get("amount"));
+      assertEquals("last_value", cols.get("seq"));
+      assertTrue(PaimonMorEligibility.aggregationRemoveRecordOnDelete(table));
+    }
+  }
+
+  @Test
+  public void testAggregationSumNonBigintIneligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("amount", DataTypes.INT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.amount.aggregate-function", "sum")
+        .build();
+    assertEquals("agg-sum-type:amount", check(schema, nonRawSplit()));
+  }
+
+  @Test
+  public void testAggregationUnsupportedFuncIneligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.AGGREGATE.toString())
+        .option("fields.v.aggregate-function", "listagg")
+        .build();
+    assertEquals("agg-function:v=listagg", check(schema, nonRawSplit()));
   }
 
   @Test

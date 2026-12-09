@@ -46,7 +46,8 @@ import java.util.Set;
  * Parquet dedup with no deletion vector is {@code NATIVE_HDFS_MOR_NO_DV}.
  * Parquet or ORC dedup with a deletion vector is
  * {@code NATIVE_HDFS_MOR_WITH_DV}. ORC dedup with no deletion vector stays
- * {@code NATIVE_HDFS_MOR_NO_DV}. Parked merge engines report
+ * {@code NATIVE_HDFS_MOR_NO_DV}. Thin aggregation is the same MOR outcome.
+ * Parked merge engines and unsupported aggregators report
  * {@code UNSUPPORTED_MERGE_ENGINE}. Other non-raw splits report
  * {@code REQUIRES_LSM_MERGE}.
  */
@@ -222,15 +223,18 @@ public final class PaimonNativeHdfsReadEligibility {
   }
 
   /**
-   * Non-raw classification. Parked engines fail with
-   * {@code UNSUPPORTED_MERGE_ENGINE}. Dedup that is not executable yet, and
-   * every other non-raw shape, fail with {@code REQUIRES_LSM_MERGE}.
+   * Non-raw classification. Parked engines and unsupported aggregators fail
+   * with {@code UNSUPPORTED_MERGE_ENGINE}. Dedup that is not executable yet,
+   * and every other non-raw shape, fail with {@code REQUIRES_LSM_MERGE}.
    */
   private static Result morResult(DataTable table, List<PaimonSplit> splits) {
     String detail = PaimonMorEligibility.ineligibleReason(table, splits);
     if (detail != null && detail.startsWith("merge-engine:")) {
       return ineligible(UNSUPPORTED_MERGE_ENGINE + ":"
           + detail.substring("merge-engine:".length()));
+    }
+    if (detail != null && detail.startsWith("agg-")) {
+      return ineligible(UNSUPPORTED_MERGE_ENGINE + ":" + detail);
     }
     if (detail == null && PaimonMorEligibility.EXECUTION_ENABLED) {
       if (PaimonMorEligibility.hasDeletionVector(splits)) {

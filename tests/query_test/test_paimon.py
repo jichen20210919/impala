@@ -391,6 +391,44 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'SCAN HDFS' in auto
     assert 'SCAN PAIMON' not in auto
 
+  def test_forced_native_hdfs_mor_aggregation(self, vector):
+    """C31a: forced aggregation MOR matches JNI. AUTO stays table-state."""
+    sql = ('select id, amount from functional_parquet.paimon_aggregation_pk '
+           'order by id')
+    explain = self._explain_text(sql, 'native_hdfs')
+    assert 'SCAN PAIMON MOR' in explain
+    assert 'merge engine: aggregation' in explain
+    jni = self._query_rows(sql, 'jni')
+    hdfs = self._query_rows(sql, 'native_hdfs')
+    native = self._query_rows(sql, 'native')
+    assert jni == hdfs
+    assert jni == native
+    assert len(hdfs) == 2
+    auto_explain = self._explain_text(sql, 'auto')
+    assert 'SCAN PAIMON MOR' not in auto_explain
+    assert 'SCAN PAIMON' in auto_explain
+    jni_explain = self._explain_text(sql, 'jni')
+    native_explain = self._explain_text(sql, 'native')
+    assert 'SCAN PAIMON MOR' not in jni_explain
+    assert 'SCAN PAIMON MOR' not in native_explain
+    pred = ('select id, amount from functional_parquet.paimon_aggregation_pk '
+            'where amount > 0 order by id')
+    on_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': False,
+        'disable_codegen_rows_threshold': 0,
+    }
+    off_opts = {
+        'paimon_scan_type': 'native_hdfs',
+        'disable_codegen': True,
+    }
+    on_result = self.execute_query(pred, on_opts)
+    off_result = self.execute_query(pred, off_opts)
+    assert on_result.data == off_result.data
+    assert sorted(on_result.data) == self._query_rows(pred, 'jni')
+    assert 'PostMergeConjuncts: codegen' in on_result.runtime_profile
+    assert 'PostMergeConjuncts: interpreted' in off_result.runtime_profile
+
   def test_forced_native_hdfs_mor_dedup(self, vector):
     """C24/C26: forced NATIVE_HDFS selects direct Parquet dedup MOR."""
     sql = 'select count(*) from functional_parquet.paimon_pk_mor'

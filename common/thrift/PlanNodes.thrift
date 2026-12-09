@@ -534,12 +534,28 @@ struct TPaimonDeleteNode {
   1: optional bool clear_file_path_slot
 }
 
-// Direct NATIVE_HDFS dedup merge. Each binary is one FbPaimonMergeSplit.
-// Scheduling ranges stay ordinary file splits; these bytes are not stored in
+// Per-column aggregator for merge-engine=aggregation. Names are lowercase.
+// Scheduling ranges stay ordinary file splits; merge bytes are not stored in
 // TScanRange.file_metadata (that buffer is FbSplitFileMetadata).
+struct TPaimonAggColumn {
+  1: required string column_name
+  // sum | last_non_null_value | last_value | primary_key
+  2: required string aggregate_function
+}
+
+// Direct NATIVE_HDFS Paimon MOR scan. Each element of merge_splits is one
+// FlatBuffer FbPaimonMergeSplit (one Paimon DataSplit).
 struct TPaimonMorScanNode {
   1: required list<binary> merge_splits
+  // Lowercase primary-key column names. Must match table.primaryKeys().
   2: optional list<string> primary_keys
+  // deduplicate | aggregation. Defaults to deduplicate when unset.
+  3: optional string merge_engine
+  // Value columns and their aggregators when merge_engine=aggregation.
+  // Omitted columns default to last_non_null_value.
+  4: optional list<TPaimonAggColumn> agg_columns
+  // aggregation.remove-record-on-delete (default false).
+  5: optional bool remove_record_on_delete
 }
 
 struct TIcebergDeleteNode {

@@ -22,18 +22,23 @@
 #include <vector>
 
 #include "common/status.h"
-#include "exec/paimon/paimon-dedup-merge-function.h"
 #include "exec/paimon/paimon-key-comparator.h"
+#include "exec/paimon/paimon-merge-function.h"
 #include "exec/paimon/paimon-run-reader.h"
 
 namespace impala {
 
 class RuntimeState;
 
-/// Streaming k-way dedup over one merge unit. Each reader is one file.
-/// A single-file unit does not use the priority queue.
+/// Streaming k-way merge over one merge unit. Each reader is one file.
+/// A single-file unit does not use the priority queue. Dedup is the default
+/// reducer; callers pass another PaimonMergeFunction for other engines.
 class PaimonMorMerger {
  public:
+  /// Defaults to deduplicate when merge_fn is null.
+  explicit PaimonMorMerger(
+      std::unique_ptr<PaimonMergeFunction> merge_fn = nullptr);
+
   Status Init(std::vector<std::unique_ptr<PaimonRunReader>> readers);
   Status GetNext(PaimonKeyValue* out, bool* eos);
   void Close(RuntimeState* state);
@@ -67,7 +72,7 @@ class PaimonMorMerger {
   std::vector<PaimonKeyValue> last_kv_;
   std::vector<bool> has_last_kv_;
   std::priority_queue<HeapEntry, std::vector<HeapEntry>, HeapGreater> heap_;
-  PaimonDedupMergeFunction merge_fn_;
+  std::unique_ptr<PaimonMergeFunction> merge_fn_;
   PaimonKeyComparator cmp_;
   bool inited_ = false;
   bool single_run_ = false;
