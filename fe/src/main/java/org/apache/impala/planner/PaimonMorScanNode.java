@@ -42,6 +42,7 @@ import org.apache.impala.planner.paimon.PaimonMorEligibility;
 import org.apache.impala.service.BackendConfig;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TPaimonAggColumn;
+import org.apache.impala.thrift.TPaimonSequenceGroup;
 import org.apache.impala.thrift.THdfsCompression;
 import org.apache.impala.thrift.THdfsFileSplit;
 import org.apache.impala.thrift.THdfsScanNode;
@@ -143,6 +144,17 @@ public class PaimonMorScanNode extends ScanNode {
     if (api.primaryKeys() != null) {
       for (String pk : api.primaryKeys()) materializeColumn(analyzer, pk);
     }
+    if ("partial-update".equals(mergeEngine_) && api instanceof DataTable) {
+      Map<String, String> options = api.options() == null
+          ? Collections.emptyMap() : api.options();
+      for (Map.Entry<String, java.util.List<String>> entry :
+          PaimonMorEligibility.parseSequenceGroups(options).entrySet()) {
+        for (String seq : entry.getKey().split(",")) {
+          materializeColumn(analyzer, seq.trim());
+        }
+        for (String col : entry.getValue()) materializeColumn(analyzer, col);
+      }
+    }
   }
 
   private void materializeColumn(Analyzer analyzer, String colName)
@@ -232,6 +244,22 @@ public class PaimonMorScanNode extends ScanNode {
       mor.setRemove_record_on_delete(
           PaimonMorEligibility.partialUpdateRemoveRecordOnDelete(dataTable));
       mor.setIgnore_delete(PaimonMorEligibility.ignoreDelete(dataTable));
+      Map<String, String> options = dataTable.options() == null
+          ? Collections.emptyMap() : dataTable.options();
+      for (Map.Entry<String, java.util.List<String>> entry :
+          PaimonMorEligibility.parseSequenceGroups(options).entrySet()) {
+        TPaimonSequenceGroup group = new TPaimonSequenceGroup(
+            Lists.newArrayList(), Lists.newArrayList());
+        for (String seq : entry.getKey().split(",")) {
+          group.addToSequence_columns(seq.trim());
+        }
+        for (String col : entry.getValue()) group.addToProtected_columns(col);
+        mor.addToSequence_groups(group);
+      }
+      for (String col :
+          PaimonMorEligibility.removeRecordOnSequenceGroup(dataTable)) {
+        mor.addToRemove_record_on_sequence_group(col);
+      }
     }
     msg.setPaimon_mor_scan_node(mor);
   }

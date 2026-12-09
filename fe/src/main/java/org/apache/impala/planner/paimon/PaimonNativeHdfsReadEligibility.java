@@ -233,7 +233,9 @@ public final class PaimonNativeHdfsReadEligibility {
       return ineligible(UNSUPPORTED_MERGE_ENGINE + ":"
           + detail.substring("merge-engine:".length()));
     }
-    if (detail != null && detail.startsWith("agg-")) {
+    if (detail != null && (detail.startsWith("agg-")
+        || detail.startsWith("sequence-group")
+        || detail.startsWith("partial-update-"))) {
       return ineligible(UNSUPPORTED_MERGE_ENGINE + ":" + detail);
     }
     if (detail == null && PaimonMorEligibility.EXECUTION_ENABLED) {

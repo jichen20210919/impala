@@ -516,6 +516,36 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'SCAN PAIMON MOR' not in jni_explain
     assert 'SCAN PAIMON MOR' not in native_explain
 
+  def test_forced_native_hdfs_mor_sequence_group(self, vector, unique_database):
+    """C31g: forced INT/BIGINT sequence-group keeps the newer value.
+
+    A later row with an older sequence must not cover. AUTO stays on the
+    table-state route until the sequence-group flag is enabled.
+    """
+    tbl = '%s.paimon_seq_group_mor' % unique_database
+    self.execute_query(
+        "create table %s (id int, v string, sg bigint, primary key(id)) "
+        "stored as paimon tblproperties ('bucket'='1', "
+        "'merge-engine'='partial-update', "
+        "'deletion-vectors.enabled'='false', "
+        "'fields.sg.sequence-group'='v')" % tbl)
+    self.execute_query("insert into %s values (1, 'new', 2)" % tbl)
+    self.execute_query("insert into %s values (1, 'stale', 1)" % tbl)
+    sql = 'select id, v, sg from %s order by id' % tbl
+    explain = self._explain_text(sql, 'native_hdfs')
+    assert 'SCAN PAIMON MOR' in explain
+    assert 'merge engine: partial-update' in explain
+    jni = self._query_rows(sql, 'jni')
+    hdfs = self._query_rows(sql, 'native_hdfs')
+    native = self._query_rows(sql, 'native')
+    assert jni == hdfs
+    assert jni == native
+    assert len(jni) == 1
+    assert 'new' in jni[0]
+    assert 'stale' not in jni[0]
+    auto_explain = self._explain_text(sql, 'auto')
+    assert 'SCAN PAIMON MOR' not in auto_explain
+
   def test_forced_native_hdfs_mor_dedup(self, vector):
     """C24/C26: forced NATIVE_HDFS selects direct Parquet dedup MOR."""
     sql = 'select count(*) from functional_parquet.paimon_pk_mor'
