@@ -48,13 +48,11 @@ import java.util.Collections;
 import java.util.Map;
 
 /**
- * Dedup, thin-aggregation, first-row, and thin partial-update MOR gates.
- * Sequence-group partial-update stays parked. Forced execution covers
+ * Dedup, thin-aggregation, first-row, and partial-update MOR gates,
+ * including INT/BIGINT sequence groups. Forced execution covers
  * Parquet/ORC dedup, the sum/last_non_null/last_value/primary_key matrix,
- * first-row, and thin partial-update, including deletion vectors. AUTO
- * selects aggregation, first-row, and thin partial-update through their
- * own planner flags. INT/BIGINT sequence-group is forced; AUTO waits for
- * its own flag.
+ * first-row, thin partial-update, and sequence-group, including deletion
+ * vectors. AUTO selects each of those engines through its own planner flag.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";

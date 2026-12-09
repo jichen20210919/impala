@@ -246,12 +246,11 @@ public class PaimonNativeHdfsReadEligibilityTest {
         false, false, false, "partial-update"));
     assertNull(PaimonScanPlanner.morAutoBlock(
         true, false, false, "partial-update"));
-    // C31g: forced sequence-group partial-update is eligible. AUTO blocks it.
+    // C31h: AUTO selects sequence-group partial-update.
     assertNull(PaimonScanPlanner.morAutoBlock(
         false, false, false, "partial-update", true));
-    assertEquals(PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE,
-        PaimonScanPlanner.morAutoBlock(
-            true, false, false, "partial-update", true));
+    assertNull(PaimonScanPlanner.morAutoBlock(
+        true, false, false, "partial-update", true));
   }
 
   @Test

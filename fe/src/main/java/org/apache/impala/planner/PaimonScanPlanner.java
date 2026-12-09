@@ -125,17 +125,17 @@ public class PaimonScanPlanner {
    * AUTO selects thin partial-update MOR with no sequence-group. Forced
    * NATIVE_HDFS does not consult this flag. Revert this commit to keep
    * partial-update on the table-state route while C31e remains. Sequence
-   * groups stay parked until their own flag.
+   * groups follow {@link #AUTO_SEQUENCE_GROUP_MOR}.
    */
   static final boolean AUTO_PARTIAL_UPDATE_MOR = true;
 
   /**
    * AUTO selects partial-update MOR that uses an INT/BIGINT sequence-group.
-   * Forced NATIVE_HDFS does not consult this flag. C31g keeps this false so
-   * those tables stay on the table-state route. Thin partial-update still
-   * follows {@link #AUTO_PARTIAL_UPDATE_MOR}.
+   * Forced NATIVE_HDFS does not consult this flag. Revert this commit to
+   * keep those tables on the table-state route while C31g remains. Thin
+   * partial-update still follows {@link #AUTO_PARTIAL_UPDATE_MOR}.
    */
-  static final boolean AUTO_SEQUENCE_GROUP_MOR = false;
+  static final boolean AUTO_SEQUENCE_GROUP_MOR = true;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
