@@ -392,7 +392,7 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'SCAN PAIMON' not in auto
 
   def test_forced_native_hdfs_mor_aggregation(self, vector):
-    """C31a: forced aggregation MOR matches JNI. AUTO stays table-state."""
+    """C31a/C31b: forced and AUTO aggregation MOR match JNI."""
     sql = ('select id, amount from functional_parquet.paimon_aggregation_pk '
            'order by id')
     explain = self._explain_text(sql, 'native_hdfs')
@@ -401,12 +401,14 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     jni = self._query_rows(sql, 'jni')
     hdfs = self._query_rows(sql, 'native_hdfs')
     native = self._query_rows(sql, 'native')
+    auto = self._query_rows(sql, 'auto')
     assert jni == hdfs
     assert jni == native
+    assert auto == hdfs
     assert len(hdfs) == 2
     auto_explain = self._explain_text(sql, 'auto')
-    assert 'SCAN PAIMON MOR' not in auto_explain
-    assert 'SCAN PAIMON' in auto_explain
+    assert 'SCAN PAIMON MOR' in auto_explain
+    assert 'merge engine: aggregation' in auto_explain
     jni_explain = self._explain_text(sql, 'jni')
     native_explain = self._explain_text(sql, 'native')
     assert 'SCAN PAIMON MOR' not in jni_explain
