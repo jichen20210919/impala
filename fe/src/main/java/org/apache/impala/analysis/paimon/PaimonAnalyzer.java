@@ -34,8 +34,10 @@ import org.apache.impala.catalog.paimon.PaimonImpalaTypeUtils;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
+import org.apache.impala.planner.paimon.PaimonWriteRouter;
 import org.apache.impala.thrift.TBucketType;
 import org.apache.impala.thrift.TPaimonCatalog;
+import org.apache.impala.thrift.TPaimonWriteTypeMode;
 import org.apache.impala.thrift.TShowStatsParams;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.options.OptionsUtils;
@@ -109,8 +111,11 @@ public class PaimonAnalyzer {
 
   /**
    * Check that the target of an INSERT statement is a Paimon table Impala can write.
+   * Honors {@code PAIMON_WRITE_TYPE}: NATIVE rejects tables gated to JNI; AUTO/JNI
+   * require the JNI writer gates (native-only tables are not used yet).
    */
-  public static void analyzeInsertStmt(FeTable table) throws AnalysisException {
+  public static void analyzeInsertStmt(FeTable table, Analyzer analyzer)
+      throws AnalysisException {
     Preconditions.checkState(table instanceof FePaimonTable);
     FileStoreTable fileStoreTable =
         PaimonWriteUtil.getFileStoreTable((FePaimonTable) table);
@@ -119,11 +124,22 @@ public class PaimonAnalyzer {
           "Impala does not support INSERT into Paimon table %s: not a file store table",
           table.getFullName()));
     }
-    String reason = PaimonWriteUtil.getUnsupportedWriteReason(fileStoreTable);
-    if (reason != null) {
+    TPaimonWriteTypeMode mode = analyzer.getQueryOptions().getPaimon_write_type();
+    if (mode == null) mode = TPaimonWriteTypeMode.AUTO;
+    String nativeReason = PaimonWriteRouter.nativeFallbackReason(mode, fileStoreTable);
+    if (PaimonWriteRouter.mustRejectNative(mode, nativeReason)) {
       throw new AnalysisException(String.format(
-          "Impala does not support INSERT into Paimon table %s: %s",
-          table.getFullName(), reason));
+          "Impala cannot use native INSERT into Paimon table %s: %s",
+          table.getFullName(), nativeReason));
+    }
+    // Native-eligible tables skip JNI-only gates. Otherwise require JNI writability.
+    if (nativeReason != null) {
+      String reason = PaimonWriteUtil.getUnsupportedWriteReason(fileStoreTable);
+      if (reason != null) {
+        throw new AnalysisException(String.format(
+            "Impala does not support INSERT into Paimon table %s: %s",
+            table.getFullName(), reason));
+      }
     }
   }
 

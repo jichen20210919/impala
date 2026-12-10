@@ -1,0 +1,82 @@
+====
+---- QUERY
+# TEST-ID: PINATNEG-DYNAMIC
+# PAIMON_WRITE_TYPE=NATIVE rejects WM5 dynamic-bucket (bucket=-1).
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pinatneg_dynamic (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='-1');
+INSERT INTO pinatneg_dynamic VALUES (1, 'a');
+---- CATCH
+bucket:dynamic
+====
+---- QUERY
+# TEST-ID: PINATNEG-POSTPONE
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pinatneg_postpone (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='-2');
+INSERT INTO pinatneg_postpone VALUES (1, 'a');
+---- CATCH
+bucket:postpone
+====
+---- QUERY
+# TEST-ID: PINATNEG-CHANGELOG-INPUT
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pinatneg_changelog_input (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'changelog-producer'='input');
+INSERT INTO pinatneg_changelog_input VALUES (1, 'a');
+---- CATCH
+changelog:input
+====
+---- QUERY
+# TEST-ID: PINATNEG-CROSS-PARTITION
+# Partitioned PK whose PRIMARY KEY omits the partition key → cross-partition.
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pinatneg_cross (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO pinatneg_cross PARTITION (dt) VALUES (1, 'a', '2024-01-01');
+---- CATCH
+cross-partition
+====
+---- QUERY
+# TEST-ID: PINATNEG-METASTORE-PART
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pinatneg_ms (
+  id INT
+)
+PARTITIONED BY (p STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('metastore.partitioned-table'='true');
+INSERT INTO pinatneg_ms PARTITION (p) VALUES (1, 'x');
+---- CATCH
+metastore-partitioned
+====
+---- QUERY
+# TEST-ID: PINATNEG-RESET-AUTO
+SET PAIMON_WRITE_TYPE=AUTO;
+SELECT 1;
+---- RESULTS
+1
+---- TYPES
+TINYINT
+====

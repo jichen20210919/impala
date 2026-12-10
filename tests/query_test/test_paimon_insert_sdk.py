@@ -137,3 +137,45 @@ class TestPaimonInsertSdkVerify(ImpalaTestSuite):
         'id=10|name=x|dt=p1',
         'id=2|name=b|dt=p2',
     ], rows
+
+  def test_paimon_insert_sdk_native_dv(self, unique_database):
+    """PISDK-NATIVE-DV: NATIVE DV upsert merges for the SDK reader."""
+    tbl = '%s.sdk_native_dv' % unique_database
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self.client.execute(
+          "CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) "
+          "STORED AS PAIMON TBLPROPERTIES ("
+          "'bucket'='2', 'deletion-vectors.enabled'='true')" % tbl)
+      self.client.execute(
+          "INSERT INTO %s VALUES (1, 'a'), (2, 'b')" % tbl)
+      self.client.execute(
+          "INSERT INTO %s VALUES (1, 'a2')" % tbl)
+      location = self._get_table_location(tbl)
+      rows = self._sdk_rows(location)
+      assert rows == [
+          'id=1|name=a2',
+          'id=2|name=b',
+      ], rows
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_paimon_insert_sdk_native_file_index(self, unique_database):
+    """PISDK-NATIVE-FILE-INDEX: NATIVE bloom-index append readable by SDK."""
+    tbl = '%s.sdk_native_bloom' % unique_database
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self.client.execute(
+          "CREATE TABLE %s (id INT, name STRING) STORED AS PAIMON "
+          "TBLPROPERTIES ('file-index.bloom-filter.columns'='id')" % tbl)
+      self.client.execute(
+          "INSERT INTO %s VALUES (1, 'a'), (2, 'b'), (3, NULL)" % tbl)
+      location = self._get_table_location(tbl)
+      rows = self._sdk_rows(location)
+      assert rows == [
+          'id=1|name=a',
+          'id=2|name=b',
+          'id=3|name=NULL',
+      ], rows
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')

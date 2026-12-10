@@ -17,16 +17,21 @@
   under the License.
 -->
 
-# Paimon INSERT coverage (Impala JNI writer + SDK 2.1.0)
+# Paimon INSERT coverage (Impala JNI + native routing)
 
-Branch baseline: JNI BatchTableWrite path only (no `PAIMON_WRITE_TYPE` / native
-writer routing on this suite).
+Baseline: `PAIMON_WRITE_TYPE` AUTO/NATIVE routes eligible tables to paimon-cpp
+`FileStoreWrite` (WM1 append + WM2 PK fixed-bucket, including DV/lookup with
+`write-only=false`); otherwise JNI `BatchTableWrite`. Catalog commit stays on
+catalogd Java (`TableCommitImpl`) with out-of-band `commit_message_version`
+(Impala-WR2 adaptation of Operation Routing v2.1 WR2). Golden native-write →
+Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 
 ## Support / assumptions matrix
 
 | Capability | Class | Impala evidence | Paimon 2.1.0 note | Expected semantics |
 |---|---|---|---|---|
-| Append-only INSERT/OVERWRITE | SUPPORTED | `PaimonWriteUtil`, `paimon-insert.test` | `BatchTableWrite` | Append preserves rows; unpartitioned OVERWRITE replaces/truncates |
+| Append-only INSERT/OVERWRITE | SUPPORTED | `PaimonWriteUtil`, `paimon-insert.test` | `BatchTableWrite` / native WM1 | Append preserves rows; unpartitioned OVERWRITE replaces/truncates |
+| Native writer / AUTO routing | SUPPORTED* | `PaimonWriteRouter`, `PAIMON_WRITE_TYPE` | WM1/WM2/WM8/WM9 AUTO→native; WM5/6/21→JNI | *Impala-WR2: native writers + Java catalogd commit |
 | PK table (default merge / deduplicate) | SUPPORTED | QueryTest PK cases; jar coverage in `PaimonRuntimeJarCoverageTest` | PK commit merges by key | Final rows are merged, not raw insert counts |
 | Static / dynamic / mixed partitions | SUPPORTED | Analyzer + `Frontend.getPaimonStaticOverwritePartition` + QueryTest | Partition paths in FileStore | Mixed ⇒ dynamic overwrite path |
 | OVERWRITE empty unpartitioned / static partition | SUPPORTED | `PaimonCatalogOpExecutor.commitInsert` + QueryTest | `withOverwrite` | Clears target scope even with 0 commit messages |
@@ -41,9 +46,10 @@ writer routing on this suite).
 | changelog-producer=full-compaction | SUPPORTED* | `PI-CHANGELOG-FULL-COMPACTION*` | Writable; compact changelog not observed on Impala INSERT | *Merged rows + options ok; changelog gen gap |
 | KEY_DYNAMIC / POSTPONE / changelog=INPUT | UNSUPPORTED | Explicit analysis gates; `PIN-*` | Modes exist in SDK | Stable `AnalysisException` |
 | Complex types (ARRAY/MAP/STRUCT) | UNSUPPORTED | Converter allowlist only scalars; `PIN-COMPLEX-*` | SDK can store complex | Expected-error at CREATE |
-| Native writer / AUTO routing | UNSUPPORTED on this branch | JNI-only commit | N/A | Out of suite until native/AUTO commit |
 | Concurrent writers / commit conflicts | SUPPORTED* | `test_paimon_insert_concurrent` (PIC-*) | Commit/snapshot races without Impala-side retry | *Append/PK retry conflict+FNFE; same-target OW allows conflict losers |
-| Partial-update merge engine | UNKNOWN (gap) | Not probed as a dedicated WRITE mode in this suite | Exists in 2.1.0 | Future experiment; do not invent expectations |
+| Partial-update merge engine | SUPPORTED | `PINAT-MERGE-PARTIAL` under NATIVE | Null fields do not clobber existing values | Updated row merges non-null columns |
+| File-index bloom / bitmap write | SUPPORTED | `PINAT-FILE-INDEX-*`, `PIP-FILE-INDEX`, `PISDK-NATIVE-FILE-INDEX` | WM11 options → `.parquet.index` / `file_indexes` | Native writer emits index sidecars |
+| first-row merge engine | UNKNOWN (gap) | CREATE needs `deletion-vectors.enabled=false`; INSERT succeeds but rows not visible | Exists in 2.1.0 | Follow-up once first-row visibility is understood |
 | Permission / ACL failures | UNKNOWN (gap) | Env may lack ACLs | N/A | Future env-specific coverage |
 
 ## Requirements → tests traceability
@@ -79,7 +85,37 @@ writer routing on this suite).
 | PIN-PART-ON-UNPART / PIN-MISSING-PARTITION-CLAUSE | Partition clause validation; follow-up SELECT proves unchanged |
 | PIN-NO-SUCH-* / PIN-COL-COUNT-MISMATCH / PIN-UNKNOWN-COLUMN | Analysis failures; unchanged data after column fails |
 | PIN-CHANGELOG-INPUT / PIN-POSTPONE-BUCKET / PIN-KEY-DYNAMIC | Unsupported write modes |
+| PIN-NATIVE-DYNAMIC | `PAIMON_WRITE_TYPE=NATIVE` rejects WM5 dynamic-bucket |
 | PIN-DELETE-UNSUPPORTED / PIN-MERGE-UNSUPPORTED | DML not yet supported |
+
+### Native-forced QueryTest (`paimon-insert-native.test` → `test_paimon_insert_native`)
+
+| ID | Requirement |
+|---|---|
+| PINAT-AO-EMPTY-FIRST-WRITE / PINAT-AO-SELECT / PINAT-OW-UNPART | NATIVE append + empty-table snapshot mkdir + overwrite |
+| PINAT-HASH-FIXED-APPEND / PINAT-MOD-BUCKET | Fixed-bucket / mod-bucket append under NATIVE |
+| PINAT-PART-* / PINAT-OW-STATIC / PINAT-OW-DYNAMIC | Partitioned INSERT / OVERWRITE under NATIVE |
+| PINAT-PK-UPSERT / PINAT-OW-PK-WHOLE | PK upsert + whole-table OW under NATIVE (`PaimonWriteTime`) |
+| PINAT-MERGE-AGG / PINAT-MERGE-PARTIAL | Aggregation + partial-update merge engines |
+| PINAT-DV-WRITE* / PINAT-DV-OW | DV upsert; empty-table OVERWRITE under NATIVE |
+| PINAT-CHANGELOG-LOOKUP* / PINAT-CHANGELOG-NONE* / PINAT-CHANGELOG-FULL-COMPACTION* | Changelog producers under NATIVE |
+| PINAT-FILE-INDEX-BLOOM* / PINAT-FILE-INDEX-BITMAP* | Bloom + bitmap file-index write + `file_indexes` meta |
+| PINAT-FORMAT-ORC / PINAT-TYPE-SCALARS | ORC format + scalar type subset under NATIVE |
+| PINAT-RESET-AUTO | Restore `PAIMON_WRITE_TYPE=AUTO` after suite |
+
+### Native-forced negatives (`paimon-insert-native-negative.test` → `test_paimon_insert_native_negative`)
+
+| ID | Requirement |
+|---|---|
+| PINATNEG-DYNAMIC | NATIVE → `bucket:dynamic` |
+| PINATNEG-POSTPONE | NATIVE → `bucket:postpone` |
+| PINATNEG-CHANGELOG-INPUT | NATIVE → `changelog:input` |
+| PINATNEG-CROSS-PARTITION | NATIVE → `cross-partition` |
+| PINATNEG-METASTORE-PART | NATIVE → `metastore-partitioned` |
+| PINATNEG-RESET-AUTO | Restore AUTO after rejects |
+
+Notes: TIME / unsupported `file.format` cannot be CREATEd via Impala DDL (parse /
+`Unsupported fileformat`); covered by `PaimonWriteRouterTest` unit gates instead.
 
 ### PlannerTest (`PlannerTest/paimon-insert.test` → `PlannerTest#testPaimonInsert`)
 
@@ -90,6 +126,10 @@ writer routing on this suite).
 | PIP-DV-SINGLE-WRITER | UNPARTITIONED exchange (single writer / merge fragment) |
 | PIP-CHANGELOG-LOOKUP-SINGLE-WRITER | lookup producer → UNPARTITIONED single writer |
 | PIP-COLUMN-LIST | Explicit column-list insert plan |
+| PIP-WRITE-TYPE-JNI | `PAIMON_WRITE_TYPE=JNI` forces jni write-type |
+| PIP-WRITE-TYPE-NATIVE | `PAIMON_WRITE_TYPE=NATIVE` keeps write-type=native |
+| PIP-FILE-INDEX | NATIVE plan for `qm_15_file_index` |
+| PIP-DV-NATIVE | DV single-writer plan under explicit NATIVE |
 
 ### SDK 2.1.0 verification (`test_paimon_insert_sdk.py`)
 
@@ -99,6 +139,8 @@ writer routing on this suite).
 | PISDK-PK | Impala PK upsert → SDK read shows merged keys |
 | PISDK-CHANGELOG-LOOKUP | lookup producer upsert → SDK merged rows |
 | PISDK-OW-STATIC | Static partition overwrite; untouched partition still present |
+| PISDK-NATIVE-DV | NATIVE DV upsert → SDK merged rows |
+| PISDK-NATIVE-FILE-INDEX | NATIVE bloom-index append → SDK rows |
 
 Helper: `fe/src/test/java/org/apache/impala/util/paimon/PaimonSdkTableReaderMain.java`
 (bundled Impala `IMPALA_PAIMON_VERSION=2.1.0` jars only).
@@ -122,8 +164,11 @@ Final-state-only asserts after all writers finish.
 | Impala automatic commit-conflict retry | PIC harness retries commit/FNFE races; production path has no retry loop | Optional catalogd/commit retry policy |
 | full-compaction changelog emission on INSERT | Writable with `write-only=false`, but Impala commits stay APPEND without changelog manifests | Dedicated compact/procedure path or writer compact trigger |
 | Stale docs claim “Impala doesn't write changelog files” | Disproved for `changelog-producer=lookup` by `PI-CHANGELOG-LOOKUP*` | Update `docs/topics/impala_paimon.xml` incremental section |
-| Partial-update / first-row merge engines beyond aggregation | Not classified as SUPPORTED after a dedicated probe in this change | One-shot CREATE+INSERT experiment; then SUPPORTED test or UNSUPPORTED CATCH |
-| Native writer / `PAIMON_WRITE_TYPE=AUTO` | Out of scope on JNI-only branch | Land with native/AUTO commit + separate planner/routing tests |
+| first-row merge engine visibility | CREATE+INSERT under NATIVE/JNI with DV=false yields 0 readable rows | Diagnose first-row commit/read path; then PINAT-MERGE-FIRST-ROW |
+| NATIVE DV OVERWRITE after existing rows | File deletion conflicts on commit after a prior INSERT | Fix native/DV overwrite conflict handling; then strengthen PINAT-DV-OW |
+| TIME / exotic format NATIVE rejects via DDL | Impala CREATE rejects TIME and non-parquet/orc formats before router | Keep `PaimonWriteRouterTest` unit coverage |
+| Experimental WM13/WM14 AUTO cells | Explicitly gated out of AUTO (WR7) | Keep REJECT/JNI until experimental policy flips |
+| Full WR2 native catalogd committer | Impala keeps Java `TableCommitImpl` + versioned CommitMessage wire | Optional future if Java deserialize proves brittle |
 | ACL / permission-denied writes | Minicluster often lacks restrictive ACLs | Env-gated custom_cluster or Ranger cases |
 | Manifest / file-count / snapshot-id assertions | Brittle across writer versions | Prefer logical SELECT + SDK row checks |
 | TIMESTAMP_LTZ write path | Writable status depends on converter allowlist; not asserted as positive here | Add PI/PIN once creatable/writable behavior is frozen |
@@ -143,7 +188,7 @@ export IMPALA_HOME=$(git rev-parse --show-toplevel) && cd "${IMPALA_HOME}" \
 
 N=${NUM_CONCURRENT_TESTS:-$(( $(nproc) / 2 ))}
 ${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon.py \
-  -k "test_paimon_insert or test_paimon_insert_negative" \
+  -k "test_paimon_insert or test_paimon_insert_negative or insert_native" \
   -m "not execute_serially" -n $N
 ${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_sdk.py \
   -k "test_paimon_insert_sdk" \
@@ -152,6 +197,6 @@ ${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_concurrent
   -m "execute_serially"
 
 cd "${IMPALA_HOME}/fe"
-mvn test -Dtest="PlannerTest#testPaimonInsert"
+mvn test -Dtest="PaimonWriteRouterTest,PlannerTest#testPaimonInsert"
 cd "${IMPALA_HOME}"
 ```

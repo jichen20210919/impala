@@ -641,7 +641,7 @@ public class InsertStmt extends DmlStatementBase {
     }
 
     if (table_ instanceof FePaimonTable) {
-      PaimonAnalyzer.analyzeInsertStmt(table_);
+      PaimonAnalyzer.analyzeInsertStmt(table_, analyzer);
       setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
     }
   }

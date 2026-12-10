@@ -4,14 +4,14 @@ insert into functional_parquet.paimon_non_partitioned
 select * from functional_parquet.paimon_non_partitioned
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
-|  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
 00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
    scan type: native
    row-size=24B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
-|  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
 00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
    scan type: native
@@ -22,14 +22,14 @@ insert overwrite functional_parquet.paimon_partitioned partition (userid=1)
 select movieid, rating, `timestamp` from functional_parquet.paimon_non_partitioned
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(1)]
-|  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
 00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
    scan type: native
    row-size=20B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(1)]
-|  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
 00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
    scan type: native
@@ -42,7 +42,7 @@ select movieid, rating, `timestamp`, userid
 from functional_parquet.paimon_non_partitioned
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITION-KEYS=(userid)]
-|  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
 01:SORT
 |  order by: userid ASC NULLS LAST
@@ -53,7 +53,7 @@ WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITI
    row-size=24B cardinality=452
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=false, PARTITION-KEYS=(userid)]
-|  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
 |
 01:SORT
 |  order by: userid ASC NULLS LAST
@@ -69,7 +69,7 @@ insert into functional_parquet.paimon_pk_mor partition (part)
 select id, name, amount, part from functional_parquet.paimon_pk_mor
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, PARTITION-KEYS=(part)]
-|  write-type=jni bucket-mode=HASH_FIXED write-only=true
+|  write-type=native bucket-mode=HASH_FIXED write-only=true
 |
 01:SORT
 |  order by: part ASC NULLS LAST
@@ -80,7 +80,7 @@ WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, PARTITION-KE
    row-size=40B cardinality=9
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, PARTITION-KEYS=(part)]
-|  write-type=jni bucket-mode=HASH_FIXED write-only=true
+|  write-type=native bucket-mode=HASH_FIXED write-only=true
 |
 02:SORT
 |  order by: part ASC NULLS LAST
@@ -98,14 +98,14 @@ insert into functional_parquet.paimon_pk_dv
 select id, name, amount from functional_parquet.paimon_pk_dv
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_dv, OVERWRITE=false]
-|  write-type=jni bucket-mode=HASH_FIXED write-only=false
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
 |
 00:SCAN PAIMON [functional_parquet.paimon_pk_dv]
    scan type: native
    row-size=36B cardinality=4
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_dv, OVERWRITE=false]
-|  write-type=jni bucket-mode=HASH_FIXED write-only=false
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
 |
 01:EXCHANGE [UNPARTITIONED]
 |
@@ -119,14 +119,14 @@ insert into functional_parquet.paimon_pk_changelog
 select id, name, amount from functional_parquet.paimon_pk_changelog
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_changelog, OVERWRITE=false]
-|  write-type=jni bucket-mode=HASH_FIXED write-only=false
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
 |
 00:SCAN PAIMON [functional_parquet.paimon_pk_changelog]
    scan type: native
    row-size=36B cardinality=6
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_changelog, OVERWRITE=false]
-|  write-type=jni bucket-mode=HASH_FIXED write-only=false
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
 |
 01:EXCHANGE [UNPARTITIONED]
 |
@@ -141,6 +141,27 @@ select userid, movieid, rating, `timestamp`
 from functional_parquet.paimon_non_partitioned
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=24B cardinality=452
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=24B cardinality=452
+====
+# TEST-ID: PIP-WRITE-TYPE-JNI
+# PAIMON_WRITE_TYPE=JNI forces the JNI writer even for native-eligible tables.
+insert into functional_parquet.paimon_non_partitioned
+select * from functional_parquet.paimon_non_partitioned
+---- QUERYOPTIONS
+PAIMON_WRITE_TYPE=JNI
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 |  write-type=jni bucket-mode=BUCKET_UNAWARE write-only=true
 |
 00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
@@ -153,4 +174,69 @@ WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
 00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
    scan type: native
    row-size=24B cardinality=452
+====
+# TEST-ID: PIP-WRITE-TYPE-NATIVE
+# PAIMON_WRITE_TYPE=NATIVE keeps the native writer on an eligible table.
+insert into functional_parquet.paimon_non_partitioned
+select * from functional_parquet.paimon_non_partitioned
+---- QUERYOPTIONS
+PAIMON_WRITE_TYPE=NATIVE
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=24B cardinality=452
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.paimon_non_partitioned]
+   scan type: native
+   row-size=24B cardinality=452
+====
+# TEST-ID: PIP-FILE-INDEX
+# File-index append tables stay on the native writer (WM11 options passthrough).
+insert into functional_parquet.qm_15_file_index
+select * from functional_parquet.qm_15_file_index
+---- QUERYOPTIONS
+PAIMON_WRITE_TYPE=NATIVE
+---- PLAN
+WRITE TO PAIMON [functional_parquet.qm_15_file_index, OVERWRITE=false]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.qm_15_file_index]
+   scan type: native
+   row-size=28B cardinality=100
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.qm_15_file_index, OVERWRITE=false]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN PAIMON [functional_parquet.qm_15_file_index]
+   scan type: native
+   row-size=28B cardinality=100
+====
+# TEST-ID: PIP-DV-NATIVE
+# DV single-writer plan under an explicit NATIVE override.
+insert into functional_parquet.paimon_pk_dv
+select id, name, amount from functional_parquet.paimon_pk_dv
+---- QUERYOPTIONS
+PAIMON_WRITE_TYPE=NATIVE
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_dv, OVERWRITE=false]
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
+|
+00:SCAN PAIMON [functional_parquet.paimon_pk_dv]
+   scan type: native
+   row-size=36B cardinality=4
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_dv, OVERWRITE=false]
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
+|
+01:EXCHANGE [UNPARTITIONED]
+|
+00:SCAN PAIMON [functional_parquet.paimon_pk_dv]
+   scan type: native
+   row-size=36B cardinality=4
 ====
