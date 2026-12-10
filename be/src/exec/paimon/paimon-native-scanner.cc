@@ -49,9 +49,10 @@
 #include "util/metrics.h"
 #include "util/runtime-profile-counters.h"
 
-DEFINE_bool(paimon_native_scan_prefetch, false,
-    "If true, native Paimon scans prefetch batches from data files on background "
-    "threads. The number of threads per scan node is set by "
+DEFINE_bool(paimon_native_scan_prefetch, true,
+    "If true (the default), native Paimon scans prefetch batches from data files on "
+    "background threads. Prefetch stays off when the FE pushed a LIMIT or TopN. "
+    "The number of threads per scan node is set by "
     "--paimon_native_scan_prefetch_parallelism.");
 DEFINE_int32(paimon_native_scan_prefetch_parallelism, 3,
     "Maximum number of data files that a native Paimon scan node prefetches in "
