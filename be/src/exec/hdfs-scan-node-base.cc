@@ -1368,6 +1368,16 @@ const HdfsFileDesc* ScanRangeSharedState::GetFileDesc(
   return file_descs_[file_desc_map_key];
 }
 
+HdfsFileDesc* ScanRangeSharedState::GetOrAddFileDesc(
+    int64_t partition_id, HdfsFileDesc* desc) {
+  DCHECK(desc != nullptr);
+  auto file_desc_map_key = make_pair(partition_id, desc->filename);
+  auto it = file_descs_.find(file_desc_map_key);
+  if (it != file_descs_.end()) return it->second;
+  file_descs_[file_desc_map_key] = desc;
+  return desc;
+}
+
 void ScanRangeSharedState::SetFileMetadata(
     int64_t partition_id, const string& filename, void* metadata) {
   unique_lock<mutex> l(metadata_lock_);

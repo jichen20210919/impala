@@ -157,6 +157,12 @@ class ScanRangeSharedState {
   /// there is always file descriptor returned.
   const HdfsFileDesc* GetFileDesc(int64_t partition_id, const std::string& filename);
 
+  /// Inserts 'desc' unless this partition and filename were already registered.
+  /// Returns the descriptor to use. MOR run readers add files that are not the
+  /// scheduling anchor. 'desc' must be pool-allocated; a duplicate is left in
+  /// the pool.
+  HdfsFileDesc* GetOrAddFileDesc(int64_t partition_id, HdfsFileDesc* desc);
+
   /// Sets the scanner specific metadata for 'partition_id' and 'filename'.
   /// Scanners can use this to store file header information. Thread safe.
   void SetFileMetadata(

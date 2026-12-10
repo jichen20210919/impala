@@ -67,6 +67,9 @@ enum TPlanNodeType {
   // Single-child filter over an HDFS scan. Drops rows present in a Paimon
   // deletion vector carried on the child's file metadata.
   PAIMON_DELETE_NODE = 28
+  // Direct NATIVE_HDFS merge-on-read. Not a fifth scan type: forced
+  // NATIVE_HDFS selects this node for an eligible dedup merge.
+  PAIMON_MOR_SCAN_NODE = 29
 }
 
 // phases of an execution node
@@ -531,6 +534,14 @@ struct TPaimonDeleteNode {
   1: optional bool clear_file_path_slot
 }
 
+// Direct NATIVE_HDFS dedup merge. Each binary is one FbPaimonMergeSplit.
+// Scheduling ranges stay ordinary file splits; these bytes are not stored in
+// TScanRange.file_metadata (that buffer is FbSplitFileMetadata).
+struct TPaimonMorScanNode {
+  1: required list<binary> merge_splits
+  2: optional list<string> primary_keys
+}
+
 struct TIcebergDeleteNode {
   // equi-join predicates
   1: required list<TEqJoinCondition> eq_join_conjuncts
@@ -949,6 +960,7 @@ struct TPlanNode {
   36: optional TCTEProducer cte_producer
   37: optional TCTEConsumer cte_consumer
   38: optional TPaimonDeleteNode paimon_delete_node
+  39: optional TPaimonMorScanNode paimon_mor_scan_node
 }
 
 // A flattened representation of a tree of PlanNodes, obtained by depth-first
