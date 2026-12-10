@@ -25,7 +25,9 @@ import org.apache.impala.catalog.FeHBaseTable;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.Pair;
+import org.apache.impala.planner.paimon.PaimonTableSink;
 import org.apache.impala.thrift.TSinkAction;
 import org.apache.impala.thrift.TSortingOrder;
 import org.apache.impala.util.ExprUtil;
@@ -129,6 +131,12 @@ public abstract class TableSink extends DataSink {
     Preconditions.checkNotNull(partitionKeyExprs);
     Preconditions.checkNotNull(referencedColumns);
     Preconditions.checkNotNull(sortProperties.first);
+    if (table instanceof FePaimonTable) {
+      // Paimon only supports inserts.
+      Preconditions.checkState(sinkAction == Op.INSERT);
+      return new PaimonTableSink(
+          table, partitionKeyExprs, outputExprs, overwrite, inputIsClustered);
+    }
     if (table instanceof FeIcebergTable) {
       if (sinkAction == Op.INSERT) {
         return new HdfsTableSink(table, partitionKeyExprs,outputExprs, overwrite,

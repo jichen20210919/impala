@@ -27,6 +27,7 @@ include "Results.thrift"
 include "RuntimeProfile.thrift"
 include "hive_metastore.thrift"
 include "SqlConstraints.thrift"
+include "PaimonObjects.thrift"
 
 // CatalogServer service API and related structs.
 
@@ -313,6 +314,9 @@ struct TUpdateCatalogRequest {
 
   // Passes the debug actions to catalogd if the query option is set.
   11: optional string debug_action
+
+  // Descriptor object about the Paimon operation.
+  12: optional PaimonObjects.TPaimonOperationParam paimon_operation
 }
 
 // Response from a TUpdateCatalogRequest

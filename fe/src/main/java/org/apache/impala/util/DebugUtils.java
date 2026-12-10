@@ -70,6 +70,9 @@ public class DebugUtils {
   // debug action label for Paimon create table.
   public static final String PAIMON_CREATE = "catalogd_paimon_create";
 
+  // debug action label for Paimon INSERT commit.
+  public static final String PAIMON_COMMIT = "catalogd_paimon_commit";
+
   // debug action label for throwing an exception during loadFileMetadataForPartitions.
   public static final String LOAD_FILE_METADATA_THROW_EXCEPTION =
       "catalogd_load_file_metadata_throw_exception";

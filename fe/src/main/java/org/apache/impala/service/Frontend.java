@@ -46,6 +46,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -98,6 +99,7 @@ import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.ParsedStatement;
 import org.apache.impala.analysis.Parser;
+import org.apache.impala.analysis.PartitionKeyValue;
 import org.apache.impala.analysis.QueryStmt;
 import org.apache.impala.analysis.ResetMetadataStmt;
 import org.apache.impala.analysis.ShowCurrentGroupsStmt;
@@ -160,6 +162,7 @@ import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
 import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.UnsupportedFeatureException;
 import org.apache.impala.common.UserCancelledException;
@@ -225,6 +228,8 @@ import org.apache.impala.thrift.TIcebergDdlExecRequest;
 import org.apache.impala.thrift.TIcebergDmlFinalizeParams;
 import org.apache.impala.thrift.TIcebergDmlFinalizeRequest;
 import org.apache.impala.thrift.TIcebergOperation;
+import org.apache.impala.thrift.TPaimonDmlFinalizeParams;
+import org.apache.impala.thrift.TPaimonOperation;
 import org.apache.impala.thrift.TIcebergOptimizationMode;
 import org.apache.impala.thrift.TIcebergOptimizeParams;
 import org.apache.impala.thrift.TImpalaQueryOptions;
@@ -271,6 +276,7 @@ import org.apache.impala.util.TResultRowBuilder;
 import org.apache.impala.util.TSessionStateUtil;
 import static org.apache.impala.yarn.server.resourcemanager.scheduler.fair.
     AllocationFileLoaderService.ROOT_POOL_NAME;
+import org.apache.paimon.table.FileStoreTable;
 import org.apache.kudu.client.KuduClient;
 import org.apache.kudu.client.KuduException;
 import org.apache.kudu.client.KuduTransaction;
@@ -3571,8 +3577,67 @@ public class Frontend {
   private static void addFinalizationParamsForInsert(
       TQueryCtx queryCtx, TQueryExecRequest queryExecRequest, InsertStmt insertStmt) {
     FeTable targetTable = insertStmt.getTargetTable();
+    if (targetTable instanceof FePaimonTable) {
+      addFinalizationParamsForPaimonInsert(queryCtx, queryExecRequest, insertStmt);
+      return;
+    }
     addFinalizationParamsForInsert(queryCtx, queryExecRequest,
         targetTable, insertStmt.getWriteId(), insertStmt.isOverwrite());
+  }
+
+  /**
+   * Add the finalize params for an INSERT into a Paimon table. The data files are
+   * committed by catalogd from the Paimon commit messages of the table sinks.
+   */
+  private static void addFinalizationParamsForPaimonInsert(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, InsertStmt insertStmt) {
+    FePaimonTable table = (FePaimonTable) insertStmt.getTargetTable();
+    FileStoreTable paimonTable = PaimonWriteUtil.getFileStoreTable(table);
+    Preconditions.checkNotNull(paimonTable);
+    TFinalizeParams finalizeParams = new TFinalizeParams();
+    finalizeParams.setIs_overwrite(insertStmt.isOverwrite());
+    finalizeParams.setHdfs_base_dir(paimonTable.location().toString());
+    finalizeParams.setTable_name(table.getTableName().getTbl());
+    finalizeParams.setTable_id(DescriptorTable.TABLE_SINK_ID);
+    String db = table.getTableName().getDb();
+    finalizeParams.setTable_db(db == null ? queryCtx.session.database : db);
+
+    TPaimonDmlFinalizeParams paimonParams = new TPaimonDmlFinalizeParams();
+    paimonParams.setOperation(TPaimonOperation.INSERT);
+    paimonParams.setCommit_user(PrintId(queryCtx.getQuery_id()));
+    if (insertStmt.isOverwrite()) {
+      Map<String, String> staticPartition =
+          getPaimonStaticOverwritePartition(insertStmt, paimonTable);
+      if (staticPartition != null) {
+        paimonParams.setStatic_overwrite_partition(staticPartition);
+      }
+    }
+    finalizeParams.setPaimon_params(paimonParams);
+    queryExecRequest.setFinalize_params(finalizeParams);
+  }
+
+  /**
+   * Returns the partition replaced by an INSERT OVERWRITE into a Paimon table: an
+   * empty map for an unpartitioned table, the partition spec if all partition keys are
+   * static, or null for a dynamic partition overwrite, which only replaces the
+   * partitions that receive data.
+   */
+  private static Map<String, String> getPaimonStaticOverwritePartition(
+      InsertStmt insertStmt, FileStoreTable paimonTable) {
+    if (paimonTable.partitionKeys().isEmpty()) return new HashMap<>();
+    if (!insertStmt.isStaticPartitionTarget()) return null;
+    String defaultName = paimonTable.coreOptions().partitionDefaultName();
+    Map<String, String> result = new HashMap<>();
+    for (PartitionKeyValue pkv : insertStmt.getPartitionKeyValues()) {
+      String key = null;
+      for (String partitionKey : paimonTable.partitionKeys()) {
+        if (partitionKey.equalsIgnoreCase(pkv.getColName())) key = partitionKey;
+      }
+      Preconditions.checkNotNull(key);
+      result.put(key, PartitionKeyValue.getPartitionKeyValueString(
+          pkv.getLiteralValue(), defaultName));
+    }
+    return result;
   }
 
   /**

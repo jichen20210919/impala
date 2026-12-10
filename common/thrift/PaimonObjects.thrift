@@ -258,3 +258,72 @@ struct TPaimonSplit {
   // when the range has a single file. Unset for multi-file or non-DataSplit ranges.
   7: optional string input_file_name
 }
+
+// Which backend writer implementation the planner selected for INSERT.
+enum TPaimonWriteType {
+  PAIMON_WRITE_JNI = 0
+  // Reserved for a follow-up commit that adds the native writer + AUTO routing.
+  PAIMON_WRITE_NATIVE = 1
+}
+
+// Parameters of the Paimon table sink used by INSERT (JNI in this commit).
+struct TPaimonTableSink {
+  // Root location of the Paimon table.
+  1: required string table_location
+  // Options passed to the writer (Java table.copy() / later paimon-cpp).
+  2: required map<string, string> write_options
+  // Names of the Paimon fields, in Paimon schema order.
+  3: required list<string> field_names
+  // For each Paimon field (in schema order), the index of the sink output expr
+  // producing its value.
+  4: required list<i32> field_to_output_expr
+  // Names of the partition keys, in Paimon partition key order. The output exprs of
+  // the partition keys are always placed after the non-partition fields.
+  5: required list<string> partition_keys
+  // Paimon 'bucket' option. -1 means unaware bucket.
+  6: required i32 num_buckets
+  // Positions (in Paimon schema order) of the bucket key fields. Set only when
+  // num_buckets > 0. Used by the native writer only.
+  7: optional list<i32> bucket_key_field_pos
+  // Whether the table has a primary key.
+  8: required bool is_pk_table
+  // Value of the 'partition.default-name' option, used for NULL partition values.
+  9: required string partition_default_name
+  // For each Paimon field (in schema order), the precision of a TIMESTAMP or
+  // TIMESTAMP_LTZ field, or -1 for other types.
+  10: required list<i32> field_timestamp_precision
+  // For each Paimon field (in schema order), whether it is a TIMESTAMP_LTZ field.
+  11: required list<bool> field_is_timestamp_ltz
+  // Selected writer implementation. This commit always sets PAIMON_WRITE_JNI.
+  12: required TPaimonWriteType write_type = TPaimonWriteType.PAIMON_WRITE_JNI
+  // Java-serialized Paimon Table. Required when write_type is PAIMON_WRITE_JNI.
+  13: optional binary jni_tbl_obj
+}
+
+enum TPaimonOperation {
+  INSERT = 0
+}
+
+// Paimon-specific part of TFinalizeParams.
+struct TPaimonDmlFinalizeParams {
+  1: required TPaimonOperation operation
+  // Commit user shared by all writers of the statement.
+  2: required string commit_user
+  // Set for INSERT OVERWRITE that targets a fully static partition or an
+  // unpartitioned table. Empty map means the whole table. Not set means dynamic
+  // partition overwrite (only partitions receiving data are replaced).
+  3: optional map<string, string> static_overwrite_partition
+}
+
+// Paimon operation sent to catalogd for committing the DML.
+struct TPaimonOperationParam {
+  1: required TPaimonOperation operation
+  2: required string commit_user
+  3: required bool is_overwrite
+  // See TPaimonDmlFinalizeParams.static_overwrite_partition.
+  4: optional map<string, string> static_overwrite_partition
+  // Serialization version of 'commit_messages'.
+  5: required i32 commit_message_version
+  // Commit messages produced by the JNI writer's CommitMessageSerializer.
+  6: required list<binary> commit_messages
+}

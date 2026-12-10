@@ -1,0 +1,168 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package org.apache.impala.catalog.paimon;
+
+import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableSet;
+
+import org.apache.paimon.CoreOptions;
+import org.apache.paimon.CoreOptions.ChangelogProducer;
+import org.apache.paimon.table.BucketMode;
+import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.table.Table;
+import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.DataType;
+import org.apache.paimon.types.DataTypeRoot;
+import org.apache.paimon.types.LocalZonedTimestampType;
+import org.apache.paimon.types.TimestampType;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Helpers describing how Impala writes into a Paimon table with the JNI table sink.
+ * Native (paimon-cpp) writer gates will be added in a follow-up commit.
+ */
+public class PaimonWriteUtil {
+  // Column types the Impala Arrow row-batch converter can produce for the JNI writer.
+  private static final Set<DataTypeRoot> CONVERTER_COLUMN_TYPES = ImmutableSet.of(
+      DataTypeRoot.BOOLEAN, DataTypeRoot.TINYINT, DataTypeRoot.SMALLINT,
+      DataTypeRoot.INTEGER, DataTypeRoot.BIGINT, DataTypeRoot.FLOAT,
+      DataTypeRoot.DOUBLE, DataTypeRoot.DECIMAL, DataTypeRoot.CHAR,
+      DataTypeRoot.VARCHAR, DataTypeRoot.BINARY, DataTypeRoot.VARBINARY,
+      DataTypeRoot.DATE, DataTypeRoot.TIMESTAMP_WITHOUT_TIME_ZONE,
+      DataTypeRoot.TIMESTAMP_WITH_LOCAL_TIME_ZONE);
+
+  // Timestamp precisions supported by the converter.
+  private static final Set<Integer> SUPPORTED_TIMESTAMP_PRECISIONS =
+      ImmutableSet.of(0, 3, 6, 9);
+
+  /**
+   * Returns the FileStoreTable behind 'table', or null if 'table' is not a
+   * FileStoreTable.
+   */
+  public static FileStoreTable getFileStoreTable(FePaimonTable table) {
+    Table apiTable = table.getPaimonApiTable();
+    return apiTable instanceof FileStoreTable ? (FileStoreTable) apiTable : null;
+  }
+
+  /**
+   * Returns null if Impala can write into 'table' with the JNI writer, otherwise the
+   * reason why it cannot.
+   */
+  public static String getUnsupportedWriteReason(FileStoreTable table) {
+    return getUnsupportedJniWriteReason(table);
+  }
+
+  /**
+   * Returns null if the JNI writer can write 'table', otherwise the reason why it
+   * cannot. JNI uses Java BatchTableWrite (broader bucket modes, including
+   * HASH_DYNAMIC with a single HashBucketAssigner) but still needs the Impala Arrow
+   * converter for row materialization.
+   */
+  public static String getUnsupportedJniWriteReason(FileStoreTable table) {
+    CoreOptions options = table.coreOptions();
+    if (options.changelogProducer() == ChangelogProducer.INPUT) {
+      return String.format("'%s' = '%s' is not supported",
+          CoreOptions.CHANGELOG_PRODUCER.key(), ChangelogProducer.INPUT);
+    }
+    BucketMode bucketMode = table.bucketMode();
+    if (bucketMode == BucketMode.KEY_DYNAMIC
+        || bucketMode == BucketMode.POSTPONE_MODE) {
+      return String.format("bucket mode %s is not supported by the JNI writer",
+          bucketMode);
+    }
+    return getUnsupportedConverterColumnReason(table);
+  }
+
+  private static String getUnsupportedConverterColumnReason(FileStoreTable table) {
+    for (DataField field : table.rowType().getFields()) {
+      DataTypeRoot root = field.type().getTypeRoot();
+      if (!CONVERTER_COLUMN_TYPES.contains(root)) {
+        return String.format("column '%s' has unsupported type %s", field.name(),
+            field.type());
+      }
+      int precision = getTimestampPrecision(field);
+      if (precision >= 0 && !SUPPORTED_TIMESTAMP_PRECISIONS.contains(precision)) {
+        return String.format("column '%s' has unsupported type %s, only timestamp " +
+            "precisions 0, 3, 6 and 9 are supported", field.name(), field.type());
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the precision of a TIMESTAMP or TIMESTAMP_LTZ field, -1 for other types.
+   */
+  public static int getTimestampPrecision(DataField field) {
+    DataType type = field.type();
+    if (type instanceof TimestampType) return ((TimestampType) type).getPrecision();
+    if (type instanceof LocalZonedTimestampType) {
+      return ((LocalZonedTimestampType) type).getPrecision();
+    }
+    return -1;
+  }
+
+  /**
+   * Returns true if the writers run with 'write-only' = true, i.e. without
+   * compaction. Primary-key tables whose readers depend on compaction (deletion
+   * vectors, lookup or full-compaction changelog producers) are written with
+   * compaction enabled, unless 'write-only' is explicitly enabled on the table.
+   */
+  public static boolean useWriteOnly(FileStoreTable table) {
+    CoreOptions options = table.coreOptions();
+    if (options.writeOnly()) return true;
+    if (table.primaryKeys().isEmpty()) return true;
+    ChangelogProducer producer = options.changelogProducer();
+    return !options.deletionVectorsEnabled()
+        && producer != ChangelogProducer.LOOKUP
+        && producer != ChangelogProducer.FULL_COMPACTION;
+  }
+
+  /**
+   * Returns true if all rows must be written by a single writer instance. Writers
+   * that compact must own their buckets exclusively, and without an exact bucket
+   * function in Impala, a single writer is the only way to guarantee that. Dynamic
+   * hash buckets also require a single HashBucketAssigner.
+   */
+  public static boolean requiresSingleWriter(FileStoreTable table) {
+    if (table.bucketMode() == BucketMode.HASH_DYNAMIC) return true;
+    return !useWriteOnly(table);
+  }
+
+  /**
+   * Returns the names of the bucket key fields of a fixed bucket table, in the order
+   * Paimon computes the bucket hash.
+   */
+  public static List<String> getBucketKeys(FileStoreTable table) {
+    Preconditions.checkState(table.bucketMode() == BucketMode.HASH_FIXED);
+    return new ArrayList<>(table.schema().bucketKeys());
+  }
+
+  /**
+   * Returns the options passed to the writers.
+   */
+  public static Map<String, String> getWriteOptions(FileStoreTable table) {
+    Map<String, String> options = new HashMap<>(table.options());
+    options.put(CoreOptions.WRITE_ONLY.key(), Boolean.toString(useWriteOnly(table)));
+    return options;
+  }
+}
