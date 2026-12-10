@@ -643,6 +643,13 @@ public class IcebergMetaProvider implements MetaProvider {
     return getContentFileStore(tableRef.iceApiTbl_, hostIndex, true);
   }
 
+  @Override
+  public MetaProvider.CachedPaimonFiles
+      loadPaimonContentFileStore(final TableMetaRef table) throws TException {
+    throw new UnsupportedOperationException(
+        "loadPaimonContentFileStore() is not implemented for IcebergMetaProvider");
+  }
+
   private static MetaProvider.CachedIcebergFiles getContentFileStore(
       org.apache.iceberg.Table apiTable,
       ListMap<TNetworkAddress> hostIndex, boolean loadPartStats) {

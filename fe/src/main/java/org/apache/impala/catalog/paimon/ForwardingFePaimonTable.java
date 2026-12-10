@@ -51,6 +51,17 @@ abstract class ForwardingFePaimonTable implements FePaimonTable {
   }
 
   @Override
+  public PaimonContentFileStore getContentFileStore() {
+    return base_.getContentFileStore();
+  }
+
+  @Override
+  public org.apache.impala.util.ListMap<org.apache.impala.thrift.TNetworkAddress>
+      getHostIndex() {
+    return base_.getHostIndex();
+  }
+
+  @Override
   public void enableNativeHdfsDescriptor() {
     PaimonNativeHdfsDescriptor.enable(this);
     base_.enableNativeHdfsDescriptor();

@@ -476,6 +476,13 @@ struct TTableInfoSelector {
   // For Iceberg tables: request files starting from this offset.
   // Used for paginating file descriptors in large Iceberg tables.
   14: optional i64 iceberg_file_offset
+
+  // The response should contain information about the Paimon table.
+  15: bool want_paimon_table
+
+  // For Paimon tables: request files starting from this offset.
+  // Used for paginating file descriptors in large Paimon tables.
+  16: optional i64 paimon_file_offset
 }
 
 // Returned information about a particular partition.
@@ -569,6 +576,9 @@ struct TPartialTableInfo {
 
   // Iceberg table information
   13: optional CatalogObjects.TIcebergTable iceberg_table
+
+  // Paimon table information
+  14: optional CatalogObjects.TPaimonTable paimon_table
 }
 
 // Table types in the user's perspective.

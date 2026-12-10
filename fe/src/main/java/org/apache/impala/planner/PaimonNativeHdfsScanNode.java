@@ -30,9 +30,12 @@ import org.apache.impala.catalog.FileDescriptor;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonAvroSchemas;
+import org.apache.impala.catalog.paimon.PaimonContentFileStore;
 import org.apache.impala.catalog.paimon.PaimonFileDescriptor;
 import org.apache.impala.catalog.paimon.PaimonFileMetadataLoader;
 import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.impala.thrift.TNetworkAddress;
+import org.apache.impala.util.ListMap;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.planner.paimon.PaimonAvroDvRangePolicy;
@@ -48,6 +51,8 @@ import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.DeletionFile;
 import org.apache.paimon.table.source.RawFile;
 import org.apache.paimon.table.source.Split;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -72,6 +77,9 @@ import java.util.Set;
  * {@link #hasDeletionVectors()} is true.
  */
 public class PaimonNativeHdfsScanNode extends HdfsScanNode {
+  private static final Logger LOG =
+      LoggerFactory.getLogger(PaimonNativeHdfsScanNode.class);
+
   private final List<FileDescriptor> fileDescs_;
   /** Identity map: planned file → encoded {@code FbSplitFileMetadata}. */
   private final Map<FileDescriptor, ByteBuffer> fileMetadata_;
@@ -214,8 +222,12 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
         && PaimonAvroSchemas.tryReaderSchemaJson(table) == null) {
       throw new ImpalaRuntimeException("UNSUPPORTED_FILE_SCHEMA:avro-reader-schema");
     }
-    PaimonFsTableAdapter adapter = new PaimonFsTableAdapter(table, formats);
-    PaimonFileMetadataLoader loader =
+    PaimonContentFileStore fileStore = table.getContentFileStore();
+    ListMap<TNetworkAddress> hostIndex = table.getHostIndex();
+    PaimonFsTableAdapter adapter =
+        new PaimonFsTableAdapter(table, formats, hostIndex);
+    // On-demand loader only for catalog cache misses (time travel / incomplete load).
+    PaimonFileMetadataLoader onDemandLoader =
         new PaimonFileMetadataLoader(table.getPaimonApiTable());
     List<FileDescriptor> fileDescs = new ArrayList<>();
     Map<FileDescriptor, ByteBuffer> metadata = new IdentityHashMap<>();
@@ -224,6 +236,7 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
     Set<FileDescriptor> avroFiles = Collections.newSetFromMap(
         new IdentityHashMap<FileDescriptor, Boolean>());
     boolean hasDeletionVectors = false;
+    int cacheMisses = 0;
     List<PaimonSplit> splits = planCtx.getPaimonSplits();
     if (splits != null) {
       for (PaimonSplit paimonSplit : splits) {
@@ -233,9 +246,25 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
           Optional<List<RawFile>> converted = dataSplit.convertToRawFiles();
           List<DeletionFile> deletionFiles =
               dataSplit.deletionFiles().orElse(null);
-          List<PaimonFileDescriptor> loaded = loader.loadSplit(dataSplit,
-              converted.get(), deletionFiles, adapter.getHostIndex());
-          for (PaimonFileDescriptor fd : loaded) {
+          List<RawFile> rawFiles = converted.get();
+          for (int i = 0; i < rawFiles.size(); ++i) {
+            RawFile raw = rawFiles.get(i);
+            if (raw == null) continue;
+            String canonical = PaimonFileMetadataLoader.canonicalPath(raw.path());
+            PaimonFileDescriptor fd =
+                fileStore == null ? null : fileStore.getByPath(canonical);
+            if (fd == null) {
+              ++cacheMisses;
+              DeletionFile deletion =
+                  deletionFiles == null ? null : deletionFiles.get(i);
+              List<PaimonFileDescriptor> loaded = onDemandLoader.loadSplit(dataSplit,
+                  Collections.singletonList(raw),
+                  deletion == null ? null : Collections.singletonList(deletion),
+                  adapter.getHostIndex());
+              Preconditions.checkState(loaded.size() == 1);
+              fd = loaded.get(0);
+              if (fileStore != null) fileStore.putOld(fd);
+            }
             if (fd.deletionVector() != null) hasDeletionVectors = true;
             if (fd.fileFormat() == HdfsFileFormat.AVRO) {
               avroFiles.add(fd.fileDescriptor());
@@ -249,6 +278,10 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
           }
         }
       }
+    }
+    if (cacheMisses > 0) {
+      LOG.info("Paimon file descriptors loaded on demand during planning: {}",
+          cacheMisses);
     }
     return new Built(table, adapter, fileDescs, metadata, formats,
         hasDeletionVectors, fullFileAvroDv, avroFiles);

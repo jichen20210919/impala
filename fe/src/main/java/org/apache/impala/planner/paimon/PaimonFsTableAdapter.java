@@ -67,10 +67,19 @@ public final class PaimonFsTableAdapter implements FeFsTable {
   private final FePaimonTable base_;
   private final String location_;
   private final ImmutableSet<HdfsFileFormat> fileFormats_;
-  private final ListMap<TNetworkAddress> hostIndex_ = new ListMap<>();
+  private final ListMap<TNetworkAddress> hostIndex_;
   private final PaimonFsPartition partition_;
 
   public PaimonFsTableAdapter(FePaimonTable base, Set<HdfsFileFormat> scanFormats) {
+    this(base, scanFormats, /* hostIndex */ null);
+  }
+
+  /**
+   * @param hostIndex catalog host index when file metadata was loaded in
+   *     catalogd; null creates an empty index for on-demand loads
+   */
+  public PaimonFsTableAdapter(FePaimonTable base, Set<HdfsFileFormat> scanFormats,
+      ListMap<TNetworkAddress> hostIndex) {
     base_ = Preconditions.checkNotNull(base);
     Preconditions.checkArgument(scanFormats != null && !scanFormats.isEmpty(),
         "Paimon HDFS scan requires at least one file format");
@@ -79,6 +88,7 @@ public final class PaimonFsTableAdapter implements FeFsTable {
           "Unsupported Paimon HDFS format %s", format);
     }
     fileFormats_ = ImmutableSet.copyOf(scanFormats);
+    hostIndex_ = hostIndex != null ? hostIndex : new ListMap<>();
     Preconditions.checkState(base.getPaimonApiTable() instanceof DataTable);
     location_ = ((DataTable) base.getPaimonApiTable()).location().toString();
     partition_ = new PaimonFsPartition(this, PARTITION_ID, location_,

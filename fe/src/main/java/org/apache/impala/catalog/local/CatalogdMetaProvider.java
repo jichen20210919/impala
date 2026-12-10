@@ -1357,6 +1357,90 @@ public class CatalogdMetaProvider implements MetaProvider {
   }
 
   @Override
+  public CachedPaimonFiles loadPaimonContentFileStore(final TableMetaRef table)
+      throws TException {
+    Preconditions.checkArgument(table instanceof TableMetaRefImpl);
+    TableMetaRefImpl tableRef = (TableMetaRefImpl) table;
+    String itemStr = "paimon content file store for " + tableRef.dbName_ + "."
+        + tableRef.tableName_;
+    PaimonContentFileStoreCacheKey cacheKey =
+        new PaimonContentFileStoreCacheKey(tableRef);
+    MetaProvider.CachedPaimonFiles result =
+        loadWithCaching(itemStr, TABLE_METADATA_CACHE_CATEGORY, cacheKey,
+          new Callable<CachedPaimonFiles>() {
+            @Override
+            public CachedPaimonFiles call() throws Exception {
+              TPartialTableInfo tableInfo = loadPaimonTableWithPagination(table);
+              ListMap<TNetworkAddress> hostIndex = new ListMap<>();
+              org.apache.impala.catalog.paimon.PaimonContentFileStore contentFiles =
+                  org.apache.impala.catalog.paimon.PaimonContentFileStore.fromThrift(
+                      tableInfo.getPaimon_table().getContent_files(),
+                      tableInfo.getNetwork_addresses(),
+                      hostIndex);
+              return new CachedPaimonFiles(contentFiles, hostIndex);
+            }
+          });
+    return new MetaProvider.CachedPaimonFiles(
+        result.fileStore.cloneWithoutMutables(), result.hostIndex);
+  }
+
+  @VisibleForTesting
+  TPartialTableInfo loadPaimonTableWithPagination(TableMetaRef table)
+      throws TException {
+    TGetPartialCatalogObjectRequest req = newReqForTable(table);
+    req.table_info_selector.want_paimon_table = true;
+    req.table_info_selector.want_partition_files = true;
+    req.table_info_selector.setPaimon_file_offset(0);
+
+    TGetPartialCatalogObjectResponse resp = sendRequest(req);
+    checkResponse(resp.table_info != null &&
+        resp.table_info.paimon_table != null, req,
+        "missing Paimon table metadata");
+
+    long filesReceived = org.apache.impala.catalog.paimon.PaimonContentFileStore
+        .countContentFiles(resp.table_info.paimon_table.content_files);
+    long fileOffset = filesReceived;
+
+    checkResponse(resp.table_info.paimon_table.content_files.isSetTotal_file_count(),
+        req, "missing total_file_count in first Paimon file response");
+    long totalFiles = resp.table_info.paimon_table.content_files.getTotal_file_count();
+
+    int requestCount = 1;
+    while (fileOffset < totalFiles) {
+      LOG.info("Fetched {} files for Paimon table {} in request {}. " +
+          "Sending follow-up request for more files.",
+          filesReceived, table, requestCount);
+
+      TGetPartialCatalogObjectRequest nextReq = newReqForTable(table);
+      nextReq.table_info_selector.want_paimon_table = true;
+      nextReq.table_info_selector.want_partition_files = true;
+      nextReq.table_info_selector.setPaimon_file_offset(fileOffset);
+
+      TGetPartialCatalogObjectResponse nextResp = sendRequest(nextReq);
+      checkResponse(nextResp.table_info != null &&
+          nextResp.table_info.paimon_table != null, nextReq,
+          "missing Paimon table metadata in follow-up request");
+
+      org.apache.impala.catalog.paimon.PaimonContentFileStore.mergeContentFiles(
+          resp.table_info.paimon_table.content_files,
+          nextResp.table_info.paimon_table.content_files);
+
+      filesReceived = org.apache.impala.catalog.paimon.PaimonContentFileStore
+          .countContentFiles(nextResp.table_info.paimon_table.content_files);
+      fileOffset += filesReceived;
+      requestCount++;
+    }
+
+    if (requestCount > 1) {
+      LOG.info("Fetched {} total files for Paimon table {} across {} requests",
+          fileOffset, table, requestCount);
+    }
+
+    resp.table_info.paimon_table.content_files.unsetTotal_file_count();
+    return resp.getTable_info();
+  }
+
+  @Override
   public org.apache.iceberg.Table loadIcebergApiTable(final TableMetaRef table,
       TableParams params, Table msTable) throws TException {
     Preconditions.checkArgument(table instanceof TableMetaRefImpl);
@@ -2417,6 +2501,18 @@ public class CatalogdMetaProvider implements MetaProvider {
   private static class IcebergContentFileStoreCacheKey extends VersionedTableCacheKey {
 
     public IcebergContentFileStoreCacheKey(TableMetaRefImpl table) {
+      super(table);
+    }
+  }
+
+  /**
+   * Cache key for an entry storing Paimon files.
+   *
+   * Values for these keys are 'MetaProvider.CachedPaimonFiles' objects.
+   */
+  private static class PaimonContentFileStoreCacheKey extends VersionedTableCacheKey {
+
+    public PaimonContentFileStoreCacheKey(TableMetaRefImpl table) {
       super(table);
     }
   }

@@ -25,9 +25,11 @@ import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.ColumnStats;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.HdfsFileFormat;
+import org.apache.impala.thrift.TNetworkAddress;
 import org.apache.impala.thrift.TResultSet;
 import org.apache.impala.thrift.TShowFilesParams;
 import org.apache.impala.thrift.TShowStatsOp;
+import org.apache.impala.util.ListMap;
 import org.apache.paimon.stats.ColStats;
 import org.apache.paimon.stats.Statistics;
 import org.apache.paimon.table.FileStoreTable;
@@ -52,6 +54,17 @@ public interface FePaimonTable extends FeTable, FeShowFileStmtSupport {
    * Returns the cached paimon Table object that stores the metadata loaded by Paimon.
    */
   Table getPaimonApiTable();
+
+  /**
+   * Catalog-cached data-file descriptors with block locations. Null when the
+   * table has not loaded file metadata (for example LocalCatalog before fetch).
+   */
+  default PaimonContentFileStore getContentFileStore() { return null; }
+
+  /**
+   * Host index used by cached file-block replicas. Empty when unused.
+   */
+  default ListMap<TNetworkAddress> getHostIndex() { return new ListMap<>(); }
 
   /**
    * Marks this table so {@link #toThriftDescriptor} emits a synthetic HdfsTable

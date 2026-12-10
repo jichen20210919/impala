@@ -24,10 +24,13 @@ import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.TableLoadingException;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonColumn;
+import org.apache.impala.catalog.paimon.PaimonContentFileStore;
 import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.impala.thrift.TNetworkAddress;
 import org.apache.impala.thrift.TTableDescriptor;
 import org.apache.impala.thrift.TTableType;
+import org.apache.impala.util.ListMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.apache.paimon.table.Table;
@@ -42,6 +45,8 @@ import java.util.Set;
 public class LocalPaimonTable extends LocalTable implements FePaimonTable {
   private static final Logger LOG = LoggerFactory.getLogger(LocalPaimonTable.class);
   private Table table_;
+  private PaimonContentFileStore fileStore_;
+  private ListMap<TNetworkAddress> hostIndex_ = new ListMap<>();
 
   public static LocalPaimonTable load(LocalDb db,
       org.apache.hadoop.hive.metastore.api.Table msTbl, MetaProvider.TableMetaRef ref)
@@ -58,6 +63,20 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
           /*isFullAcidSchema=*/false);
       LocalPaimonTable localPaimonTable =
           new LocalPaimonTable(db, msTbl, ref, colMap, table);
+      try {
+        MetaProvider.CachedPaimonFiles cached =
+            db.getCatalog().getMetaProvider().loadPaimonContentFileStore(ref);
+        if (cached != null) {
+          localPaimonTable.fileStore_ = cached.fileStore;
+          localPaimonTable.hostIndex_ = cached.hostIndex;
+        }
+      } catch (Exception e) {
+        // Content-file cache is optional for JNI/paimon-cpp paths; NATIVE_HDFS
+        // planning will fail closed if the store is missing required files.
+        LOG.warn("Failed to load Paimon content file store for {}.{}",
+            db.getName(), msTbl.getTableName(), e);
+        localPaimonTable.fileStore_ = new PaimonContentFileStore();
+      }
       return localPaimonTable;
     } catch (Exception ex) {
       throw new TableLoadingException("Failed to load table" + msTbl.getTableName(), ex);
@@ -68,6 +87,7 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
       MetaProvider.TableMetaRef ref, ColumnMap columnMap, Table table) {
     super(db, msTbl, ref, columnMap);
     table_ = table;
+    fileStore_ = new PaimonContentFileStore();
     addVirtualColumns(PaimonUtil.getVirtualColumns(table));
     applyPaimonTableStatsIfPresent();
     applyPaimonColumnStatsIfPresent();
@@ -76,6 +96,16 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
   @Override
   public Table getPaimonApiTable() {
     return table_;
+  }
+
+  @Override
+  public PaimonContentFileStore getContentFileStore() {
+    return fileStore_;
+  }
+
+  @Override
+  public ListMap<TNetworkAddress> getHostIndex() {
+    return hostIndex_;
   }
 
   @Override

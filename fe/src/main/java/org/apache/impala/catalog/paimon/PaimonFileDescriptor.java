@@ -21,14 +21,22 @@ import com.google.common.base.Preconditions;
 
 import org.apache.impala.catalog.FileDescriptor;
 import org.apache.impala.catalog.HdfsFileFormat;
+import org.apache.impala.fb.FbPaimonDataFileFormat;
+import org.apache.impala.fb.FbPaimonDeletionVector;
+import org.apache.impala.fb.FbPaimonSplitMetadata;
+import org.apache.impala.fb.FbSplitFileMetadata;
+import org.apache.impala.thrift.THdfsFileDesc;
+import org.apache.impala.thrift.TNetworkAddress;
+import org.apache.impala.util.ListMap;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 
 /**
- * One Paimon data file prepared for a future NATIVE_HDFS scan. The embedded
- * {@link org.apache.impala.fb.FbSplitFileMetadata} carries this file's own
- * format, schema id, row count, optional deletion vector, and identity
- * partition values. Format is not taken from the synthetic partition.
+ * One Paimon data file prepared for a NATIVE_HDFS scan. The embedded
+ * {@link FbSplitFileMetadata} carries this file's own format, schema id, row
+ * count, optional deletion vector, and identity partition values. Format is
+ * not taken from the synthetic partition.
  */
 public final class PaimonFileDescriptor {
   private final FileDescriptor fileDesc_;
@@ -72,5 +80,64 @@ public final class PaimonFileDescriptor {
    */
   public ByteBuffer deletionVector() {
     return deletionVector_ == null ? null : deletionVector_.duplicate();
+  }
+
+  /**
+   * Serializes the HDFS file descriptor and Paimon split metadata. Callers
+   * reconstruct via {@link #fromThrift}.
+   */
+  public THdfsFileDesc toThrift() {
+    THdfsFileDesc fd = fileDesc_.toThrift();
+    fd.setFile_metadata(copyBytes(splitFileMetadata_));
+    return fd;
+  }
+
+  public static PaimonFileDescriptor fromThrift(THdfsFileDesc desc,
+      List<TNetworkAddress> networkAddresses, ListMap<TNetworkAddress> hostIndex) {
+    Preconditions.checkNotNull(desc);
+    Preconditions.checkState(desc.isSetFile_metadata());
+    THdfsFileDesc bare = new THdfsFileDesc();
+    bare.setFile_desc_data(desc.getFile_desc_data());
+    FileDescriptor fileDesc = FileDescriptor.fromThrift(bare);
+    if (networkAddresses != null) {
+      Preconditions.checkNotNull(hostIndex);
+      fileDesc = fileDesc.cloneWithNewHostIndex(networkAddresses, hostIndex);
+    }
+    ByteBuffer splitMeta = ByteBuffer.wrap(desc.getFile_metadata());
+    FbSplitFileMetadata fbSplit =
+        FbSplitFileMetadata.getRootAsFbSplitFileMetadata(splitMeta.duplicate());
+    FbPaimonSplitMetadata paimon = fbSplit.paimonMetadata();
+    Preconditions.checkNotNull(paimon, "Missing FbPaimonSplitMetadata");
+    HdfsFileFormat format = fromFbFormat(paimon.fileFormat());
+    ByteBuffer dv = null;
+    FbPaimonDeletionVector fbDv = paimon.deletionVector();
+    if (fbDv != null) {
+      dv = PaimonUtil.createFbPaimonDeletionVector(
+          fbDv.path(), fbDv.offset(), fbDv.length(), fbDv.cardinality());
+    }
+    String canonical = fileDesc.getAbsolutePath();
+    if (canonical == null || canonical.isEmpty()) {
+      canonical = fileDesc.getRelativePath();
+    }
+    Preconditions.checkArgument(canonical != null && !canonical.isEmpty(),
+        "Paimon thrift file descriptor missing path");
+    return new PaimonFileDescriptor(fileDesc, canonical, format, paimon.schemaId(),
+        paimon.rowCount(), ByteBuffer.wrap(desc.getFile_metadata()), dv);
+  }
+
+  private static HdfsFileFormat fromFbFormat(byte fbFormat) {
+    switch (fbFormat) {
+      case FbPaimonDataFileFormat.ORC: return HdfsFileFormat.ORC;
+      case FbPaimonDataFileFormat.AVRO: return HdfsFileFormat.AVRO;
+      case FbPaimonDataFileFormat.PARQUET:
+      default: return HdfsFileFormat.PARQUET;
+    }
+  }
+
+  private static byte[] copyBytes(ByteBuffer bb) {
+    ByteBuffer dup = bb.duplicate();
+    byte[] arr = new byte[dup.remaining()];
+    dup.get(arr);
+    return arr;
   }
 }

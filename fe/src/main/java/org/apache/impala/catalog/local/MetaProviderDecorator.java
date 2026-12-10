@@ -165,6 +165,11 @@ public abstract class MetaProviderDecorator implements MetaProvider {
     return this.decoratedObj_.loadIcebergContentFileStore(table);
   }
 
+  public MetaProvider.CachedPaimonFiles
+      loadPaimonContentFileStore(final TableMetaRef table) throws TException {
+    return this.decoratedObj_.loadPaimonContentFileStore(table);
+  }
+
   public TValidWriteIdList getValidWriteIdList(TableMetaRef ref) {
     return this.decoratedObj_.getValidWriteIdList(ref);
   }

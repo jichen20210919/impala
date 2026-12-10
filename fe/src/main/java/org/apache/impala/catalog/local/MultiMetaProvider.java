@@ -285,6 +285,13 @@ public class MultiMetaProvider implements MetaProvider {
   }
 
   @Override
+  public MetaProvider.CachedPaimonFiles
+      loadPaimonContentFileStore(final TableMetaRef table) throws TException {
+    return tryAllProviders(
+        unchecked(provider -> provider.loadPaimonContentFileStore(table)));
+  }
+
+  @Override
   public TValidWriteIdList getValidWriteIdList(TableMetaRef ref) {
     try {
       return tryAllProviders(unchecked(

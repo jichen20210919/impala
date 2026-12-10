@@ -197,6 +197,25 @@ public interface MetaProvider {
   public CachedIcebergFiles
       loadIcebergContentFileStore(final TableMetaRef table) throws TException;
 
+  public class CachedPaimonFiles {
+    public org.apache.impala.catalog.paimon.PaimonContentFileStore fileStore;
+    public ListMap<TNetworkAddress> hostIndex;
+
+    public CachedPaimonFiles(
+        org.apache.impala.catalog.paimon.PaimonContentFileStore fileStore,
+        ListMap<TNetworkAddress> hostIndex) {
+      this.fileStore = fileStore;
+      this.hostIndex = hostIndex;
+    }
+  }
+
+  /**
+   * Loads cached Paimon data-file descriptors from catalogd (or builds them for
+   * non-catalogd providers).
+   */
+  public CachedPaimonFiles
+      loadPaimonContentFileStore(final TableMetaRef table) throws TException;
+
   /**
    * Reference to a table as returned by loadTable(). This reference must be passed
    * back to other functions to fetch more details about the table. Implementations
