@@ -543,13 +543,23 @@ struct TPaimonAggColumn {
   2: required string aggregate_function
 }
 
+// One fields.<seq>.sequence-group=<cols> binding.
+struct TPaimonSequenceGroup {
+  // Lowercase sequence column names. INT or BIGINT.
+  1: required list<string> sequence_columns
+  // Columns updated only when this sequence is not older, including the
+  // sequence columns themselves.
+  2: required list<string> protected_columns
+}
+
 // Direct NATIVE_HDFS Paimon MOR scan. Each element of merge_splits is one
 // FlatBuffer FbPaimonMergeSplit (one Paimon DataSplit).
 struct TPaimonMorScanNode {
   1: required list<binary> merge_splits
   // Lowercase primary-key column names. Must match table.primaryKeys().
   2: optional list<string> primary_keys
-  // deduplicate | aggregation | first-row. Defaults to deduplicate when unset.
+  // deduplicate | aggregation | first-row | partial-update.
+  // Defaults to deduplicate when unset.
   3: optional string merge_engine
   // Value columns and their aggregators when merge_engine=aggregation.
   // Omitted columns default to last_non_null_value.
@@ -558,6 +568,10 @@ struct TPaimonMorScanNode {
   5: optional bool remove_record_on_delete
   // ignore-delete, including first-row.ignore-delete (default false).
   6: optional bool ignore_delete
+  // Partial-update sequence groups (fields.*.sequence-group).
+  7: optional list<TPaimonSequenceGroup> sequence_groups
+  // Columns named by partial-update.remove-record-on-sequence-group.
+  8: optional list<string> remove_record_on_sequence_group
 }
 
 struct TIcebergDeleteNode {

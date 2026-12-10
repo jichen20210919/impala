@@ -53,6 +53,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -125,6 +126,14 @@ public class PaimonScanPlanner {
    * stays on the table-state route for partial-update tables.
    */
   static final boolean AUTO_PARTIAL_UPDATE_MOR = false;
+
+  /**
+   * AUTO selects partial-update MOR that uses an INT/BIGINT sequence-group.
+   * Forced NATIVE_HDFS does not consult this flag. C31g keeps this false so
+   * those tables stay on the table-state route. Thin partial-update still
+   * follows {@link #AUTO_PARTIAL_UPDATE_MOR}.
+   */
+  static final boolean AUTO_SEQUENCE_GROUP_MOR = false;
 
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
@@ -262,9 +271,13 @@ public class PaimonScanPlanner {
         || result.getOutcome() == Outcome.NATIVE_HDFS_MOR_WITH_DV) {
       boolean hasDv = result.getOutcome() == Outcome.NATIVE_HDFS_MOR_WITH_DV;
       boolean orc = PaimonMorEligibility.usesOrc(table, splits);
-      String engine = PaimonMorEligibility.mergeEngine(
-          table.options() == null ? Collections.emptyMap() : table.options());
-      String autoBlock = morAutoBlock(autoRoute, orc, hasDv, engine);
+      Map<String, String> options = table.options() == null
+          ? Collections.emptyMap() : table.options();
+      String engine = PaimonMorEligibility.mergeEngine(options);
+      boolean hasSequenceGroup =
+          !PaimonMorEligibility.parseSequenceGroups(options).isEmpty();
+      String autoBlock = morAutoBlock(
+          autoRoute, orc, hasDv, engine, hasSequenceGroup);
       if (autoBlock != null) return autoBlock;
       // Dynamic bucket and map shredding stay on the table-state scanner.
       // Forced NATIVE_HDFS does not consult that scanner's gates.
@@ -314,7 +327,8 @@ public class PaimonScanPlanner {
    * {@link #AUTO_PARQUET_ORC_MOR_DV}. Aggregation follows
    * {@link #AUTO_AGGREGATION_MOR}. First-row follows
    * {@link #AUTO_FIRST_ROW_MOR}. Thin partial-update follows
-   * {@link #AUTO_PARTIAL_UPDATE_MOR}. Forced mode is not blocked here.
+   * {@link #AUTO_PARTIAL_UPDATE_MOR}. Sequence-group partial-update follows
+   * {@link #AUTO_SEQUENCE_GROUP_MOR}. Forced mode is not blocked here.
    * {@code mergeEngine} is the lowercase engine from
    * {@link PaimonMorEligibility#mergeEngine}.
    */
@@ -325,11 +339,20 @@ public class PaimonScanPlanner {
 
   public static String morAutoBlock(boolean autoRoute, boolean orc,
       boolean hasDeletionVector, String mergeEngine) {
+    return morAutoBlock(autoRoute, orc, hasDeletionVector, mergeEngine, false);
+  }
+
+  public static String morAutoBlock(boolean autoRoute, boolean orc,
+      boolean hasDeletionVector, String mergeEngine, boolean hasSequenceGroup) {
     if (!autoRoute) return null;
     if ("aggregation".equals(mergeEngine) && !AUTO_AGGREGATION_MOR) {
       return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
     }
     if ("first-row".equals(mergeEngine) && !AUTO_FIRST_ROW_MOR) {
+      return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+    }
+    if ("partial-update".equals(mergeEngine) && hasSequenceGroup
+        && !AUTO_SEQUENCE_GROUP_MOR) {
       return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
     }
     if ("partial-update".equals(mergeEngine) && !AUTO_PARTIAL_UPDATE_MOR) {

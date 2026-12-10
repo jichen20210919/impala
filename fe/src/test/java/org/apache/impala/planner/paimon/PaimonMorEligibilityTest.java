@@ -53,7 +53,8 @@ import java.util.Map;
  * Parquet/ORC dedup, the sum/last_non_null/last_value/primary_key matrix,
  * first-row, and thin partial-update, including deletion vectors. AUTO
  * selects aggregation, first-row, and thin partial-update through their
- * own planner flags. Sequence-group partial-update stays parked.
+ * own planner flags. INT/BIGINT sequence-group is forced; AUTO waits for
+ * its own flag.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
@@ -116,7 +117,7 @@ public class PaimonMorEligibilityTest {
   }
 
   @Test
-  public void testPartialUpdateSequenceGroupParked() throws Exception {
+  public void testPartialUpdateSequenceGroupEligible() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
@@ -128,8 +129,23 @@ public class PaimonMorEligibilityTest {
             CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
         .option("fields.sg.sequence-group", "v")
         .build();
-    assertEquals("merge-engine:partial-update-sequence-group",
-        check(schema, nonRawSplit()));
+    assertNull(check(schema, nonRawSplit()));
+  }
+
+  @Test
+  public void testPartialUpdateSequenceGroupBadType() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .column("sg", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
+        .option("fields.sg.sequence-group", "v")
+        .build();
+    assertEquals("sequence-group-type:sg", check(schema, nonRawSplit()));
   }
 
   @Test

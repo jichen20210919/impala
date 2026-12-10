@@ -19,6 +19,7 @@
 
 #include <cctype>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <gutil/strings/substitute.h>
 
@@ -456,9 +457,61 @@ Status PaimonMorScanNode::CreateMergeFunction(unique_ptr<PaimonMergeFunction>* o
       }
       value_slots.push_back(slot);
     }
+    vector<PaimonSequenceGroupSpec> groups;
+    if (tnode != nullptr && tnode->__isset.paimon_mor_scan_node) {
+      const TPaimonMorScanNode& mor = tnode->paimon_mor_scan_node;
+      unordered_set<string> remove_seq;
+      if (mor.__isset.remove_record_on_sequence_group) {
+        for (const string& name : mor.remove_record_on_sequence_group) {
+          remove_seq.insert(ToLower(name));
+        }
+      }
+      auto find_slot = [this](const string& name) -> const SlotDescriptor* {
+        const string lower = ToLower(name);
+        for (const SlotDescriptor* slot : materialized_slots()) {
+          if (ToLower(hdfs_table()->GetColumnDesc(slot).name()) == lower) {
+            return slot;
+          }
+        }
+        return nullptr;
+      };
+      if (mor.__isset.sequence_groups) {
+        for (const TPaimonSequenceGroup& sg : mor.sequence_groups) {
+          PaimonSequenceGroupSpec spec;
+          for (const string& seq : sg.sequence_columns) {
+            const SlotDescriptor* slot = find_slot(seq);
+            if (slot == nullptr) {
+              return Status(Substitute(
+                  "Paimon sequence-group sequence column '$0' not in scan",
+                  seq));
+            }
+            if (slot->type().type != TYPE_INT
+                && slot->type().type != TYPE_BIGINT) {
+              return Status(Substitute(
+                  "Paimon sequence-group column '$0' must be INT or BIGINT",
+                  seq));
+            }
+            spec.sequence_slots.push_back(slot);
+            if (remove_seq.count(ToLower(seq)) > 0) {
+              spec.remove_record_on_delete = true;
+            }
+          }
+          for (const string& col : sg.protected_columns) {
+            const SlotDescriptor* slot = find_slot(col);
+            if (slot == nullptr) {
+              return Status(Substitute(
+                  "Paimon sequence-group protected column '$0' not in scan",
+                  col));
+            }
+            spec.protected_slots.push_back(slot);
+          }
+          groups.push_back(std::move(spec));
+        }
+      }
+    }
     *out = make_unique<PaimonPartialUpdateMergeFunction>(
         tuple_desc(), std::move(value_slots), remove_on_delete, ignore_delete,
-        merge_varlen_pool_.get());
+        merge_varlen_pool_.get(), std::move(groups));
     return Status::OK();
   }
   if (merge_engine_ != "aggregation") {
