@@ -98,6 +98,19 @@ class DmlExecState {
   void SetKuduDmlStats(int64_t num_modified_rows, int64_t num_row_errors,
       int64_t latest_ts);
 
+  /// Records the outcome of a Paimon table sink: 'num_modified_rows' rows were written
+  /// and 'commit_messages' are the serialized Paimon CommitMessages (encoded with
+  /// serializer version 'commit_message_version') that the catalog must commit.
+  void AddPaimonCommitMessages(int64_t num_modified_rows,
+      std::vector<std::string>&& commit_messages, int32_t commit_message_version);
+
+  /// Returns the serialized Paimon CommitMessages collected from all Paimon sinks.
+  std::vector<std::string> GetPaimonCommitMessages();
+
+  /// Returns the Paimon CommitMessage serializer version, or -1 if no message has been
+  /// reported.
+  int32_t GetPaimonCommitMessageVersion();
+
   /// Outputs the partition stats to a string.
   std::string OutputPartitionStats(const std::string& prefix);
 
@@ -198,6 +211,12 @@ class DmlExecState {
   /// In case of Iceberg modify statements it contains the data files referenced
   /// by position delete records.
   std::vector<std::string> data_files_referenced_by_position_deletes_;
+
+  /// Serialized Paimon CommitMessages produced by Paimon table sinks.
+  std::vector<std::string> paimon_commit_messages_;
+
+  /// Serializer version of 'paimon_commit_messages_', -1 if not set.
+  int32_t paimon_commit_message_version_ = -1;
 
   /// Determines what the permissions of directories created by INSERT statements should
   /// be if permission inheritance is enabled. Populates a map from all prefixes of

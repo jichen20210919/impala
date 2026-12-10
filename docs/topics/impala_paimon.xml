@@ -554,10 +554,14 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         data files are read, so updates of primary key tables are returned as
         <codeph>+I</codeph> rows without the old values. Primary key tables with deletion
         vectors require a <codeph>changelog-producer</codeph> to be read incrementally.
-        Impala doesn't write changelog files, so the changes made by Impala
-        <codeph>INSERT</codeph> statements into tables with a
-        <codeph>changelog-producer</codeph> are not returned by incremental reads.
+        Impala <codeph>INSERT</codeph> into tables with
+        <codeph>changelog-producer=lookup</codeph> can emit changelog files during
+        compaction, so incremental reads return <codeph>+I</codeph> /
+        <codeph>-U</codeph> / <codeph>+U</codeph> rows for those commits.
+        Other producers such as <codeph>full-compaction</codeph> may not emit
+        changelog manifests from Impala <codeph>INSERT</codeph> alone.
       </p>
+
       <p>
         Incremental reads always use the JNI scanner. They are not supported for metadata
         tables, in <codeph>SHOW FILES</codeph>, or in the target of DML statements.

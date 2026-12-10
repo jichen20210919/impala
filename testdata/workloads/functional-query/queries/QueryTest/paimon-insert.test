@@ -1,0 +1,627 @@
+====
+---- QUERY
+# TEST-ID: PI-SETUP-APPEND
+CREATE TABLE append_tbl (
+  id INT,
+  name STRING
+)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# TEST-ID: PI-AO-VALUES
+INSERT INTO append_tbl VALUES (1, 'a'), (2, 'b'), (3, NULL);
+---- RUNTIME_PROFILE
+NumModifiedRows: 3
+====
+---- QUERY
+# TEST-ID: PI-AO-SELF-INSERT
+INSERT INTO append_tbl SELECT CAST(id + 10 AS INT), concat(name, '2') FROM append_tbl;
+SELECT * FROM append_tbl ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'NULL'
+11,'a2'
+12,'b2'
+13,'NULL'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-AO-DUP-ROWS
+# Append-only tables keep duplicate complete rows.
+INSERT INTO append_tbl VALUES (1, 'a');
+SELECT id, name, count(*) FROM append_tbl GROUP BY id, name ORDER BY id, name;
+---- RESULTS
+1,'a',2
+2,'b',1
+3,'NULL',1
+11,'a2',1
+12,'b2',1
+13,'NULL',1
+---- TYPES
+INT, STRING, BIGINT
+====
+---- QUERY
+# TEST-ID: PI-SEQ-EMPTY-INSERT-INTO
+# Empty INSERT INTO is a no-op. Prefer count(id) over count(*) to avoid the
+# empty-projection COUNT(*) scan path.
+INSERT INTO append_tbl SELECT * FROM append_tbl WHERE id < 0;
+SELECT count(id) FROM append_tbl;
+---- RESULTS
+7
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-OW-UNPART-REPLACE
+INSERT OVERWRITE append_tbl VALUES (100, 'x');
+SELECT * FROM append_tbl;
+---- RESULTS
+100,'x'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-UNPART-EMPTY
+INSERT OVERWRITE append_tbl SELECT * FROM append_tbl WHERE id < 0;
+SELECT count(id) FROM append_tbl;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-COL-ALL
+CREATE TABLE col_tbl (id INT, name STRING, note STRING) STORED AS PAIMON;
+INSERT INTO col_tbl (id, name, note) VALUES (1, 'a', 'n1');
+SELECT * FROM col_tbl ORDER BY id;
+---- RESULTS
+1,'a','n1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-COL-REORDER
+INSERT INTO col_tbl (note, id, name) VALUES ('n2', 2, 'b');
+SELECT * FROM col_tbl ORDER BY id;
+---- RESULTS
+1,'a','n1'
+2,'b','n2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-COL-SUBSET
+INSERT INTO col_tbl (id, name) VALUES (3, 'c');
+SELECT * FROM col_tbl ORDER BY id;
+---- RESULTS
+1,'a','n1'
+2,'b','n2'
+3,'c','NULL'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-SRC-WITH
+WITH src AS (SELECT 4 AS id, 'd' AS name, 'n4' AS note)
+INSERT INTO col_tbl SELECT * FROM src;
+SELECT * FROM col_tbl WHERE id = 4;
+---- RESULTS
+4,'d','n4'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-SRC-JOIN-AGG
+CREATE TABLE src_a (id INT, v INT) STORED AS PAIMON;
+CREATE TABLE src_b (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO src_a VALUES (1, 10), (1, 20), (2, 5);
+INSERT INTO src_b VALUES (1, 'one'), (2, 'two');
+INSERT INTO col_tbl
+SELECT a.id, b.name, CAST(sum(a.v) AS STRING)
+FROM src_a a JOIN src_b b ON a.id = b.id
+GROUP BY a.id, b.name;
+SELECT * FROM col_tbl WHERE id IN (1, 2) AND note IN ('30', '5') ORDER BY id;
+---- RESULTS
+1,'one','30'
+2,'two','5'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-SRC-DISTINCT
+INSERT INTO col_tbl
+SELECT DISTINCT CAST(id + 100 AS INT), name, 'dup'
+FROM col_tbl WHERE id = 3;
+SELECT id, name, note FROM col_tbl WHERE note = 'dup' ORDER BY id;
+---- RESULTS
+103,'c','dup'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-SETUP-PART
+CREATE TABLE part_tbl (
+  id INT,
+  name STRING
+)
+PARTITIONED BY (dt STRING, hh INT)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# TEST-ID: PI-PART-STATIC
+INSERT INTO part_tbl PARTITION (dt='2024-01-01', hh=1) VALUES (1, 'a'), (2, 'b');
+---- RUNTIME_PROFILE
+NumModifiedRows: 2
+====
+---- QUERY
+# TEST-ID: PI-PART-DYNAMIC-MIXED-NULL
+INSERT INTO part_tbl PARTITION (dt, hh) VALUES
+  (3, 'c', '2024-01-01', 2), (4, 'd', '2024-01-02', 1), (5, 'e', NULL, NULL);
+INSERT INTO part_tbl PARTITION (dt='2024-01-02', hh) VALUES (6, 'f', 2);
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+1,'a','2024-01-01',1
+2,'b','2024-01-01',1
+3,'c','2024-01-01',2
+4,'d','2024-01-02',1
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-PART-STATIC-LITERAL
+# Fully static PARTITION clause supplies partition values; SELECT has only
+# non-partition columns (Impala rejects extra source partition columns).
+INSERT INTO part_tbl PARTITION (dt='2024-01-03', hh=9)
+SELECT 7, 'g';
+SELECT id, name, dt, hh FROM part_tbl WHERE id = 7;
+---- RESULTS
+7,'g','2024-01-03',9
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-PART-NEW-STATIC
+INSERT INTO part_tbl PARTITION (dt='2024-02-01', hh=0) VALUES (8, 'new');
+SELECT id, name, dt, hh FROM part_tbl WHERE dt = '2024-02-01';
+---- RESULTS
+8,'new','2024-02-01',0
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-OW-STATIC-ONE-PART
+INSERT OVERWRITE part_tbl PARTITION (dt='2024-01-01', hh=1) VALUES (10, 'aa');
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+3,'c','2024-01-01',2
+4,'d','2024-01-02',1
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+7,'g','2024-01-03',9
+8,'new','2024-02-01',0
+10,'aa','2024-01-01',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-OW-STATIC-EMPTY-CLEAR
+INSERT OVERWRITE part_tbl PARTITION (dt='2024-01-01', hh=2)
+SELECT id, name FROM part_tbl WHERE id < 0;
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+4,'d','2024-01-02',1
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+7,'g','2024-01-03',9
+8,'new','2024-02-01',0
+10,'aa','2024-01-01',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-OW-MIXED-DYNAMIC
+INSERT OVERWRITE part_tbl PARTITION (dt='2024-01-02', hh) VALUES (20, 'x', 1);
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+7,'g','2024-01-03',9
+8,'new','2024-02-01',0
+10,'aa','2024-01-01',1
+20,'x','2024-01-02',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-OW-DYNAMIC-EMPTY-KEEP
+INSERT OVERWRITE part_tbl PARTITION (dt, hh)
+SELECT id, name, dt, hh FROM part_tbl WHERE id < 0;
+SELECT count(id) FROM part_tbl;
+---- RESULTS
+6
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-OW-DYNAMIC-SUBSET-AND-NEW
+INSERT OVERWRITE part_tbl PARTITION (dt, hh) VALUES
+  (30, 'y', '2024-01-03', 9),
+  (31, 'z', '2024-03-01', 1);
+SELECT id, name, dt, hh FROM part_tbl ORDER BY id;
+---- RESULTS
+5,'e','NULL',NULL
+6,'f','2024-01-02',2
+8,'new','2024-02-01',0
+10,'aa','2024-01-01',1
+20,'x','2024-01-02',1
+30,'y','2024-01-03',9
+31,'z','2024-03-01',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-OW-SEQUENCE
+INSERT INTO part_tbl PARTITION (dt='2024-04-01', hh=1) VALUES (40, 'into');
+INSERT OVERWRITE part_tbl PARTITION (dt='2024-04-01', hh=1) VALUES (41, 'ow');
+INSERT INTO part_tbl PARTITION (dt='2024-04-01', hh=1) VALUES (42, 'into2');
+SELECT id, name, dt, hh FROM part_tbl WHERE dt = '2024-04-01' ORDER BY id;
+---- RESULTS
+41,'ow','2024-04-01',1
+42,'into2','2024-04-01',1
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+# TEST-ID: PI-SETUP-PK
+CREATE TABLE pk_tbl (
+  id INT,
+  name STRING,
+  amount DECIMAL(10,2),
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# TEST-ID: PI-PK-UPSERT-MULTI-STMT
+INSERT INTO pk_tbl VALUES (1, 'a', 1.10), (2, 'b', 2.20), (3, 'c', 3.30);
+INSERT INTO pk_tbl VALUES (2, 'bb', 22.20), (4, 'd', 4.40);
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+1,'a',1.10
+2,'bb',22.20
+3,'c',3.30
+4,'d',4.40
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# TEST-ID: PI-PK-DUP-IN-VALUES
+INSERT INTO pk_tbl VALUES (5, 'e1', 5.10), (5, 'e2', 5.20);
+SELECT * FROM pk_tbl WHERE id = 5;
+---- RESULTS
+5,'e2',5.20
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# TEST-ID: PI-PK-DUP-IN-SELECT
+INSERT INTO pk_tbl
+SELECT id, name, amount FROM (
+  SELECT 6 AS id, 's1' AS name, CAST(6.10 AS DECIMAL(10,2)) AS amount
+  UNION ALL
+  SELECT 6, 's2', CAST(6.20 AS DECIMAL(10,2))
+) t;
+SELECT * FROM pk_tbl WHERE id = 6;
+---- RESULTS
+6,'s2',6.20
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# TEST-ID: PI-OW-PK-WHOLE
+INSERT OVERWRITE pk_tbl VALUES (5, 'e', 5.50);
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+5,'e',5.50
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# TEST-ID: PI-TYPE-ALLTYPES
+# BINARY is omitted from the wide SELECT: CHAR+BINARY projections currently hit
+# "Mem estimate must be set" on the scan path (gap). Covered by PI-TYPE-BINARY.
+CREATE TABLE alltypes_tbl (
+  bool_col BOOLEAN,
+  tinyint_col TINYINT,
+  smallint_col SMALLINT,
+  int_col INT,
+  bigint_col BIGINT,
+  float_col FLOAT,
+  double_col DOUBLE,
+  decimal_col DECIMAL(20,5),
+  char_col CHAR(5),
+  varchar_col VARCHAR(10),
+  string_col STRING,
+  date_col DATE,
+  timestamp_col TIMESTAMP
+)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# TEST-ID: PI-TYPE-VALUES
+INSERT INTO alltypes_tbl VALUES
+  (true, 1, 2, 3, 4, 5.5, 6.25, 12345.6789, CAST('ab' AS CHAR(5)),
+   CAST('vc' AS VARCHAR(10)), 'str',
+   DATE '2024-02-29', CAST('2024-01-02 03:04:05.123456' AS TIMESTAMP)),
+  (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+SELECT * FROM alltypes_tbl ORDER BY int_col;
+---- RESULTS
+true,1,2,3,4,5.5,6.25,12345.67890,'ab   ','vc','str',2024-02-29,2024-01-02 03:04:05.123456000
+NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'NULL','NULL','NULL',NULL,NULL
+---- TYPES
+BOOLEAN, TINYINT, SMALLINT, INT, BIGINT, FLOAT, DOUBLE, DECIMAL, CHAR, VARCHAR, STRING, DATE, TIMESTAMP
+====
+---- QUERY
+# TEST-ID: PI-TYPE-BINARY
+# INSERT of BINARY succeeds; SELECT of BINARY currently fails planner cost
+# validation (negative processing cost). Verify write via NumModifiedRows.
+CREATE TABLE bin_tbl (id INT, b BINARY) STORED AS PAIMON;
+INSERT INTO bin_tbl VALUES (1, CAST('bin' AS BINARY));
+---- RUNTIME_PROFILE
+NumModifiedRows: 1
+====
+---- QUERY
+# TEST-ID: PI-TYPE-DECIMAL-BOUNDARY
+CREATE TABLE dec_tbl (id INT, d DECIMAL(4,2)) STORED AS PAIMON;
+INSERT INTO dec_tbl VALUES (1, 99.99);
+SELECT * FROM dec_tbl;
+---- RESULTS
+1,99.99
+---- TYPES
+INT, DECIMAL
+====
+---- QUERY
+# TEST-ID: PI-TYPE-CHAR-PAD
+# CHAR values are blank-padded on display; length() reports the non-padded length.
+CREATE TABLE char_tbl (id INT, c CHAR(4)) STORED AS PAIMON;
+INSERT INTO char_tbl VALUES (1, CAST('ab' AS CHAR(4)));
+SELECT id, c, length(c) FROM char_tbl;
+---- RESULTS
+1,'ab  ',2
+---- TYPES
+INT, CHAR, INT
+====
+---- QUERY
+# TEST-ID: PI-TYPE-DATE-PART
+CREATE TABLE date_part_tbl (id INT) PARTITIONED BY (d DATE) STORED AS PAIMON;
+INSERT INTO date_part_tbl PARTITION (d) VALUES (1, DATE '2024-02-29');
+SELECT id, d FROM date_part_tbl;
+---- RESULTS
+1,2024-02-29
+---- TYPES
+INT, DATE
+====
+---- QUERY
+# TEST-ID: PI-HASH-DYNAMIC
+CREATE TABLE dynamic_bucket_tbl (
+  id INT,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON;
+INSERT INTO dynamic_bucket_tbl VALUES (1);
+SELECT * FROM dynamic_bucket_tbl;
+---- RESULTS
+1
+---- TYPES
+INT
+====
+---- QUERY
+# TEST-ID: PI-MOD-BUCKET
+CREATE TABLE mod_bucket_tbl (
+  id INT
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='id', 'bucket-function.type'='mod');
+INSERT INTO mod_bucket_tbl VALUES (1);
+SELECT * FROM mod_bucket_tbl;
+---- RESULTS
+1
+---- TYPES
+INT
+====
+---- QUERY
+# TEST-ID: PI-MERGE-AGG
+# merge-engine=aggregation is writable; amounts aggregate on read.
+CREATE TABLE agg_tbl (
+  id INT,
+  amount BIGINT,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES (
+  'bucket'='1',
+  'bucket-key'='id',
+  'merge-engine'='aggregation',
+  'fields.amount.aggregate-function'='sum'
+);
+INSERT INTO agg_tbl VALUES (1, 10), (1, 20), (2, 5);
+SELECT id, amount FROM agg_tbl ORDER BY id;
+---- RESULTS
+1,30
+2,5
+---- TYPES
+INT, BIGINT
+====
+---- QUERY
+# TEST-ID: PI-DV-WRITE
+# Deletion-vector PK tables are writable (single writer, compaction enabled).
+CREATE TABLE dv_tbl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO dv_tbl VALUES (1, 'a'), (2, 'b');
+INSERT INTO dv_tbl VALUES (1, 'a2');
+SELECT * FROM dv_tbl ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-LOOKUP
+# changelog-producer=lookup: Impala INSERT compacts and emits changelog files
+# (+I / -U / +U visible via incremental read).
+CREATE TABLE cl_lookup (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'changelog-producer'='lookup');
+INSERT INTO cl_lookup VALUES (1, 'a');
+INSERT INTO cl_lookup VALUES (1, 'a2'), (2, 'b');
+SELECT * FROM cl_lookup ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-LOOKUP-INCR
+SELECT row__kind, id, name
+FROM cl_lookup FOR SYSTEM_VERSION BETWEEN 0 AND 4
+ORDER BY id, row__kind, name;
+---- RESULTS
+'+I',1,'a'
+'+U',1,'a2'
+'-U',1,'a'
+'+I',2,'b'
+---- TYPES
+STRING, INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-LOOKUP-SNAPS
+# Compact snapshots carry non-null changelog_record_count.
+INVALIDATE METADATA $DATABASE.cl_lookup;
+SELECT count(*) FROM $DATABASE.cl_lookup.snapshots
+WHERE changelog_record_count IS NOT NULL AND changelog_record_count > 0;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-NONE
+# changelog-producer=none: PK upsert works; no changelog_record_count on snapshots.
+CREATE TABLE cl_none (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'changelog-producer'='none');
+INSERT INTO cl_none VALUES (1, 'a');
+INSERT INTO cl_none VALUES (1, 'a2'), (2, 'b');
+SELECT * FROM cl_none ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-NONE-SNAPS
+INVALIDATE METADATA $DATABASE.cl_none;
+SELECT coalesce(sum(changelog_record_count), 0)
+FROM $DATABASE.cl_none.snapshots;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-FULL-COMPACTION
+# full-compaction producer is writable (merged PK state). Changelog emission on
+# Impala INSERT is not observed (no COMPACT changelog snapshots yet).
+CREATE TABLE cl_fc (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES (
+  'bucket'='2',
+  'changelog-producer'='full-compaction',
+  'full-compaction.delta-commits'='1'
+);
+INSERT INTO cl_fc VALUES (1, 'a');
+INSERT INTO cl_fc VALUES (1, 'a2'), (2, 'b');
+SELECT * FROM cl_fc ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-FULL-COMPACTION-OPTS
+INVALIDATE METADATA $DATABASE.cl_fc;
+SELECT key, value FROM $DATABASE.cl_fc.options
+WHERE key IN ('changelog-producer', 'full-compaction.delta-commits')
+ORDER BY key;
+---- RESULTS
+'changelog-producer','full-compaction'
+'full-compaction.delta-commits','1'
+---- TYPES
+STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-FULL-COMPACTION-SNAPS
+INVALIDATE METADATA $DATABASE.cl_fc;
+SELECT coalesce(sum(changelog_record_count), 0)
+FROM $DATABASE.cl_fc.snapshots;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-OW-PRESERVE-SCHEMA
+# After OVERWRITE, PK upsert semantics and schema remain intact.
+INSERT INTO pk_tbl VALUES (5, 'e3', 5.55), (7, 'g', 7.00);
+SELECT * FROM pk_tbl ORDER BY id;
+---- RESULTS
+5,'e3',5.55
+7,'g',7.00
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# TEST-ID: PI-SELF-OVERWRITE
+CREATE TABLE self_ow (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO self_ow VALUES (1, 'a'), (2, 'b');
+INSERT OVERWRITE self_ow SELECT id, concat(name, 'x') FROM self_ow WHERE id = 1;
+SELECT * FROM self_ow ORDER BY id;
+---- RESULTS
+1,'ax'
+---- TYPES
+INT, STRING
+====
