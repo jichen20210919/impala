@@ -257,6 +257,24 @@ class TestPaimonTopN(ImpalaTestSuite):
 
 
 @SkipIf.not_hdfs
+class TestPaimonRuntimeFilters(ImpalaTestSuite):
+  """Checks partition and fixed-bucket runtime-filter pruning for Paimon scans."""
+
+  @classmethod
+  def get_workload(cls):
+    return 'functional-query'
+
+  @classmethod
+  def add_test_dimensions(cls):
+    super(TestPaimonRuntimeFilters, cls).add_test_dimensions()
+    cls.ImpalaTestMatrix.add_constraint(
+        lambda v: v.get_value('table_format').file_format == 'parquet')
+
+  def test_paimon_runtime_filters(self, vector, unique_database):
+    self.run_test_case('QueryTest/paimon-runtime-filters', vector, unique_database)
+
+
+@SkipIf.not_hdfs
 class TestPaimonRoutingMatrix(ImpalaTestSuite):
   """Runs the routing-matrix queries (tables qm_*) with PAIMON_SCAN_TYPE=AUTO and JNI.
   Both modes are checked against the same expected rows, so the queries that AUTO

@@ -22,9 +22,12 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
 import org.apache.commons.lang3.SerializationUtils;
 import org.apache.impala.common.JniUtil;
+import org.apache.impala.thrift.TColumnValue;
 import org.apache.impala.thrift.TPaimonSplit;
 import org.apache.impala.thrift.TPaimonSplitKind;
+import org.apache.impala.util.paimon.PaimonSplitMetadata;
 import org.apache.paimon.globalindex.IndexedSplit;
+import org.apache.paimon.table.Table;
 import org.apache.paimon.io.DataInputView;
 import org.apache.paimon.io.DataInputViewStreamWrapper;
 import org.apache.paimon.io.DataOutputView;
@@ -72,6 +75,14 @@ public class PaimonSplit implements Serializable {
    */
   private Long mergedRowCount_;
 
+  /**
+   * Partition-key values for runtime filter pruning. Null/empty when unset.
+   */
+  private List<TColumnValue> partitionValues_;
+
+  /** DataSplit.bucket() for runtime bucket pruning. Null when unset. */
+  private Integer bucketId_;
+
   /** Wraps a single split. */
   public PaimonSplit(Split split) {
     this(Lists.newArrayList(split));
@@ -96,6 +107,19 @@ public class PaimonSplit implements Serializable {
 
   /** Merged row count for the count(*) metadata path, or null when unset. */
   public Long getMergedRowCount() { return mergedRowCount_; }
+
+  /**
+   * Stamps partition values and bucket id from the first underlying DataSplit for
+   * runtime filter pruning. No-op when the range is empty or not a DataSplit.
+   */
+  public void stampRuntimeFilterMetadata(Table table) {
+    Preconditions.checkNotNull(table);
+    if (split_ == null || split_.isEmpty()) return;
+    Split first = split_.get(0);
+    List<TColumnValue> partVals = PaimonSplitMetadata.partitionValues(table, first);
+    if (!partVals.isEmpty()) partitionValues_ = partVals;
+    bucketId_ = PaimonSplitMetadata.bucketId(first);
+  }
 
   /** True when every entry of this range is a {@link DataSplit}. */
   public boolean isDataSplit() { return isDataSplit_; }
@@ -303,6 +327,8 @@ public class PaimonSplit implements Serializable {
     this.isDataSplit_ = other.isDataSplit_;
     this.split_ = other.split_;
     this.mergedRowCount_ = other.mergedRowCount_;
+    this.partitionValues_ = other.partitionValues_;
+    this.bucketId_ = other.bucketId_;
   }
 
   /**
@@ -326,6 +352,10 @@ public class PaimonSplit implements Serializable {
       if (mergedRowCount_ != null) {
         paimonSplit.setMerged_row_count(mergedRowCount_);
       }
+      if (partitionValues_ != null && !partitionValues_.isEmpty()) {
+        paimonSplit.setPartition_values(partitionValues_);
+      }
+      if (bucketId_ != null) paimonSplit.setBucket_id(bucketId_);
       byte[] thriftData = JniUtil.serializeToThrift(paimonSplit, protocolFactory_);
       out.writeInt(thriftData.length);
       out.write(thriftData);
@@ -351,7 +381,17 @@ public class PaimonSplit implements Serializable {
           splits.add(deserializeSplit(data, splitKind(tPaimonSplit, index++)));
         }
       }
-      return new PaimonSplit(splits);
+      PaimonSplit result = new PaimonSplit(splits);
+      if (tPaimonSplit.isSetMerged_row_count()) {
+        result.setMergedRowCount(tPaimonSplit.getMerged_row_count());
+      }
+      if (tPaimonSplit.isSetPartition_values()) {
+        result.partitionValues_ = tPaimonSplit.getPartition_values();
+      }
+      if (tPaimonSplit.isSetBucket_id()) {
+        result.bucketId_ = tPaimonSplit.getBucket_id();
+      }
+      return result;
     } catch (Exception e) {
       throw new IOException("Error while serializing PaimonSplit", e);
     }

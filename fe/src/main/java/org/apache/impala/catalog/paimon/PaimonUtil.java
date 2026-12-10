@@ -508,6 +508,46 @@ public class PaimonUtil {
   }
 
   /**
+   * True when the table uses a fixed positive bucket count ({@code bucket > 0}).
+   */
+  public static boolean isFixedBucket(Table table) {
+    return CoreOptions.fromMap(table.options()).bucket() > 0;
+  }
+
+  /**
+   * Ordered bucket-key column names, or empty when not fixed-bucket / unavailable.
+   */
+  public static List<String> getBucketKeyNames(Table table) {
+    if (!isFixedBucket(table)) return java.util.Collections.emptyList();
+    if (table instanceof FileStoreTable) {
+      List<String> keys = ((FileStoreTable) table).schema().bucketKeys();
+      if (keys != null && !keys.isEmpty()) return keys;
+    }
+    String raw = table.options().get(CoreOptions.BUCKET_KEY.key());
+    if (raw == null || raw.isEmpty()) {
+      // Default: primary keys, else empty (full-row buckets are not RF-prunable).
+      return table.primaryKeys() == null ? java.util.Collections.emptyList() :
+          table.primaryKeys();
+    }
+    return Lists.newArrayList(raw.split(","));
+  }
+
+  /**
+   * Field indexes in {@code table.rowType()} for the bucket-key columns, in order.
+   */
+  public static List<Integer> getBucketKeyFieldIndexes(Table table) {
+    List<String> keys = getBucketKeyNames(table);
+    if (keys.isEmpty()) return java.util.Collections.emptyList();
+    List<Integer> indexes = Lists.newArrayListWithCapacity(keys.size());
+    for (String key : keys) {
+      int idx = getFieldIndexByNameIgnoreCase(table.rowType(), key.trim());
+      if (idx < 0) return java.util.Collections.emptyList();
+      indexes.add(idx);
+    }
+    return indexes;
+  }
+
+  /**
    * Returns true if the table has 'row-tracking.enabled', i.e. every row has the
    * _ROW_ID and _SEQUENCE_NUMBER system fields.
    */

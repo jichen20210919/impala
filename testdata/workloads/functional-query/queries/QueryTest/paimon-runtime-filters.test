@@ -1,0 +1,40 @@
+====
+---- QUERY
+# Partition-column runtime filters still return correct join results (native).
+SET PAIMON_SCAN_TYPE=native;
+SET RUNTIME_FILTER_MODE=GLOBAL;
+SET ENABLED_RUNTIME_FILTER_TYPES=ALL;
+select count(*) from functional_parquet.paimon_partitioned a
+join functional.alltypestiny b on a.userid = b.id
+where b.id between 1 and 2;
+---- RESULTS
+182
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Same join under JNI.
+SET PAIMON_SCAN_TYPE=jni;
+SET RUNTIME_FILTER_MODE=GLOBAL;
+SET ENABLED_RUNTIME_FILTER_TYPES=ALL;
+select count(*) from functional_parquet.paimon_partitioned a
+join functional.alltypestiny b on a.userid = b.id
+where b.id between 1 and 2;
+---- RESULTS
+182
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Fixed-bucket IN_LIST runtime filter join remains correct (JNI; PK fixed bucket).
+SET PAIMON_SCAN_TYPE=jni;
+SET RUNTIME_FILTER_MODE=GLOBAL;
+SET ENABLED_RUNTIME_FILTER_TYPES=IN_LIST;
+select count(*) from functional_parquet.qm_02_pk_fixed_bucket a
+join functional.alltypestiny b on a.id = b.id
+where b.id in (1, 2);
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====

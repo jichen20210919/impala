@@ -55,6 +55,9 @@ import org.apache.impala.catalog.KuduColumn;
 import org.apache.impala.catalog.PrimitiveType;
 import org.apache.impala.catalog.ScalarType;
 import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.paimon.table.Table;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.IdGenerator;
 import org.apache.impala.common.InternalException;
@@ -282,6 +285,8 @@ public final class RuntimeFilterGenerator {
       public final TColumnValue highValue;
       // Indicates if the data is actually stored in the data files
       public final boolean isColumnInDataFile;
+      // True when the target is exactly the Paimon fixed-bucket key column set.
+      public boolean isBoundByPaimonBucketKeys = false;
 
       public RuntimeFilterTarget(ScanNode targetNode, Expr targetExpr,
           boolean isBoundByPartitionColumns, boolean isColumnInDataFile,
@@ -324,6 +329,9 @@ public final class RuntimeFilterGenerator {
         tFilterTarget.setTarget_expr_slotids(tSlotIds);
         tFilterTarget.setIs_bound_by_partition_columns(isBoundByPartitionColumns);
         tFilterTarget.setIs_local_target(isLocalTarget);
+        if (isBoundByPaimonBucketKeys) {
+          tFilterTarget.setIs_bound_by_paimon_bucket_keys(true);
+        }
         if (node instanceof HdfsScanNode) {
           tFilterTarget.setIs_column_in_data_file(isColumnInDataFile);
         }
@@ -1275,7 +1283,9 @@ public final class RuntimeFilterGenerator {
    *     b. If the target is a KuduScanNode, the filter could be type MIN_MAX, and/or
    *        BLOOM, the target must be a slot ref on a column, and the comp op cannot
    *        be 'not distinct'.
-   *     c. If the target is a PaimonScanNode, the filter must be type BLOOM.
+   *     c. If the target is a PaimonScanNode, BLOOM is always allowed (row-level).
+   *        MIN_MAX and IN_LIST are allowed on partition columns for split pruning;
+   *        IN_LIST is also allowed on a single fixed-bucket key column.
    * A scan node may be used as a destination node for multiple runtime filters. This
    * method is called once per scan node to process all filters accumulated for it
    * for the entire query, per top-down traversal nature of the calling method
@@ -1339,11 +1349,33 @@ public final class RuntimeFilterGenerator {
           }
         }
       } else if (scanNode instanceof PaimonScanNode) {
-        // Paimon scan nodes only evaluate bloom filters on materialized rows.
-        if (filter.getType() != TRuntimeFilterType.BLOOM
-            || filter.isTimestampTruncation()) {
-          continue;
+        if (filter.isTimestampTruncation()) continue;
+        boolean boundByBucketKeys = false;
+        if (filter.getType() == TRuntimeFilterType.BLOOM) {
+          // BLOOM filters are evaluated on materialized rows.
+        } else if (filter.getType() == TRuntimeFilterType.MIN_MAX) {
+          // MIN_MAX is only used for partition-column split pruning.
+          if (!isBoundByPartitionColumns) continue;
+        } else {
+          Preconditions.checkState(filter.getType() == TRuntimeFilterType.IN_LIST);
+          if (isBoundByPartitionColumns) {
+            // Partition-column IN_LIST split pruning.
+          } else if (isBoundByPaimonBucketKeys(
+                         analyzer, targetExpr, (PaimonScanNode) scanNode)) {
+            boundByBucketKeys = true;
+          } else {
+            continue;
+          }
         }
+        TColumnValue lowValue = null;
+        TColumnValue highValue = null;
+        RuntimeFilter.RuntimeFilterTarget target =
+            new RuntimeFilter.RuntimeFilterTarget(scanNode, targetExpr,
+                isBoundByPartitionColumns, isColumnInDataFile, isLocalTarget,
+                lowValue, highValue);
+        target.isBoundByPaimonBucketKeys = boundByBucketKeys;
+        filter.addTarget(target);
+        continue;
       } else {
         // assign filters to KuduScanNode
         if (filter.getType() == TRuntimeFilterType.BLOOM) {
@@ -1517,6 +1549,25 @@ public final class RuntimeFilterGenerator {
       }
     }
     return true;
+  }
+
+  /**
+   * True when 'targetExpr' is a single SlotRef on exactly the (sole) fixed-bucket key
+   * column of the Paimon table. Multi-key bucket tables are not pruned via IN_LIST in
+   * v1 because runtime filters are single-column.
+   */
+  static private boolean isBoundByPaimonBucketKeys(
+      Analyzer analyzer, Expr targetExpr, PaimonScanNode scanNode) {
+    FeTable tbl = scanNode.getTupleDesc().getTable();
+    if (!(tbl instanceof FePaimonTable)) return false;
+    Table paimonTable = ((FePaimonTable) tbl).getPaimonApiTable();
+    if (!PaimonUtil.isFixedBucket(paimonTable)) return false;
+    List<String> bucketKeys = PaimonUtil.getBucketKeyNames(paimonTable);
+    if (bucketKeys.size() != 1) return false;
+    SlotRef slotRef = targetExpr.unwrapSlotRef(true);
+    if (slotRef == null || slotRef.getDesc().getColumn() == null) return false;
+    String colName = slotRef.getDesc().getColumn().getName();
+    return colName.equalsIgnoreCase(bucketKeys.get(0).trim());
   }
 
   /**

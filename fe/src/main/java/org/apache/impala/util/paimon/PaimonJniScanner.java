@@ -47,7 +47,6 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -72,8 +71,10 @@ public class PaimonJniScanner implements AutoCloseable {
   private RowType projectedSchema_;
   // Whether the batches start with the row kind of each row.
   private boolean readRowKind_ = false;
-  // Paimon data record iterator.
+  // Paimon data record iterator for the current split.
   private RecordReaderIterator<InternalRow> iterator_;
+  // Index of the PaimonSplit that is currently being read.
+  private int currentSplitIndex_ = 0;
   // batch size;
   int batchSize_;
   // paimon to arrow RecordBatch writer.
@@ -175,9 +176,6 @@ public class PaimonJniScanner implements AutoCloseable {
     JniUtil.setContextClassLoaderForThisThread(this.getClass().getClassLoader());
     writer_ = new PaimonArrowFormatNativeWriter(
         projectedSchema_, batchSize_, false, bufferAllocator_, readRowKind_);
-    // Create and scan the metadata table. A failure must surface to the backend;
-    // a null iterator would fail later as a generic NPE.
-    initReader();
   }
 
   /**
@@ -190,28 +188,45 @@ public class PaimonJniScanner implements AutoCloseable {
    * */
   public long GetNextBatch(long[] address) {
     if (!writer_.empty()) { writer_.reset(); }
-    int rows = 0;
-    for (int i = 0; i < batchSize_; i++) {
-      if (iterator_.hasNext()) {
-        boolean result = writer_.write(iterator_.next());
-        if (result) { rows++; }
-      } else {
-        break;
+    while (currentSplitIndex_ < splits_.size()) {
+      if (iterator_ == null || !iterator_.hasNext()) {
+        advanceToNextSplitReader();
+        if (iterator_ == null) {
+          break;
+        }
+      }
+      int rows = 0;
+      for (int i = 0; i < batchSize_; i++) {
+        if (iterator_.hasNext()) {
+          boolean result = writer_.write(iterator_.next());
+          if (result) { rows++; }
+        } else {
+          break;
+        }
+      }
+      if (rows > 0) {
+        totalRows_ += rows;
+        ArrowCStruct cStruct = writer_.flush();
+        address[0] = cStruct.schemaAddress();
+        address[1] = cStruct.arrayAddress();
+        address[2] = bufferAllocator_.getAllocatedMemory();
+        return rows;
       }
     }
-    totalRows_ += rows;
-    if (rows > 0) {
-      ArrowCStruct cStruct = writer_.flush();
-      address[0] = cStruct.schemaAddress();
-      address[1] = cStruct.arrayAddress();
-      address[2] = bufferAllocator_.getAllocatedMemory();
-      return rows;
-    } else {
-      return 0;
-    }
+    return 0;
   }
 
-  protected void initReader() {
+  private void advanceToNextSplitReader() {
+    PaimonUtil.closeQuitely(iterator_);
+    iterator_ = null;
+    if (currentSplitIndex_ >= splits_.size()) {
+      return;
+    }
+    initReader(currentSplitIndex_);
+    currentSplitIndex_++;
+  }
+
+  protected void initReader(int splitIndex) {
     try {
       ReadBuilder readBuilder = table_.newReadBuilder().withReadType(projectedSchema_);
       // Data filters stay in logical-row index space. Paimon projects them onto
@@ -222,16 +237,17 @@ public class PaimonJniScanner implements AutoCloseable {
       } else if (limit_ >= 0) {
         readBuilder.withLimit(limit_);
       }
-      // Create Iterator for given splits.
+      // Create Iterator for one assigned split at a time.
       List<Split> splits =
-          splits_.stream().map(PaimonSplit::getSplit).flatMap(Collection::stream)
+          splits_.get(splitIndex).getSplit().stream()
               .collect(Collectors.toList());
       RecordReader<InternalRow> reader = readBuilder.newRead().createReader(splits);
       iterator_ = new RecordReaderIterator<>(reader);
       String pushdown = topN_ != null ? " with topn " + topN_ :
           (limit_ >= 0 ? " with limit " + limit_ : "");
       LOG.info(String.format(
-          "Reading %d splits for %s%s", splits.size(), table_.fullName(), pushdown));
+          "Reading split %d (%d files) for %s%s",
+          splitIndex, splits.size(), table_.fullName(), pushdown));
     } catch (Exception ex) {
       throw new RuntimeException(
           "failed to init reader for " + table_.fullName(), ex);
