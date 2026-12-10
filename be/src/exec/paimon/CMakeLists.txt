@@ -36,6 +36,7 @@ add_library(ExecPaimon
  paimon-parquet-run-reader.cc
  paimon-dedup-merge-function.cc
  paimon-aggregation-merge-function.cc
+ paimon-first-row-merge-function.cc
  paimon-mor-merger.cc
  paimon-mor-scan-node.cc
  paimon-delete-node.cc
@@ -136,6 +137,7 @@ add_library(ExecPaimonTests STATIC
   paimon-run-reader-test.cc
   paimon-dedup-merge-function-test.cc
   paimon-aggregation-merge-function-test.cc
+  paimon-first-row-merge-function-test.cc
   paimon-predicate-converter-test.cc
 )
 add_dependencies(ExecPaimonTests gen-deps)
@@ -148,4 +150,6 @@ ADD_UNIFIED_BE_LSAN_TEST(paimon-run-reader-test PaimonRunReaderTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-dedup-merge-function-test PaimonDedupMergeFunctionTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-aggregation-merge-function-test
     PaimonAggregationMergeFunctionTest.*)
+ADD_UNIFIED_BE_LSAN_TEST(paimon-first-row-merge-function-test
+    PaimonFirstRowMergeFunctionTest.*)
 ADD_UNIFIED_BE_LSAN_TEST(paimon-predicate-converter-test PaimonPredicateConverterTest.*)

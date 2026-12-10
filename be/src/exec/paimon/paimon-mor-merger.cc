@@ -160,6 +160,7 @@ Status PaimonMorMerger::GetNextSingleRun(PaimonKeyValue* out, bool* eos) {
       PaimonKeyValue same = std::move(batches_[kIdx].rows[batch_pos_[kIdx]++]);
       merge_fn_->Add(same);
     }
+    RETURN_IF_ERROR(merge_fn_->GetError());
     std::optional<PaimonKeyValue> result = merge_fn_->Result();
     if (!result.has_value()) continue;
     *out = std::move(*result);
@@ -183,6 +184,7 @@ Status PaimonMorMerger::GetNextMultiRun(PaimonKeyValue* out, bool* eos) {
       merge_fn_->Add(same.kv);
       RETURN_IF_ERROR(AdvanceHeap(same.reader_idx));
     }
+    RETURN_IF_ERROR(merge_fn_->GetError());
     std::optional<PaimonKeyValue> result = merge_fn_->Result();
     if (!result.has_value()) continue;
     *out = std::move(*result);

@@ -431,6 +431,37 @@ class TestPaimonThreeWayBaselineHarness(ImpalaTestSuite):
     assert 'PostMergeConjuncts: codegen' in on_result.runtime_profile
     assert 'PostMergeConjuncts: interpreted' in off_result.runtime_profile
 
+  def test_forced_native_hdfs_mor_first_row(self, vector, unique_database):
+    """C31c: forced first-row keeps the oldest value. AUTO stays table-state.
+
+    qm_04_pk_first_row is raw-convertible, so this builds an overlapping
+    bucket instead. Two inserts of the same key must not become a later value.
+    """
+    tbl = '%s.paimon_first_row_mor' % unique_database
+    self.execute_query(
+        "create table %s (id int, name string, primary key(id)) "
+        "stored as paimon tblproperties ('bucket'='1', "
+        "'merge-engine'='first-row', 'deletion-vectors.enabled'='false')" % tbl)
+    self.execute_query("insert into %s values (1, 'old')" % tbl)
+    self.execute_query("insert into %s values (1, 'new')" % tbl)
+    sql = 'select id, name from %s order by id' % tbl
+    explain = self._explain_text(sql, 'native_hdfs')
+    assert 'SCAN PAIMON MOR' in explain
+    assert 'merge engine: first-row' in explain
+    jni = self._query_rows(sql, 'jni')
+    hdfs = self._query_rows(sql, 'native_hdfs')
+    native = self._query_rows(sql, 'native')
+    assert jni == hdfs
+    assert jni == native
+    assert len(jni) == 1
+    assert jni[0].endswith('old')
+    auto_explain = self._explain_text(sql, 'auto')
+    assert 'SCAN PAIMON MOR' not in auto_explain
+    jni_explain = self._explain_text(sql, 'jni')
+    native_explain = self._explain_text(sql, 'native')
+    assert 'SCAN PAIMON MOR' not in jni_explain
+    assert 'SCAN PAIMON MOR' not in native_explain
+
   def test_forced_native_hdfs_mor_dedup(self, vector):
     """C24/C26: forced NATIVE_HDFS selects direct Parquet dedup MOR."""
     sql = 'select count(*) from functional_parquet.paimon_pk_mor'
