@@ -1146,6 +1146,11 @@ enum TImpalaQueryOptions {
   // Only scan.*, source.split.*, read.batch-size, and consumer-id are allowed.
   // Applied with table.copy(options) for JNI and merged into native table_options.
   PAIMON_SCAN_OPTIONS = 212
+
+  // Selects the Paimon writer: JNI, AUTO (default), or NATIVE. AUTO uses the native
+  // writer when PaimonWriteRouter allows (append unaware/fixed and PK fixed-bucket);
+  // otherwise JNI. NATIVE fails if the table is not native-eligible. Case-insensitive.
+  PAIMON_WRITE_TYPE = 213
 }
 
 // The summary of a DML statement.

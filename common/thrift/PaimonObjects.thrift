@@ -262,15 +262,14 @@ struct TPaimonSplit {
 // Which backend writer implementation the planner selected for INSERT.
 enum TPaimonWriteType {
   PAIMON_WRITE_JNI = 0
-  // Reserved for a follow-up commit that adds the native writer + AUTO routing.
   PAIMON_WRITE_NATIVE = 1
 }
 
-// Parameters of the Paimon table sink used by INSERT (JNI in this commit).
+// Parameters of the Paimon table sink used by INSERT.
 struct TPaimonTableSink {
   // Root location of the Paimon table.
   1: required string table_location
-  // Options passed to the writer (Java table.copy() / later paimon-cpp).
+  // Options passed to the writer (Java table.copy() / paimon-cpp WriteContext).
   2: required map<string, string> write_options
   // Names of the Paimon fields, in Paimon schema order.
   3: required list<string> field_names
@@ -294,10 +293,14 @@ struct TPaimonTableSink {
   10: required list<i32> field_timestamp_precision
   // For each Paimon field (in schema order), whether it is a TIMESTAMP_LTZ field.
   11: required list<bool> field_is_timestamp_ltz
-  // Selected writer implementation. This commit always sets PAIMON_WRITE_JNI.
+  // Selected writer implementation (from PAIMON_WRITE_TYPE + PaimonWriteRouter).
   12: required TPaimonWriteType write_type = TPaimonWriteType.PAIMON_WRITE_JNI
   // Java-serialized Paimon Table. Required when write_type is PAIMON_WRITE_JNI.
   13: optional binary jni_tbl_obj
+  // Commit user shared with catalogd finalize params (PrintId(query_id)).
+  14: optional string commit_user
+  // EXPLAIN / profile reason when AUTO selected JNI (unset for NATIVE / forced JNI).
+  15: optional string write_fallback_reason
 }
 
 enum TPaimonOperation {

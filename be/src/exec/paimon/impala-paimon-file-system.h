@@ -36,12 +36,13 @@ namespace io {
 class RequestContext;
 }
 
-/// paimon::FileSystem implementation used by the native Paimon scanner. Data reads go
-/// through the Impala IoMgr (and its data cache) on 'reader_context'. File metadata
-/// comes from libhdfs and is cached per path. Write operations are not supported.
+/// paimon::FileSystem implementation used by native Paimon scan and write.
+/// Reads go through the Impala IoMgr when 'reader_context' is set. File metadata and
+/// writes use libhdfs. Write-only construction (null reader/completer) is used by the
+/// native table sink.
 ///
-/// Thread-safe. 'reader_context' and 'async_completer' must outlive this object and
-/// every stream it opens. Drain 'async_completer' before destroying those streams.
+/// Thread-safe. When non-null, 'reader_context' and 'async_completer' must outlive this
+/// object and every stream it opens. Drain 'async_completer' before destroying streams.
 class ImpalaPaimonFileSystem : public paimon::FileSystem {
  public:
   /// 'cache_options' is a combination of io::BufferOpts caching flags applied to every
@@ -49,6 +50,10 @@ class ImpalaPaimonFileSystem : public paimon::FileSystem {
   /// 'async_completer' completes ReadAsync() without blocking the caller.
   ImpalaPaimonFileSystem(io::RequestContext* reader_context, int cache_options,
       PaimonAsyncReadCompleter* async_completer);
+
+  /// Write-oriented constructor: Open() is unsupported; Create/Mkdirs/Rename/Delete use
+  /// libhdfs only.
+  ImpalaPaimonFileSystem();
 
   paimon::Result<std::unique_ptr<paimon::InputStream>> Open(
       const std::string& path) const override;

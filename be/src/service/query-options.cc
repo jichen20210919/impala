@@ -1511,6 +1511,13 @@ Status impala::SetQueryOption(TImpalaQueryOptions::type option, const string& va
         query_options->__set_paimon_scan_options(value);
         break;
       }
+      case TImpalaQueryOptions::PAIMON_WRITE_TYPE: {
+        TPaimonWriteTypeMode::type enum_type;
+        RETURN_IF_ERROR(GetThriftEnum(value, "paimon write type",
+            _TPaimonWriteTypeMode_VALUES_TO_NAMES, &enum_type));
+        query_options->__set_paimon_write_type(enum_type);
+        break;
+      }
       default:
         string key = to_string(option);
         if (IsRemovedQueryOption(key)) {

@@ -57,11 +57,6 @@ inline paimon::Status ToPaimonStatus(const Status& status) {
   return paimon::Status::IOError(status.GetDetail());
 }
 
-/// Returned by every write operation of the Impala Paimon file system.
-inline paimon::Status ReadOnlyFileSystemError() {
-  return paimon::Status::NotImplemented("Impala Paimon file system is read-only");
-}
-
 /// Parses a split serialized by the frontend PaimonSplit.serialize(): a 4-byte length
 /// prefix followed by a thrift TPaimonSplit.
 inline Status ParsePaimonSplit(const std::string& split_bytes, TPaimonSplit* split) {

@@ -19,9 +19,11 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <fcntl.h>
 
 #include "common/status.h"
 #include "exec/paimon/impala-paimon-input-stream.h"
+#include "exec/paimon/impala-paimon-output-stream.h"
 #include "exec/paimon/paimon-async-read-completer.h"
 #include "exec/paimon/paimon-native-util.h"
 #include "runtime/hdfs-fs-cache.h"
@@ -61,6 +63,9 @@ ImpalaPaimonFileSystem::ImpalaPaimonFileSystem(RequestContext* reader_context,
   DCHECK(async_completer_ != nullptr);
   DCHECK_EQ(cache_options_ & BufferOpts::USE_HDFS_CACHE, 0);
 }
+
+ImpalaPaimonFileSystem::ImpalaPaimonFileSystem()
+  : reader_context_(nullptr), cache_options_(0), async_completer_(nullptr) {}
 
 bool ImpalaPaimonFileSystem::PathInfoCache::Lookup(
     const string& path, PathInfo* info) const {
@@ -106,6 +111,10 @@ paimon::Status ImpalaPaimonFileSystem::GetPathInfo(
 
 paimon::Result<unique_ptr<paimon::InputStream>> ImpalaPaimonFileSystem::Open(
     const string& path) const {
+  if (reader_context_ == nullptr || async_completer_ == nullptr) {
+    return paimon::Status::Invalid(
+        "ImpalaPaimonFileSystem Open requires a reader context");
+  }
   PathInfo info;
   PAIMON_RETURN_NOT_OK(GetPathInfo(path, &info));
   if (info.is_dir) return paimon::Status::Invalid("Cannot open directory ", path);
@@ -116,20 +125,56 @@ paimon::Result<unique_ptr<paimon::InputStream>> ImpalaPaimonFileSystem::Open(
 
 paimon::Result<unique_ptr<paimon::OutputStream>> ImpalaPaimonFileSystem::Create(
     const string& path, bool overwrite) const {
-  return ReadOnlyFileSystemError();
+  hdfsFS fs = nullptr;
+  PAIMON_RETURN_NOT_OK(GetConnection(path, &fs));
+  int flags = O_WRONLY;
+  if (!overwrite) flags |= O_EXCL;
+  hdfsFile file = hdfsOpenFile(fs, path.c_str(), flags, 0, 0, 0);
+  if (file == nullptr) {
+    return paimon::Status::IOError(
+        GetHdfsErrorMsg("Failed to create file ", path));
+  }
+  return unique_ptr<paimon::OutputStream>(
+      new ImpalaPaimonOutputStream(fs, file, path));
 }
 
 paimon::Status ImpalaPaimonFileSystem::Mkdirs(const string& path) const {
-  return ReadOnlyFileSystemError();
+  hdfsFS fs = nullptr;
+  PAIMON_RETURN_NOT_OK(GetConnection(path, &fs));
+  if (hdfsCreateDirectory(fs, path.c_str()) != 0) {
+    // Idempotent mkdir: succeed if the directory already exists.
+    hdfsFileInfo* info = hdfsGetPathInfo(fs, path.c_str());
+    if (info != nullptr) {
+      bool is_dir = info->mKind == kObjectKindDirectory;
+      hdfsFreeFileInfo(info, 1);
+      if (is_dir) return paimon::Status::OK();
+    }
+    return paimon::Status::IOError(
+        GetHdfsErrorMsg("Failed to create directory ", path));
+  }
+  return paimon::Status::OK();
 }
 
 paimon::Status ImpalaPaimonFileSystem::Rename(
     const string& src, const string& dst) const {
-  return ReadOnlyFileSystemError();
+  hdfsFS fs = nullptr;
+  PAIMON_RETURN_NOT_OK(GetConnection(src, &fs));
+  if (hdfsRename(fs, src.c_str(), dst.c_str()) != 0) {
+    return paimon::Status::IOError(
+        GetHdfsErrorMsg("Failed to rename ", src + " to " + dst));
+  }
+  return paimon::Status::OK();
 }
 
 paimon::Status ImpalaPaimonFileSystem::Delete(const string& path, bool recursive) const {
-  return ReadOnlyFileSystemError();
+  hdfsFS fs = nullptr;
+  PAIMON_RETURN_NOT_OK(GetConnection(path, &fs));
+  if (hdfsDelete(fs, path.c_str(), recursive ? 1 : 0) != 0) {
+    if (errno == ENOENT) return paimon::Status::OK();
+    return paimon::Status::IOError(
+        GetHdfsErrorMsg("Failed to delete ", path));
+  }
+  return paimon::Status::OK();
 }
 
 paimon::Result<paimon::FileStatus> ImpalaPaimonFileSystem::GetFileStatus(
