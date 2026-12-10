@@ -57,6 +57,7 @@ import org.apache.impala.thrift.TScanRange;
 import org.apache.impala.thrift.TScanRangeLocation;
 import org.apache.impala.thrift.TScanRangeLocationList;
 import org.apache.impala.thrift.TScanRangeSpec;
+import org.apache.impala.thrift.TVirtualColumnType;
 import org.apache.impala.util.ExecutorMembershipSnapshot;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.DataTable;
@@ -180,7 +181,10 @@ public class PaimonScanNode extends ScanNode {
     List<Integer> projection = new ArrayList<>();
     for (SlotDescriptor sd : desc_.getSlots()) {
       if (sd.isVirtualColumn()) {
-        throw new AnalysisException("Paimon Scanner doesn't support virtual columns.");
+        // ROW__KIND is filled by the backend from the row kind of each record.
+        if (sd.getVirtualColumnType() == TVirtualColumnType.PAIMON_ROW_KIND) continue;
+        throw new AnalysisException("Paimon Scanner doesn't support virtual column "
+            + sd.getVirtualColumnType() + ".");
       }
       // A nested slot, e.g. 's.f', reads its whole top-level column.
       PaimonColumn paimonColumn = (PaimonColumn) table_.getColumns().get(

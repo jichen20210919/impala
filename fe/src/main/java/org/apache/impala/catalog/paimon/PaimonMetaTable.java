@@ -23,6 +23,7 @@ import com.google.common.collect.ImmutableSet;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.TableName;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.VirtualColumn;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.thrift.TTableStats;
@@ -30,6 +31,7 @@ import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.table.system.SystemTableLoader;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -83,6 +85,12 @@ public class PaimonMetaTable extends SchemaAwareForwardingFePaimonTable
   public TableName getTableName() {
     return new TableName(getDb().getName(), getName(), metaTableName_);
   }
+
+  /**
+   * Metadata tables don't have the virtual columns, e.g. ROW__KIND, of the data table.
+   */
+  @Override
+  public List<VirtualColumn> getVirtualColumns() { return Collections.emptyList(); }
 
   @Override
   public long getNumRows() { return -1; }

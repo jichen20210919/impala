@@ -53,6 +53,12 @@ public class PaimonArrowFormatNativeWriter implements AutoCloseable {
     this(new PaimonArrowFormatWriter(rowType, writeBatchSize, caseSensitive, allocator));
   }
 
+  public PaimonArrowFormatNativeWriter(RowType rowType, int writeBatchSize,
+      boolean caseSensitive, BufferAllocator allocator, boolean writeRowKind) {
+    this(new PaimonArrowFormatWriter(
+        rowType, writeBatchSize, caseSensitive, allocator, writeRowKind));
+  }
+
   private PaimonArrowFormatNativeWriter(PaimonArrowFormatWriter arrowFormatWriter) {
     this.realWriter_ = arrowFormatWriter;
     BufferAllocator allocator = realWriter_.getAllocator();
