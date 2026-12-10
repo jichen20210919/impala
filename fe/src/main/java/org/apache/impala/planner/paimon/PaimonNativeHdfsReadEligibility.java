@@ -43,9 +43,9 @@ import java.util.Set;
  * {@code NATIVE_HDFS}. Other outcomes stay on the table-state router under
  * AUTO, and fail closed when {@code NATIVE_HDFS} is forced. Full-file Avro
  * with a deletion vector is eligible. Partial or multi-range Avro+DV is not.
- * Non-raw splits are not an execution route yet. Parked merge engines report
- * {@code UNSUPPORTED_MERGE_ENGINE}. Other non-raw splits report
- * {@code REQUIRES_LSM_MERGE}.
+ * Parquet dedup with no deletion vector is {@code NATIVE_HDFS_MOR_NO_DV}.
+ * Parked merge engines report {@code UNSUPPORTED_MERGE_ENGINE}. Other
+ * non-raw splits report {@code REQUIRES_LSM_MERGE}.
  */
 public final class PaimonNativeHdfsReadEligibility {
   /**

@@ -21,6 +21,7 @@ package org.apache.impala.planner.paimon;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.catalog.Catalog;
@@ -47,14 +48,14 @@ import java.util.Collections;
 
 /**
  * Dedup-only MOR gates. Aggregation, partial-update, and first-row are
- * parked. Execution is still closed.
+ * parked. Forced execution is enabled for Parquet dedup with no DV.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
 
   @Test
-  public void testExecutionStillClosed() {
-    assertFalse(PaimonMorEligibility.EXECUTION_ENABLED);
+  public void testExecutionEnabledForDedup() {
+    assertTrue(PaimonMorEligibility.EXECUTION_ENABLED);
   }
 
   @Test

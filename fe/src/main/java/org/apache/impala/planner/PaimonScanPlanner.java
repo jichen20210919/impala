@@ -88,6 +88,13 @@ public class PaimonScanPlanner {
    */
   static final boolean AUTO_FULL_FILE_AVRO_DV = true;
 
+  /**
+   * AUTO selects Parquet dedup MOR with no deletion vector when this is
+   * true. Forced NATIVE_HDFS does not consult it. C24 leaves it false so
+   * AUTO keeps the table-state route; C25 turns it on.
+   */
+  static final boolean AUTO_PARQUET_DEDUP_MOR_NO_DV = false;
+
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
 
@@ -146,8 +153,19 @@ public class PaimonScanPlanner {
     PaimonScanPlanContext planCtx = PaimonScanPlanContext.plan(apiTable,
         PaimonJniReadFilter.empty(), Collections.emptyList(), /* topN */ null,
         /* limit */ -1, /* canPushLimit */ false);
-    String block = executionBlockReason((DataTable) apiTable, planCtx, !failClosed);
+    Result eligibility = PaimonNativeHdfsReadEligibility.evaluate(
+        (DataTable) apiTable, planCtx.getPaimonSplits());
+    String block = executionBlockReason(
+        (DataTable) apiTable, eligibility, planCtx, !failClosed);
     if (block != null) return blocked(failClosed, block);
+    if (eligibility.getOutcome() == Outcome.NATIVE_HDFS_MOR_NO_DV) {
+      PaimonMorScanNode mor = new PaimonMorScanNode(
+          ctx_.getNextNodeId(), tblRef_, conjuncts_, table_, planCtx.getPaimonSplits());
+      mor.init(analyzer_);
+      LOG.info("Paimon scan of {} uses Impala HDFS readers for dedup merge",
+          table_.getFullName());
+      return mor;
+    }
     PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
         ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, planCtx);
     if (scan.hasDeletionVectors()) {
@@ -201,11 +219,16 @@ public class PaimonScanPlanner {
    * {@link #AUTO_RAW_AVRO_NO_DV} is set, and Avro plus a deletion vector when
    * {@link #AUTO_FULL_FILE_AVRO_DV} is set.
    */
-  private static String executionBlockReason(DataTable table,
+  private static String executionBlockReason(DataTable table, Result result,
       PaimonScanPlanContext planCtx, boolean autoRoute) {
     List<PaimonSplit> splits = planCtx.getPaimonSplits();
-    Result result = PaimonNativeHdfsReadEligibility.evaluate(table, splits);
     if (!result.isEligible()) return result.getReason();
+    if (result.getOutcome() == Outcome.NATIVE_HDFS_MOR_NO_DV) {
+      if (autoRoute && !AUTO_PARQUET_DEDUP_MOR_NO_DV) {
+        return PaimonNativeHdfsReadEligibility.REQUIRES_LSM_MERGE;
+      }
+      return null;
+    }
     if (result.getOutcome() != Outcome.NATIVE_HDFS_RAW_NO_DV
         && result.getOutcome() != Outcome.NATIVE_HDFS_RAW_WITH_DV) {
       return "unsupported outcome " + result.getOutcome().name();

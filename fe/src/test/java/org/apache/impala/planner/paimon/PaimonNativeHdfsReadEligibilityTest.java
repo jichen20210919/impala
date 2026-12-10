@@ -148,7 +148,7 @@ public class PaimonNativeHdfsReadEligibilityTest {
   }
 
   @Test
-  public void testDedupNonRawStillRequiresLsmMerge() throws Exception {
+  public void testDedupNonRawIsMorNoDv() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT())
         .column("v", DataTypes.STRING())
@@ -158,8 +158,16 @@ public class PaimonNativeHdfsReadEligibilityTest {
         .option(CoreOptions.MERGE_ENGINE.key(),
             CoreOptions.MergeEngine.DEDUPLICATE.toString())
         .build();
-    assertEquals("REQUIRES_LSM_MERGE", checkWithSplits(schema,
-        new PaimonSplit(dataSplit("data-1.parquet"))));
+    assertNull(checkWithSplits(schema, new PaimonSplit(dataSplit("data-1.parquet"))));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      PaimonNativeHdfsReadEligibility.Result result =
+          PaimonNativeHdfsReadEligibility.evaluate(table,
+              Collections.singletonList(new PaimonSplit(dataSplit("data-1.parquet"))));
+      assertEquals(
+          PaimonNativeHdfsReadEligibility.Outcome.NATIVE_HDFS_MOR_NO_DV,
+          result.getOutcome());
+    }
   }
 
   @Test

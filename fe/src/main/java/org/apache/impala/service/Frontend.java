@@ -157,6 +157,7 @@ import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FeShowFileStmtSupport;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
+import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
@@ -3145,6 +3146,7 @@ public class Frontend {
     // A previous attempt may have enabled NATIVE_HDFS and then failed before
     // descriptor serialization. Start each planning attempt unmarked.
     PaimonNativeHdfsDescriptor.clear();
+    PaimonMorSystemColumns.clear();
     TQueryCtx queryCtx = planCtx.getQueryContext();
 
     // Determine if an OpenTelemetry trace should be created for this query, and if so,
