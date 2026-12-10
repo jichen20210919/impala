@@ -140,6 +140,13 @@ class RuntimeFilter {
     return filter_desc().targets[target_ndx].is_bound_by_partition_columns;
   }
 
+  bool IsBoundByPaimonBucketKeys(int plan_id) const {
+    int target_ndx = filter_desc().planid_to_target_ndx.at(plan_id);
+    const TRuntimeFilterTargetDesc& target = filter_desc().targets[target_ndx];
+    return target.__isset.is_bound_by_paimon_bucket_keys
+        && target.is_bound_by_paimon_bucket_keys;
+  }
+
   bool IsColumnInDataFile(int plan_id) const {
     int target_ndx = filter_desc().planid_to_target_ndx.at(plan_id);
     return filter_desc().targets[target_ndx].is_column_in_data_file;

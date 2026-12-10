@@ -17,6 +17,7 @@
 
 #include "exec/paimon/paimon-scan-node.h"
 #include "common/status.h"
+#include "exec/paimon/paimon-bucket-pruner.h"
 #include "exec/arrow-converter.h"
 #include "exec/exec-node-util.h"
 #include "exec/exec-node.inline.h"
@@ -25,9 +26,10 @@
 #include "exec/paimon/paimon-scanner-factory.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/scratch-tuple-batch.h"
-#include "gen-cpp/control_service.pb.h"
+#include "gen-cpp/common.pb.h"
 #include "gen-cpp/PaimonObjects_types.h"
 #include "runtime/date-value.h"
+#include "runtime/mem-pool.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-filter.inline.h"
 #include "gutil/strings/substitute.h"
@@ -35,7 +37,9 @@
 #include "runtime/string-value.inline.h"
 #include "runtime/tuple-row.h"
 #include "service/hs2-util.h"
+#include "util/in-list-filter.h"
 #include "util/runtime-profile-counters.h"
+#include "rpc/thrift-util.h"
 
 #include <arrow/array.h>
 #include <arrow/c/bridge.h>
@@ -45,6 +49,22 @@
 #include "common/names.h"
 
 namespace impala {
+
+namespace {
+
+void ColumnValuePBToThrift(const ColumnValuePB& pb, TColumnValue* out) {
+  if (pb.has_bool_val()) out->__set_bool_val(pb.bool_val());
+  if (pb.has_byte_val()) out->__set_byte_val(static_cast<int8_t>(pb.byte_val()));
+  if (pb.has_short_val()) out->__set_short_val(static_cast<int16_t>(pb.short_val()));
+  if (pb.has_int_val()) out->__set_int_val(pb.int_val());
+  if (pb.has_long_val()) out->__set_long_val(pb.long_val());
+  if (pb.has_double_val()) out->__set_double_val(pb.double_val());
+  if (pb.has_string_val()) out->__set_string_val(pb.string_val());
+  if (pb.has_binary_val()) out->__set_binary_val(pb.binary_val());
+  if (pb.has_date_val()) out->__set_date_val(pb.date_val());
+}
+
+} // namespace
 
 /// Name of the row kind column that holds the row kind of each record. The JNI scanner
 /// may lower case it, so it is compared case insensitively.
@@ -106,7 +126,10 @@ Status PaimonScanNode::Prepare(RuntimeState* state) {
   splits_empty_ = scan_range_params_->empty();
   for (FilterContext& ctx : filter_ctxs_) {
     ctx.stats->RegisterCounterGroup(FilterStats::ROWS_KEY);
+    ctx.stats->RegisterCounterGroup(FilterStats::SPLITS_KEY);
   }
+  splits_skipped_by_rf_counter_ =
+      ADD_COUNTER(runtime_profile(), "PaimonSplitsSkippedByRuntimeFilter", TUnit::UNIT);
   filter_rows_considered_.resize(filter_ctxs_.size());
   filter_rows_rejected_.resize(filter_ctxs_.size());
 
@@ -130,6 +153,8 @@ Status PaimonScanNode::Open(RuntimeState* state) {
     return Status::OK();
   }
   if (!filter_ctxs_.empty()) WaitForRuntimeFilters(state, filter_ctxs_);
+  RETURN_IF_ERROR(PruneSurvivingScanRanges(state));
+  if (splits_empty_) return Status::OK();
   scanner_.reset(PaimonScannerFactory::CreateScanner(state, *this));
   RETURN_IF_ERROR(scanner_->Prepare(state));
   RETURN_IF_ERROR(scanner_->Init(state));
@@ -284,8 +309,11 @@ Status PaimonScanNode::SumMergedRowCountsFromRanges(int64_t* row_count) {
   DCHECK(row_count != nullptr);
   DCHECK(count_star_metadata());
   *row_count = 0;
-  if (splits_empty_ || scan_range_params_ == nullptr) return Status::OK();
-  for (const ScanRangeParamsPB& params : *scan_range_params_) {
+  if (splits_empty_) return Status::OK();
+  // Prefer ranges that survived runtime-filter pruning; fall back when pruning
+  // was not run (e.g. Open short-circuited before WaitForRuntimeFilters).
+  const bool use_surviving = !surviving_scan_ranges_.empty();
+  auto add_range = [&](const ScanRangeParamsPB& params) -> Status {
     DCHECK(params.scan_range().has_paimon_split());
     TPaimonSplit t_split;
     RETURN_IF_ERROR(ParsePaimonSplit(params.scan_range().paimon_split(), &t_split));
@@ -295,8 +323,247 @@ Status PaimonScanNode::SumMergedRowCountsFromRanges(int64_t* row_count) {
           table_name_));
     }
     *row_count += t_split.merged_row_count;
+    return Status::OK();
+  };
+  if (use_surviving) {
+    for (const ScanRangeParamsPB* params : surviving_scan_ranges_) {
+      RETURN_IF_ERROR(add_range(*params));
+    }
+  } else if (scan_range_params_ != nullptr) {
+    for (const ScanRangeParamsPB& params : *scan_range_params_) {
+      RETURN_IF_ERROR(add_range(params));
+    }
   }
   return Status::OK();
+}
+
+Status PaimonScanNode::WritePartitionColumnSlot(Tuple* tuple,
+    const SlotDescriptor* slot_desc, const TColumnValue& value, MemPool* pool) {
+  DCHECK(tuple != nullptr);
+  DCHECK(slot_desc != nullptr);
+  const ColumnType& type = slot_desc->type();
+  const bool is_null = !isOneFieldSet(value);
+  if (is_null) {
+    tuple->SetNull(slot_desc->null_indicator_offset());
+    return Status::OK();
+  }
+  tuple->SetNotNull(slot_desc->null_indicator_offset());
+  void* slot = tuple->GetSlot(slot_desc->tuple_offset());
+  switch (type.type) {
+    case TYPE_BOOLEAN:
+      *reinterpret_cast<bool*>(slot) = value.bool_val;
+      break;
+    case TYPE_TINYINT:
+      *reinterpret_cast<int8_t*>(slot) = value.byte_val;
+      break;
+    case TYPE_SMALLINT:
+      *reinterpret_cast<int16_t*>(slot) = value.short_val;
+      break;
+    case TYPE_INT:
+      *reinterpret_cast<int32_t*>(slot) = value.int_val;
+      break;
+    case TYPE_BIGINT:
+      *reinterpret_cast<int64_t*>(slot) = value.long_val;
+      break;
+    case TYPE_FLOAT:
+      *reinterpret_cast<float*>(slot) = static_cast<float>(value.double_val);
+      break;
+    case TYPE_DOUBLE:
+      *reinterpret_cast<double*>(slot) = value.double_val;
+      break;
+    case TYPE_DATE:
+      *reinterpret_cast<DateValue*>(slot) = DateValue(value.date_val);
+      break;
+    case TYPE_STRING:
+    case TYPE_VARCHAR:
+    case TYPE_CHAR: {
+      StringValue* sv = reinterpret_cast<StringValue*>(slot);
+      if (value.__isset.string_val) {
+        const string& s = value.string_val;
+        char* copy = reinterpret_cast<char*>(pool->Allocate(s.size()));
+        memcpy(copy, s.data(), s.size());
+        sv->Assign(copy, s.size());
+      } else {
+        return Status("Missing string_val for Paimon partition column");
+      }
+      break;
+    }
+    default:
+      return Status(strings::Substitute(
+          "Unsupported Paimon partition column type $0", type.DebugString()));
+  }
+  return Status::OK();
+}
+
+Status PaimonScanNode::ComputeAllowedBuckets(
+    std::unordered_set<int32_t>* allowed_buckets, bool* bucket_prune_active) {
+  DCHECK(allowed_buckets != nullptr);
+  DCHECK(bucket_prune_active != nullptr);
+  *bucket_prune_active = false;
+  allowed_buckets->clear();
+
+  if (!scan_node_.__isset.fixed_bucket_count || scan_node_.fixed_bucket_count <= 0) {
+    return Status::OK();
+  }
+  bool any_bucket_rf = false;
+  for (const FilterContext& ctx : filter_ctxs_) {
+    if (ctx.filter->IsBoundByPaimonBucketKeys(id_)) any_bucket_rf = true;
+  }
+  if (!any_bucket_rf) return Status::OK();
+
+  std::string table_obj;
+  if (scan_node_.__isset.paimon_table_obj_for_bucket_rf) {
+    table_obj = scan_node_.paimon_table_obj_for_bucket_rf;
+  } else if (scan_node_.__isset.jni_scan_setting) {
+    table_obj = scan_node_.jni_scan_setting.paimon_table_obj;
+  }
+  if (table_obj.empty()) {
+    return Status("Missing Paimon table object for bucket runtime-filter pruning");
+  }
+  if (!scan_node_.__isset.bucket_key_field_indexes
+      || scan_node_.bucket_key_field_indexes.empty()) {
+    return Status("Missing bucket key field indexes for Paimon bucket runtime filters");
+  }
+  const int bucket_key_field_index = scan_node_.bucket_key_field_indexes[0];
+  const int num_buckets = scan_node_.fixed_bucket_count;
+
+  bool have_intersection = false;
+  for (const FilterContext& ctx : filter_ctxs_) {
+    if (!ctx.filter->IsBoundByPaimonBucketKeys(id_)) continue;
+    if (!ctx.filter->HasFilter() || ctx.filter->AlwaysTrue()) continue;
+    if (ctx.filter->AlwaysFalse()) {
+      *bucket_prune_active = true;
+      return Status::OK();
+    }
+    InListFilter* in_list = ctx.filter->get_in_list_filter();
+    if (in_list == nullptr) continue;
+    *bucket_prune_active = true;
+
+    InListFilterPB in_list_pb;
+    InListFilter::ToProtobuf(in_list, &in_list_pb);
+    TPaimonColumnValueList value_list;
+    for (const ColumnValuePB& pb : in_list_pb.value()) {
+      TColumnValue tv;
+      ColumnValuePBToThrift(pb, &tv);
+      value_list.values.push_back(std::move(tv));
+    }
+    std::string values_thrift;
+    RETURN_IF_ERROR(ThriftSerializer(false).SerializeToString(&value_list, &values_thrift));
+
+    std::unordered_set<int32_t> filter_buckets;
+    RETURN_IF_ERROR(PaimonBucketPruner::AllowedBuckets(table_obj, bucket_key_field_index,
+        num_buckets, values_thrift, &filter_buckets));
+    if (!have_intersection) {
+      *allowed_buckets = std::move(filter_buckets);
+      have_intersection = true;
+    } else {
+      for (auto it = allowed_buckets->begin(); it != allowed_buckets->end();) {
+        if (filter_buckets.count(*it) == 0) {
+          it = allowed_buckets->erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
+  }
+  return Status::OK();
+}
+
+bool PaimonScanNode::PartitionPassesRuntimeFilters(
+    const TPaimonSplit& split, MemPool* pool) {
+  if (filter_ctxs_.empty()) return true;
+  if (FilterContext::CheckForAlwaysFalse(FilterStats::SPLITS_KEY, filter_ctxs_)) {
+    return false;
+  }
+  bool need_partition_values = false;
+  for (const FilterContext& ctx : filter_ctxs_) {
+    if (ctx.filter->IsBoundByPartitionColumn(id_)) {
+      need_partition_values = true;
+      break;
+    }
+  }
+  if (!need_partition_values) return true;
+  if (!split.__isset.partition_values || split.partition_values.empty()) return true;
+
+  const TableDescriptor* table_desc = tuple_desc_->table_desc();
+  const int num_clustering_cols = table_desc->num_clustering_cols();
+  if (static_cast<int>(split.partition_values.size()) < num_clustering_cols) return true;
+
+  uint8_t* tuple_mem = pool->Allocate(tuple_desc_->byte_size());
+  Tuple* template_tuple = reinterpret_cast<Tuple*>(tuple_mem);
+  Tuple::ClearNullBits(
+      template_tuple, tuple_desc_->null_bytes_offset(), tuple_desc_->num_null_bytes());
+
+  for (const SlotDescriptor* slot_desc : tuple_desc_->slots()) {
+    if (!table_desc->IsClusteringCol(slot_desc)) continue;
+    const int col_pos = slot_desc->col_path()[0];
+    if (col_pos < 0 || col_pos >= num_clustering_cols) continue;
+    Status status = WritePartitionColumnSlot(
+        template_tuple, slot_desc, split.partition_values[col_pos], pool);
+    if (!status.ok()) return true;
+  }
+
+  TupleRow* tuple_row = reinterpret_cast<TupleRow*>(&template_tuple);
+  for (const FilterContext& ctx : filter_ctxs_) {
+    if (!ctx.filter->IsBoundByPartitionColumn(id_)) continue;
+    bool has_filter = ctx.filter->HasFilter();
+    bool passed_filter = !has_filter || ctx.Eval(tuple_row);
+    ctx.stats->IncrCounters(FilterStats::SPLITS_KEY, 1, has_filter, !passed_filter);
+    if (!passed_filter) {
+      pool->Clear();
+      return false;
+    }
+  }
+  pool->Clear();
+  return true;
+}
+
+bool PaimonScanNode::BucketPassesRuntimeFilters(int32_t bucket_id) const {
+  if (!bucket_prune_active_) return true;
+  return allowed_buckets_.count(bucket_id) > 0;
+}
+
+Status PaimonScanNode::PruneSurvivingScanRanges(RuntimeState* state) {
+  surviving_scan_ranges_.clear();
+  if (scan_range_params_ == nullptr || scan_range_params_->empty()) {
+    splits_empty_ = true;
+    return Status::OK();
+  }
+
+  RETURN_IF_ERROR(ComputeAllowedBuckets(&allowed_buckets_, &bucket_prune_active_));
+
+  MemPool prune_pool(mem_tracker());
+  Status status = Status::OK();
+  int64_t skipped = 0;
+  for (const ScanRangeParamsPB& params : *scan_range_params_) {
+    DCHECK(params.scan_range().has_paimon_split());
+    TPaimonSplit t_split;
+    status = ParsePaimonSplit(params.scan_range().paimon_split(), &t_split);
+    if (!status.ok()) break;
+
+    if (!PartitionPassesRuntimeFilters(t_split, &prune_pool)) {
+      ++skipped;
+      continue;
+    }
+    if (t_split.__isset.bucket_id && bucket_prune_active_
+        && !BucketPassesRuntimeFilters(t_split.bucket_id)) {
+      for (const FilterContext& ctx : filter_ctxs_) {
+        if (!ctx.filter->IsBoundByPaimonBucketKeys(id_)) continue;
+        if (!ctx.filter->HasFilter() || ctx.filter->AlwaysTrue()) continue;
+        bool has_filter = ctx.filter->HasFilter();
+        ctx.stats->IncrCounters(FilterStats::SPLITS_KEY, 1, has_filter, true);
+      }
+      ++skipped;
+      continue;
+    }
+    surviving_scan_ranges_.push_back(&params);
+  }
+
+  COUNTER_ADD(splits_skipped_by_rf_counter_, skipped);
+  splits_empty_ = surviving_scan_ranges_.empty();
+  // MemPool requires FreeAll() before destruction.
+  prune_pool.FreeAll();
+  return status;
 }
 
 Status PaimonScanNode::WriteMinMaxSlot(

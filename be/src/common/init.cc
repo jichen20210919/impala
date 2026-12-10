@@ -68,6 +68,7 @@
 #include "util/thread.h"
 #include "util/time.h"
 #include "util/zip-util.h"
+#include "exec/paimon/paimon-bucket-pruner.h"
 
 #include "common/names.h"
 
@@ -665,6 +666,7 @@ impala::CommonRuntimeCtx impala::InitCommonRuntime(int argc, char** argv, bool i
       ABORT_IF_ERROR(JniUtil::InitJvmPauseMonitor());
     }
     ZipUtil::InitJvm();
+    PaimonBucketPruner::InitJvm();
   }
 
   if (argc == -1) {

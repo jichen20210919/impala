@@ -28,6 +28,7 @@ add_library(ExecPaimon
  paimon-scan-node.cc
  paimon-scanner-base.cc
  paimon-jni-scanner.cc
+ paimon-bucket-pruner.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc
  paimon-predicate-converter.cc
