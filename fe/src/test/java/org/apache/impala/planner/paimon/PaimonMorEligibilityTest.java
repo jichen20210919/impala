@@ -48,11 +48,12 @@ import java.util.Collections;
 import java.util.Map;
 
 /**
- * Dedup, thin-aggregation, and first-row MOR gates. Partial-update stays
- * parked. Forced execution is enabled for Parquet/ORC dedup, the
- * sum/last_non_null/last_value/primary_key matrix, and first-row, including
- * deletion vectors. AUTO selects aggregation through its own planner flag
- * and does not select first-row until that flag is set.
+ * Dedup, thin-aggregation, first-row, and thin partial-update MOR gates.
+ * Sequence-group partial-update stays parked. Forced execution covers
+ * Parquet/ORC dedup, the sum/last_non_null/last_value/primary_key matrix,
+ * first-row, and thin partial-update, including deletion vectors. AUTO
+ * selects aggregation, first-row, and thin partial-update through their
+ * own planner flags. Sequence-group partial-update stays parked.
  */
 public class PaimonMorEligibilityTest {
   private static final String DB = "db";
@@ -96,10 +97,39 @@ public class PaimonMorEligibilityTest {
   }
 
   @Test
-  public void testParkedMergeEngines() throws Exception {
-    assertEquals("merge-engine:partial-update",
-        check(pkSchema(CoreOptions.MergeEngine.PARTIAL_UPDATE.toString()),
-            nonRawSplit()));
+  public void testPartialUpdateEligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
+        .option("partial-update.remove-record-on-delete", "true")
+        .build();
+    assertNull(check(schema, nonRawSplit()));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(schema, "t");
+      assertTrue(PaimonMorEligibility.partialUpdateRemoveRecordOnDelete(table));
+    }
+  }
+
+  @Test
+  public void testPartialUpdateSequenceGroupParked() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("v", DataTypes.STRING())
+        .column("sg", DataTypes.INT())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "1")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.MERGE_ENGINE.key(),
+            CoreOptions.MergeEngine.PARTIAL_UPDATE.toString())
+        .option("fields.sg.sequence-group", "v")
+        .build();
+    assertEquals("merge-engine:partial-update-sequence-group",
+        check(schema, nonRawSplit()));
   }
 
   @Test
