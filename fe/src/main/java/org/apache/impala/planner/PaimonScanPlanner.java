@@ -99,11 +99,11 @@ public class PaimonScanPlanner {
 
   /**
    * AUTO selects Parquet or ORC dedup MOR, including deletion vectors.
-   * Forced NATIVE_HDFS does not consult this flag. Set false to keep
-   * those shapes on the table-state route while Parquet dedup with no
-   * deletion vector still follows {@link #AUTO_PARQUET_DEDUP_MOR_NO_DV}.
+   * Forced NATIVE_HDFS does not consult this flag. Revert this commit to
+   * keep those shapes on the table-state route while Parquet dedup with
+   * no deletion vector still follows {@link #AUTO_PARQUET_DEDUP_MOR_NO_DV}.
    */
-  static final boolean AUTO_PARQUET_ORC_MOR_DV = false;
+  static final boolean AUTO_PARQUET_ORC_MOR_DV = true;
 
   /**
    * AUTO selects aggregation MOR when the thin aggregator matrix matches.

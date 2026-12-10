@@ -188,6 +188,13 @@ public class PaimonMorEligibilityTest {
             new DeletionFile("bucket-0/data-1.parquet.dv", 0L, 8L, 1L)))
         .build();
     assertNull(check(dedupSchema(), new PaimonSplit(split)));
+    try (Env env = Env.open()) {
+      DataTable table = env.create(dedupSchema(), "t");
+      assertTrue(PaimonMorEligibility.hasDeletionVector(
+          Collections.singletonList(new PaimonSplit(split))));
+      assertFalse(PaimonMorEligibility.usesOrc(table,
+          Collections.singletonList(new PaimonSplit(split))));
+    }
   }
 
   @Test
