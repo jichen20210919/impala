@@ -37,8 +37,9 @@ import com.google.common.collect.Lists;
 
 /**
  * Hidden {@code INPUT__FILE__NAME} and {@code FILE__POSITION} slots for a
- * NATIVE_HDFS scan. Parquet and ORC scanners fill file-global physical
- * positions. This class does not select a deletion-vector node.
+ * NATIVE_HDFS scan. Parquet, ORC, and full-file Avro scanners fill
+ * file-global physical positions. This class does not select a
+ * deletion-vector node.
  */
 public final class PaimonFilePositionSlots {
   private PaimonFilePositionSlots() {}

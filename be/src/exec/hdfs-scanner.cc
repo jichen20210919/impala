@@ -83,9 +83,12 @@ HdfsScanner::~HdfsScanner() {
 }
 
 Status HdfsScanner::ValidateSlotDescriptors() const {
+  // Parquet and ORC fill FILE__POSITION. Paimon Avro does too, but only for a
+  // full-file range. Other formats still reject the slot.
+  const bool paimon_avro = file_format() == THdfsFileFormat::AVRO
+      && scan_node_->hdfs_table()->IsPaimonHdfsTable();
   if (file_format() != THdfsFileFormat::PARQUET &&
-      file_format() != THdfsFileFormat::ORC) {
-    // Virtual column FILE__POSITION is only supported for PARQUET files.
+      file_format() != THdfsFileFormat::ORC && !paimon_avro) {
     for (SlotDescriptor* sd : scan_node_->virtual_column_slots()) {
       if (sd->virtual_column_type() == TVirtualColumnType::FILE_POSITION) {
         return Status(Substitute(

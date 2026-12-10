@@ -68,6 +68,7 @@
 /// - once Exprs are thread-safe, we can cache the jitted function directly
 /// - microbenchmark codegen'd functions (this and other scanners)
 
+#include "exec/avro/avro-file-row-position.h"
 #include "exec/base-sequence-scanner.h"
 
 #include <avro/basics.h>
@@ -146,6 +147,16 @@ class HdfsAvroScanner : public BaseSequenceScanner {
   /// Number of records in the current data block and the current record position.
   int64_t num_records_in_block_ = 0;
   int64_t record_pos_ = 0;
+
+  /// File-global Paimon ordinal. assign_file_position_ is set only for a
+  /// full-file range. Avro+DV that is not a full file fails in InitNewRange.
+  AvroFileRowPosition file_row_position_;
+  bool assign_file_position_ = false;
+  bool file_position_block_open_ = false;
+  int64_t block_first_position_ = 0;
+  int file_position_offset_ = -1;
+  int file_position_null_byte_ = 0;
+  uint8_t file_position_null_mask_ = 0;
 
   /// Metadata keys
   static const std::string AVRO_SCHEMA_KEY;
@@ -323,6 +334,23 @@ class HdfsAvroScanner : public BaseSequenceScanner {
 
   /// Unit test constructor
   HdfsAvroScanner();
+
+  Status InitFilePosition();
+  const SlotDescriptor* FindFilePositionSlot() const;
+  Status CheckFinishedAvroBlock();
+  int AssignFilePositions(TupleRow* tuple_row, int max_tuples);
+
+  /// Writes the next file-global position before runtime filters and conjuncts.
+  /// A rejected record still consumes the ordinal. No-op when this range does
+  /// not assign positions.
+  void IR_ALWAYS_INLINE WriteFilePosition(Tuple* tuple) {
+    if (!assign_file_position_) return;
+    const int64_t position = file_row_position_.AssignNext();
+    uint8_t* mem = reinterpret_cast<uint8_t*>(tuple);
+    *reinterpret_cast<int64_t*>(mem + file_position_offset_) = position;
+    mem[file_position_null_byte_] = static_cast<uint8_t>(
+        mem[file_position_null_byte_] & ~file_position_null_mask_);
+  }
 };
 } // namespace impala
 
