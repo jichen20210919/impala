@@ -17,6 +17,7 @@
 
 #include "exec/arrow-converter.h"
 
+#include <type_traits>
 #include <unordered_map>
 
 #include <arrow/api.h>
@@ -38,6 +39,7 @@
 #include "runtime/mem-tracker.h"
 #include "runtime/row-batch.h"
 #include "runtime/runtime-state.h"
+#include "runtime/smallable-string.h"
 #include "runtime/string-value.inline.h"
 #include "runtime/timestamp-value.h"
 #include "runtime/tuple.h"
@@ -173,7 +175,6 @@ protected:
     return Status::OK();
   }
 
-private:
   int64_t NullCountInRange(int start_row_idx, int end_row_idx) const {
     if (arrow_array_->null_count() == 0) return 0;
     const uint8_t* null_bitmap = arrow_array_->null_bitmap_data();
@@ -211,12 +212,49 @@ public:
 
   Status InitArray() { return this->CastArray(&derived_array_); }
 
+  // Non-null ranges skip per-row null checks and Value() call overhead. Numerics copy
+  // from Arrow's contiguous values buffer into strided tuple slots; bools unpack bits.
+  Status WriteSlotBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int end_row_idx, MemPool* mem_pool, RuntimeState* state) override {
+    DCHECK(this->slot_desc_ != nullptr);
+    DCHECK(this->arrow_array_ != nullptr);
+    DCHECK(derived_array_ != nullptr);
+    if (this->NullCountInRange(start_row_idx, end_row_idx) == 0) {
+      return WriteDenseNonNullBatch(tuple_mem, tuple_size, start_row_idx, end_row_idx);
+    }
+    if (UNLIKELY(!this->slot_desc_->is_nullable())) {
+      return Status("Arrow array contains null values for a non-nullable slot.");
+    }
+    return this->template WriteSlotBatchImpl<true>(
+        tuple_mem, tuple_size, start_row_idx, end_row_idx, mem_pool, state);
+  }
+
   Status WriteSlotInternal(int row_idx, void* slot, MemPool* mem_pool, bool* is_valid) {
     Type value = derived_array_->Value(row_idx);
     *reinterpret_cast<Type*>(slot) = value;
     return Status::OK();
   }
 private:
+  Status WriteDenseNonNullBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int end_row_idx) {
+    const int tuple_offset = this->slot_desc_->tuple_offset();
+    const int num_rows = end_row_idx - start_row_idx;
+    if constexpr (std::is_same_v<ArrowArrayType, arrow::BooleanArray>) {
+      for (int i = 0; i < num_rows; ++i) {
+        *reinterpret_cast<bool*>(tuple_mem + i * tuple_size + tuple_offset) =
+            derived_array_->Value(start_row_idx + i);
+      }
+    } else {
+      // PrimitiveArray::raw_values() is already adjusted for the array's offset, so
+      // index 'start_row_idx' is relative to this array (including slices).
+      const Type* src = derived_array_->raw_values() + start_row_idx;
+      for (int i = 0; i < num_rows; ++i) {
+        *reinterpret_cast<Type*>(tuple_mem + i * tuple_size + tuple_offset) = src[i];
+      }
+    }
+    return Status::OK();
+  }
+
   const ArrowArrayType* derived_array_ = nullptr;
 };
 
@@ -360,12 +398,28 @@ public:
 
   Status InitArray() { return this->CastArray(&string_array_); }
 
+  // Bulk-allocate bytes for all non-smallified strings in the batch, then memcpy once
+  // per value into that buffer. Avoids a MemPool round-trip per long string.
+  Status WriteSlotBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int end_row_idx, MemPool* mem_pool, RuntimeState* state) override {
+    DCHECK(this->slot_desc_ != nullptr);
+    DCHECK(this->arrow_array_ != nullptr);
+    DCHECK(string_array_ != nullptr);
+    if (this->NullCountInRange(start_row_idx, end_row_idx) == 0) {
+      return WriteStringSlotBatch<false>(
+          tuple_mem, tuple_size, start_row_idx, end_row_idx, mem_pool);
+    }
+    if (UNLIKELY(!this->slot_desc_->is_nullable())) {
+      return Status("Arrow array contains null values for a non-nullable slot.");
+    }
+    return WriteStringSlotBatch<true>(
+        tuple_mem, tuple_size, start_row_idx, end_row_idx, mem_pool);
+  }
+
   Status WriteSlotInternal(int row_idx, void* slot, MemPool* mem_pool, bool* is_valid) {
-    std::string_view v = string_array_->Value(row_idx);
-    // TODO: This truncates in bytes, not in UTF-8 characters. See IMPALA-5675.
-    if (max_len_ >= 0) v = v.substr(0, max_len_);
+    std::string_view v = GetTruncatedValue(row_idx);
     StringValue* string_value = reinterpret_cast<StringValue*>(slot);
-    string_value->Assign((char*)v.data(), v.size());
+    string_value->Assign(const_cast<char*>(v.data()), v.size());
     if (string_value->Smallify()) {
       return Status::OK();
     }
@@ -386,6 +440,77 @@ public:
   }
 
 private:
+  std::string_view GetTruncatedValue(int row_idx) const {
+    std::string_view v = string_array_->Value(row_idx);
+    // TODO: This truncates in bytes, not in UTF-8 characters. See IMPALA-5675.
+    if (max_len_ >= 0) v = v.substr(0, max_len_);
+    return v;
+  }
+
+  template <bool NULLABLE_SLOT>
+  Status WriteStringSlotBatch(uint8_t* tuple_mem, int tuple_size, int start_row_idx,
+      int end_row_idx, MemPool* mem_pool) {
+    NullIndicatorOffset null_indicator_offset = this->slot_desc_->null_indicator_offset();
+    int tuple_offset = this->slot_desc_->tuple_offset();
+
+    // Pass 1: total bytes needed for strings that do not fit in SmallableString.
+    int64_t bulk_bytes = 0;
+    for (int row_idx = start_row_idx; row_idx < end_row_idx; ++row_idx) {
+      if constexpr (NULLABLE_SLOT) {
+        if (string_array_->IsNull(row_idx)) continue;
+      } else {
+        DCHECK(!string_array_->IsNull(row_idx));
+      }
+      std::string_view v = GetTruncatedValue(row_idx);
+      if (v.size() > SmallableString::SMALL_LIMIT) {
+        bulk_bytes += static_cast<int64_t>(v.size());
+      }
+    }
+
+    char* bulk = nullptr;
+    if (bulk_bytes > 0) {
+      bulk = reinterpret_cast<char*>(mem_pool->TryAllocateUnaligned(bulk_bytes));
+      if (UNLIKELY(bulk == nullptr)) {
+        string details = strings::Substitute(
+            "Failed to allocate $0 bytes for StringSlotWriter.", bulk_bytes);
+        return mem_pool->mem_tracker()->MemLimitExceeded(state_, details, bulk_bytes);
+      }
+    }
+    char* bulk_ptr = bulk;
+
+    // Pass 2: materialize slots; long strings copy into 'bulk'.
+    for (int row_idx = start_row_idx; row_idx < end_row_idx; ++row_idx) {
+      Tuple* tuple = reinterpret_cast<Tuple*>(
+          tuple_mem + (row_idx - start_row_idx) * tuple_size);
+      if constexpr (NULLABLE_SLOT) {
+        if (string_array_->IsNull(row_idx)) {
+          tuple->SetNull(null_indicator_offset);
+          continue;
+        }
+      }
+
+      std::string_view v = GetTruncatedValue(row_idx);
+      StringValue* string_value =
+          reinterpret_cast<StringValue*>(tuple->GetSlot(tuple_offset));
+      if (v.size() <= SmallableString::SMALL_LIMIT) {
+        string_value->Assign(const_cast<char*>(v.data()), v.size());
+        DCHECK(string_value->Smallify());
+      } else {
+        DCHECK(bulk_ptr != nullptr);
+        memcpy(bulk_ptr, v.data(), v.size());
+        string_value->Assign(bulk_ptr, v.size());
+        bulk_ptr += v.size();
+      }
+    }
+    // Avoid nullptr subtraction when every value was null or smallified.
+    if (bulk_bytes > 0) {
+      DCHECK_EQ(bulk_ptr - bulk, bulk_bytes);
+    } else {
+      DCHECK(bulk == nullptr);
+    }
+    return Status::OK();
+  }
+
   const ArrowArrayType* string_array_ = nullptr;
   const int max_len_;
   RuntimeState* state_;
