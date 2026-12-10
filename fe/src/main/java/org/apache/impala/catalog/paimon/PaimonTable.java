@@ -26,6 +26,7 @@ import com.google.common.collect.Sets;
 
 import org.apache.hadoop.hive.metastore.IMetaStoreClient;
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
+import org.apache.impala.catalog.CatalogException;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.Db;
 import org.apache.impala.catalog.StructType;
@@ -33,16 +34,26 @@ import org.apache.impala.catalog.Table;
 import org.apache.impala.catalog.TableLoadingException;
 import org.apache.impala.catalog.VirtualColumn;
 import org.apache.impala.common.ImpalaRuntimeException;
+import org.apache.impala.common.PrintUtils;
+import org.apache.impala.service.BackendConfig;
 import org.apache.impala.thrift.TCatalogObjectType;
+import org.apache.impala.thrift.TGetPartialCatalogObjectRequest;
+import org.apache.impala.thrift.TGetPartialCatalogObjectResponse;
+import org.apache.impala.thrift.TNetworkAddress;
 import org.apache.impala.thrift.TPaimonCatalog;
+import org.apache.impala.thrift.TPaimonContentFileStore;
 import org.apache.impala.thrift.TPaimonTable;
 import org.apache.impala.thrift.TPaimonTableKind;
 import org.apache.impala.thrift.TTable;
 import org.apache.impala.thrift.TTableDescriptor;
 import org.apache.impala.thrift.TTableType;
 import org.apache.impala.util.EventSequence;
+import org.apache.impala.util.ListMap;
 import org.apache.paimon.CoreOptions;
+import org.apache.paimon.table.DataTable;
 import org.apache.paimon.types.DataField;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -55,6 +66,7 @@ import java.util.stream.Collectors;
  * Representation of an Paimon table in the catalog cache.
  */
 public class PaimonTable extends Table implements FePaimonTable {
+  private static final Logger LOG = LoggerFactory.getLogger(PaimonTable.class);
   private static final Set<String> PAIMON_EXCLUDED_PROPERTIES = Sets.newHashSet();
 
   static {
@@ -69,10 +81,16 @@ public class PaimonTable extends Table implements FePaimonTable {
   private long catalogSnapshotId_ = -1;
   private long catalogSchemaId_ = -1;
 
-  // Snapshot / schema ids from the last full schema and stats load. Used to skip
-  // reloading when reuseMetadata is true and neither id has changed.
+  // Snapshot / schema ids from the last full schema, stats, and file-metadata load.
+  // Used to skip reloading when reuseMetadata is true and neither id has changed.
   private long loadedSnapshotId_ = -1;
   private long loadedSchemaId_ = -1;
+
+  // Cached data-file descriptors with block locations.
+  private PaimonContentFileStore fileStore_;
+
+  // Host index for block replicas in fileStore_. Replaced on each file-metadata load.
+  private ListMap<TNetworkAddress> hostIndex_ = new ListMap<>();
 
   public PaimonTable(org.apache.hadoop.hive.metastore.api.Table msTable, Db db,
       String name, String owner) {
@@ -134,6 +152,15 @@ public class PaimonTable extends Table implements FePaimonTable {
           tpaimon.getCatalog_schema_id() : PaimonUtil.getSchemaId(table_);
       loadedSnapshotId_ = catalogSnapshotId_;
       loadedSchemaId_ = catalogSchemaId_;
+      hostIndex_ = new ListMap<>();
+      if (tpaimon.isSetContent_files()) {
+        TPaimonContentFileStore content = tpaimon.getContent_files();
+        List<TNetworkAddress> addrs = content.isSetNetwork_addresses() ?
+            content.getNetwork_addresses() : null;
+        fileStore_ = PaimonContentFileStore.fromThrift(content, addrs, hostIndex_);
+      } else {
+        fileStore_ = new PaimonContentFileStore();
+      }
     } catch (Exception e) {
         throw new TableLoadingException("Failed to load paimon table from" +
                 " thrift data.",e);
@@ -311,6 +338,7 @@ public class PaimonTable extends Table implements FePaimonTable {
           loadAllColumnStats(msClient, catalogTimeline);
           applyPaimonColumnStatsIfPresent();
           catalogTimeline.markEvent("Loaded stats from Paimon");
+          loadFileMetadata(catalogTimeline);
           updateLoadedState();
         }
       } catch (Exception e) {
@@ -327,11 +355,32 @@ public class PaimonTable extends Table implements FePaimonTable {
   }
 
   /**
-   * Returns true when schema and stats can be skipped because the Paimon snapshot and
-   * schema ids match the last fully loaded state.
+   * Loads file descriptors and block locations for the current snapshot into
+   * {@link #fileStore_}. Skipped when the API table is not a DataTable.
+   */
+  private void loadFileMetadata(EventSequence catalogTimeline)
+      throws ImpalaRuntimeException {
+    hostIndex_ = new ListMap<>();
+    if (!(table_ instanceof DataTable)) {
+      fileStore_ = new PaimonContentFileStore();
+      catalogTimeline.markEvent("Skipped Paimon file metadata (not a DataTable)");
+      return;
+    }
+    long startNs = System.nanoTime();
+    PaimonFileMetadataLoader loader = new PaimonFileMetadataLoader(table_);
+    fileStore_ = loader.loadTable(hostIndex_);
+    catalogTimeline.markEvent("Loaded Paimon file descriptors");
+    LOG.info("Loaded file and block metadata for {}. Time taken: {}",
+        getFullName(), PrintUtils.printTimeNs(System.nanoTime() - startNs));
+  }
+
+  /**
+   * Returns true when schema, stats, and file metadata can be skipped because the
+   * Paimon snapshot and schema ids match the last fully loaded state and a content
+   * file store is already present.
    */
   private boolean canSkipDataReload() {
-    if (table_ == null) return false;
+    if (table_ == null || fileStore_ == null) return false;
     if (loadedSnapshotId_ == -1 && loadedSchemaId_ == -1) return false;
     return loadedSnapshotId_ == catalogSnapshotId_
         && loadedSchemaId_ == catalogSchemaId_;
@@ -349,6 +398,58 @@ public class PaimonTable extends Table implements FePaimonTable {
   @Override
   public org.apache.paimon.table.Table getPaimonApiTable() {
     return table_;
+  }
+
+  @Override
+  public PaimonContentFileStore getContentFileStore() {
+    return fileStore_;
+  }
+
+  @Override
+  public ListMap<TNetworkAddress> getHostIndex() {
+    return hostIndex_;
+  }
+
+  @Override
+  public TGetPartialCatalogObjectResponse getPartialInfo(
+      TGetPartialCatalogObjectRequest req) throws CatalogException {
+    Preconditions.checkState(isLoaded(), "unloaded table: %s", getFullName());
+    TGetPartialCatalogObjectResponse resp = super.getPartialInfo(req);
+    Preconditions.checkState(resp.table_info != null);
+    if (req.table_info_selector.want_paimon_table) {
+      try {
+        resp.table_info.setPaimon_table(
+            PaimonUtil.getTPaimonTable(this, /* includeContentFiles */ false));
+      } catch (IOException e) {
+        throw new CatalogException("Failed to serialize Paimon table", e);
+      }
+      resp.table_info.paimon_table.setCatalog_snapshot_id(catalogSnapshotId_);
+      resp.table_info.paimon_table.setCatalog_schema_id(catalogSchemaId_);
+    }
+    if (req.table_info_selector.want_paimon_table
+        && req.table_info_selector.want_partition_files) {
+      boolean paginationRequested = req.table_info_selector.isSetPaimon_file_offset();
+      long fileOffset = paginationRequested ?
+          req.table_info_selector.paimon_file_offset : 0;
+      long fileLimit = paginationRequested ?
+          BackendConfig.INSTANCE.getCatalogPartialFetchMaxFiles() : Long.MAX_VALUE;
+      PaimonContentFileStore store =
+          fileStore_ == null ? new PaimonContentFileStore() : fileStore_;
+      long totalFiles = store.getNumFiles();
+      TPaimonContentFileStore partial = store.toThriftPartial(fileOffset, fileLimit);
+      long filesReturned = PaimonContentFileStore.countContentFiles(partial);
+      resp.table_info.paimon_table.setContent_files(partial);
+      if (fileOffset == 0) partial.setTotal_file_count(totalFiles);
+      if (filesReturned < totalFiles) {
+        LOG.warn("Returning {}/{} files for Paimon table {} (offset {}). " +
+                "Coordinator will fetch remaining files in follow-up requests.",
+            filesReturned, totalFiles, getFullName(), fileOffset);
+      }
+      if (!resp.table_info.isSetNetwork_addresses()) {
+        resp.table_info.setNetwork_addresses(hostIndex_.getList());
+      }
+    }
+    return resp;
   }
 
   @Override

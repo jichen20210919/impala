@@ -606,4 +606,11 @@ class DirectMetaProvider implements MetaProvider {
     throw new NotImplementedException(
         "loadIcebergContentFileStore() is not implemented for DirectMetaProvider");
   }
+
+  @Override
+  public MetaProvider.CachedPaimonFiles
+      loadPaimonContentFileStore(final TableMetaRef table) throws TException {
+    throw new NotImplementedException(
+        "loadPaimonContentFileStore() is not implemented for DirectMetaProvider");
+  }
 }

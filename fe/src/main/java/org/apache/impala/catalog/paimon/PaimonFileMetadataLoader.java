@@ -182,6 +182,28 @@ public final class PaimonFileMetadataLoader {
     return out;
   }
 
+  /**
+   * Loads descriptors for every raw-convertible {@link DataSplit} from an
+   * unfiltered ReadBuilder plan. Used by catalogd to cache file metadata.
+   * Non-raw splits are skipped (NATIVE_HDFS does not read them from this store).
+   */
+  public PaimonContentFileStore loadTable(ListMap<TNetworkAddress> hostIndex)
+      throws ImpalaRuntimeException {
+    Preconditions.checkNotNull(hostIndex);
+    List<org.apache.paimon.table.source.Split> splits =
+        table_.newReadBuilder().newScan().plan().splits();
+    List<PaimonFileDescriptor> files = new ArrayList<>();
+    for (org.apache.paimon.table.source.Split split : splits) {
+      if (!(split instanceof DataSplit)) continue;
+      DataSplit dataSplit = (DataSplit) split;
+      java.util.Optional<List<RawFile>> converted = dataSplit.convertToRawFiles();
+      if (!dataSplit.rawConvertible() || !converted.isPresent()) continue;
+      List<DeletionFile> deletionFiles = dataSplit.deletionFiles().orElse(null);
+      files.addAll(loadSplit(dataSplit, converted.get(), deletionFiles, hostIndex));
+    }
+    return new PaimonContentFileStore(files);
+  }
+
   private PaimonFileDescriptor loadOne(DataSplit split, FileInput input,
       ListMap<TNetworkAddress> hostIndex, AtomicLong unknownDiskIds)
       throws ImpalaRuntimeException {

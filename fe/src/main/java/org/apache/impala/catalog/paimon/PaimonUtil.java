@@ -223,6 +223,15 @@ public class PaimonUtil {
    */
   public static TPaimonTable getTPaimonTable(FePaimonTable paimonTable)
       throws IOException {
+    return getTPaimonTable(paimonTable, /* includeContentFiles */ true);
+  }
+
+  /**
+   * Builds thrift for a Paimon table. When {@code includeContentFiles} is false,
+   * omits the content-file store (partial descriptor-only responses).
+   */
+  public static TPaimonTable getTPaimonTable(FePaimonTable paimonTable,
+      boolean includeContentFiles) throws IOException {
     TPaimonTable t_ = new TPaimonTable();
     t_.setKind(TPaimonTableKind.JNI);
     t_.setJni_tbl_obj(serialize(paimonTable));
@@ -232,6 +241,10 @@ public class PaimonUtil {
     }
     t_.setCatalog_snapshot_id(getSnapshotId(table));
     t_.setCatalog_schema_id(getSchemaId(table));
+    if (includeContentFiles && paimonTable.getContentFileStore() != null) {
+      t_.setContent_files(paimonTable.getContentFileStore().toThrift(
+          paimonTable.getHostIndex().getList()));
+    }
     return t_;
   }
 

@@ -761,6 +761,22 @@ enum TPaimonTableKind {
   NATIVE = 1
 }
 
+// Contains maps from 128-bit XXH128 hash of canonical path to its file descriptor.
+// file_metadata on each THdfsFileDesc is FbSplitFileMetadata with FbPaimonSplitMetadata.
+struct TPaimonContentFileStore {
+  1: optional map<THash128, THdfsFileDesc> path_hash_to_data_file
+  2: optional bool has_avro
+  3: optional bool has_orc
+  4: optional bool has_parquet
+  5: optional list<string> missing_files
+  // Total number of files in this content file store. Only set in the first partial
+  // response (offset 0) so the coordinator knows upfront how many pages to expect.
+  6: optional i64 total_file_count
+  // Host index for block replicas encoded in the file descriptors. Set on full
+  // TTable serialization; partial catalog responses use TPartialTableInfo instead.
+  7: optional list<Types.TNetworkAddress> network_addresses
+}
+
 // Represents a Paimon Table
 struct TPaimonTable {
   // Paimon table kind.
@@ -776,6 +792,8 @@ struct TPaimonTable {
   // Schema id of the Paimon FileStoreTable cached in the CatalogD.
   // -1 when the schema id is unavailable.
   5: optional i64 catalog_schema_id
+  // Cached Paimon data-file descriptors with block locations and split metadata.
+  6: optional TPaimonContentFileStore content_files
 }
 
 // Represents a table or view.
