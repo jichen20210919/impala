@@ -1068,7 +1068,9 @@ bool HdfsScanNodeBase::PartitionPassesFilters(int32_t partition_id,
 bool HdfsScanNodeBase::IcebergPartitionPassesFilters(int64_t partition_id,
     const string& stats_name, const vector<FilterContext>& filter_ctxs,
     HdfsFileDesc* file, RuntimeState* state) {
-  DCHECK(hdfs_table()->IsIcebergTable());
+  // Shared by Iceberg and Paimon NATIVE_HDFS: both materialize identity
+  // partition values from per-file metadata into a template tuple.
+  DCHECK(hdfs_table()->IsIcebergTable() || hdfs_table()->IsPaimonHdfsTable());
   file_metadata_utils_.SetFile(state, file);
   // Create the template tuple based on file metadata
   std::map<const SlotId, const SlotDescriptor*> slot_descs_written;
