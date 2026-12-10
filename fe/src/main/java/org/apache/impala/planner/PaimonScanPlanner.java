@@ -71,8 +71,9 @@ public class PaimonScanPlanner {
   public PlanNode createPaimonScanPlan() throws ImpalaException {
     TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
-    // C04: forced NATIVE_HDFS reports precise eligibility reasons but still does not
-    // select an HDFS execution path (no silent JNI/paimon-cpp substitution).
+    // C04/C05: forced NATIVE_HDFS reports precise eligibility reasons but still
+    // does not select an HDFS execution path (no silent JNI/paimon-cpp
+    // substitution). File metadata from C05 is not consulted here.
     if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {
       String reason = diagnoseNativeHdfsIneligibility();
       throw new AnalysisException(

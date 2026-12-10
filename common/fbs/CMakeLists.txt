@@ -40,11 +40,20 @@ function(FB_GEN VAR)
     set(OUTPUT_BE_FILE "${BE_OUTPUT_DIR}/${FIL_WE}_generated.h")
     list(APPEND ${VAR} ${OUTPUT_BE_FILE})
 
+    # CatalogObjects includes the other schemas and emits #includes of their
+    # generated headers, so those headers must exist before it is compiled.
+    set(EXTRA_DEPS)
+    if(FIL_WE STREQUAL "CatalogObjects")
+      list(APPEND EXTRA_DEPS
+        "${BE_OUTPUT_DIR}/IcebergObjects_generated.h"
+        "${BE_OUTPUT_DIR}/PaimonObjects_generated.h")
+    endif()
+
     add_custom_command(
       OUTPUT ${OUTPUT_BE_FILE}
       COMMAND ${FLATBUFFERS_COMPILER} ${CPP_ARGS} ${FIL}
       COMMAND ${FLATBUFFERS_COMPILER} ${JAVA_FE_ARGS} ${FIL}
-      DEPENDS ${ABS_FIL}
+      DEPENDS ${ABS_FIL} ${EXTRA_DEPS}
       COMMENT "Running FlatBuffers compiler on ${FIL}"
       VERBATIM
     )
@@ -65,8 +74,9 @@ message(${CPP_ARGS})
 
 # Add new FlatBuffer schema files here.
 set (SRC_FILES
-  CatalogObjects.fbs
+  PaimonObjects.fbs
   IcebergObjects.fbs
+  CatalogObjects.fbs
 )
 
 FB_GEN(FB_ALL_FILES ${SRC_FILES})

@@ -79,11 +79,13 @@ public class LocalPaimonTable extends LocalTable implements FePaimonTable {
   public TTableDescriptor toThriftDescriptor(
       int tableId, Set<Long> referencedPartitions) {
     TTableDescriptor tableDescriptor = new TTableDescriptor(tableId,
-        TTableType.PAIMON_TABLE, getTColumnDescriptors(), getNumClusteringCols(),
+        TTableType.PAIMON_TABLE, getTColumnDescriptors(),
+        PaimonUtil.nativeHdfsClusteringCols(this, getNumClusteringCols()),
         name_, db_.getName());
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
+    PaimonUtil.setSyntheticHdfsTableIfEnabled(this, tableDescriptor);
     return tableDescriptor;
   }
 

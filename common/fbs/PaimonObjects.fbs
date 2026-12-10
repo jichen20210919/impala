@@ -1,0 +1,78 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+namespace org.apache.impala.fb;
+
+// Actual data-file format. Writers must set this on every FbPaimonSplitMetadata.
+// The backend indexes per_type_files_ by this value, not by the synthetic partition.
+enum FbPaimonDataFileFormat: byte {
+  PARQUET,
+  ORC,
+  AVRO
+}
+
+// From FE to BE. Included in scan ranges for NATIVE_HDFS.
+// 'length' is DeletionFile.length(). Not an Iceberg deletion vector.
+table FbPaimonDeletionVector {
+  path: string;
+  offset: long;
+  length: long;
+  cardinality: long;
+}
+
+// Identity partition column for a Paimon data file (no transforms).
+// 'value' is a UTF-8 literal; ignored when is_null is true.
+table FbPaimonPartitionValue {
+  field_id: int;
+  value: [ubyte];
+  is_null: bool = false;
+}
+
+// From FE to BE on TScanRange.file_metadata for NATIVE_HDFS scans.
+// file_format is the file's own format. schema_id / row_count use -1 when absent.
+// deletion_vector is null when this data file has no DV entry.
+table FbPaimonSplitMetadata {
+  partition_values: [FbPaimonPartitionValue];
+  file_format: FbPaimonDataFileFormat = PARQUET;
+  schema_id: long = -1;
+  row_count: long = -1;
+  deletion_vector: FbPaimonDeletionVector;
+}
+
+// One ordered run/file inside a non-raw Paimon DataSplit (later direct MOR).
+table FbPaimonMergeFile {
+  path: string;
+  offset: long = 0;
+  length: long = -1;
+  file_size: long = -1;
+  // "parquet", "orc", or "avro" (lowercase).
+  file_format: string;
+  schema_id: int = -1;
+  level: int = -1;
+  file_index: int = -1;
+  // Optional DV for this data file.
+  deletion_vector: FbPaimonDeletionVector;
+}
+
+// One Paimon DataSplit preserved as a single merge unit (do not flatten files).
+table FbPaimonMergeSplit {
+  split_id: long;
+  bucket: int = -1;
+  merge_engine: string;
+  partition_values: [FbPaimonPartitionValue];
+  files: [FbPaimonMergeFile];
+}

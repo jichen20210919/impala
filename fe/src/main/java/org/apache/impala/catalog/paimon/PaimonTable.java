@@ -84,10 +84,12 @@ public class PaimonTable extends Table implements FePaimonTable {
       int tableId, Set<Long> referencedPartitions) {
     TTableDescriptor tableDescriptor =
         new TTableDescriptor(tableId, TTableType.PAIMON_TABLE, getTColumnDescriptors(),
-            numClusteringCols_, name_, db_.getName());
+            PaimonUtil.nativeHdfsClusteringCols(this, numClusteringCols_), name_,
+            db_.getName());
     try {
       tableDescriptor.setPaimonTable(PaimonUtil.getTPaimonTable(this));
     } catch (IOException e) { throw new RuntimeException(e); }
+    PaimonUtil.setSyntheticHdfsTableIfEnabled(this, tableDescriptor);
     return tableDescriptor;
   }
 

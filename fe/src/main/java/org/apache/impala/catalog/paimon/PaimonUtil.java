@@ -25,6 +25,7 @@ import static org.apache.paimon.utils.HadoopUtils.HADOOP_LOAD_DEFAULT_CONFIG;
 
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
+import com.google.flatbuffers.FlatBufferBuilder;
 
 import org.apache.commons.lang3.SerializationUtils;
 import org.apache.hadoop.hive.conf.HiveConf;
@@ -40,6 +41,7 @@ import org.apache.hadoop.hive.metastore.api.StorageDescriptor;
 import org.apache.hadoop.hive.metastore.api.StringColumnStatsData;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.DatabaseNotFoundException;
+import org.apache.impala.catalog.FeFsTable;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.MetaStoreClientPool;
 import org.apache.impala.catalog.Type;
@@ -48,7 +50,17 @@ import org.apache.impala.common.FileSystemUtil;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.PrintUtils;
 import org.apache.impala.compat.MetastoreShim;
+import org.apache.impala.fb.FbPaimonDataFileFormat;
+import org.apache.impala.fb.FbPaimonDeletionVector;
+import org.apache.impala.fb.FbPaimonPartitionValue;
+import org.apache.impala.fb.FbPaimonSplitMetadata;
+import org.apache.impala.fb.FbSplitFileMetadata;
 import org.apache.impala.thrift.TColumn;
+import org.apache.impala.thrift.THdfsFileFormat;
+import org.apache.impala.thrift.THdfsPartition;
+import org.apache.impala.thrift.THdfsPartitionLocation;
+import org.apache.impala.thrift.THdfsStorageDescriptor;
+import org.apache.impala.thrift.THdfsTable;
 import org.apache.impala.thrift.TDescribeHistoryParams;
 import org.apache.impala.thrift.TGetTableHistoryResult;
 import org.apache.impala.thrift.TGetTableHistoryResultItem;
@@ -60,6 +72,7 @@ import org.apache.impala.thrift.TResultSetMetadata;
 import org.apache.impala.thrift.TShowFilesParams;
 import org.apache.impala.thrift.TTableStats;
 import org.apache.impala.thrift.TVirtualColumnType;
+import org.apache.impala.util.MetaStoreUtil;
 import org.apache.impala.util.TResultRowBuilder;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.Snapshot;
@@ -113,13 +126,17 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -994,10 +1011,10 @@ public class PaimonUtil {
 
     Options options = Options.fromMap(table.options());
 
+    List<String> showPartKeys = table.partitionKeys();
     InternalRowPartitionComputer computer =
-        new InternalRowPartitionComputer(options.get(PARTITION_DEFAULT_NAME),
-            table.rowType(), table.partitionKeys().toArray(new String[0]),
-            options.get(PARTITION_GENERATE_LEGACY_NAME));
+        showPartKeys == null || showPartKeys.isEmpty() ? null :
+            partitionComputer(table, showPartKeys, options);
 
     for (Split split : plan.splits()) {
       if (!(split instanceof DataSplit)) continue;
@@ -1008,7 +1025,7 @@ public class PaimonUtil {
           TResultRowBuilder builder = new TResultRowBuilder();
           builder.add(rawFile.path());
           builder.add(PrintUtils.printBytes(rawFile.fileSize()));
-          builder.add(
+          builder.add(computer == null ? "" :
               partitionSpecToString(computer.generatePartValues(dataSplit.partition())));
           builder.add(FileSystemUtil.getErasureCodingPolicy(
               new org.apache.hadoop.fs.Path(rawFile.path())));
@@ -1022,7 +1039,7 @@ public class PaimonUtil {
           TResultRowBuilder builder = new TResultRowBuilder();
           builder.add(deletionFile.path());
           builder.add(PrintUtils.printBytes(deletionFile.length()));
-          builder.add(
+          builder.add(computer == null ? "" :
               partitionSpecToString(computer.generatePartValues(dataSplit.partition())));
           builder.add(FileSystemUtil.getErasureCodingPolicy(
               new org.apache.hadoop.fs.Path(deletionFile.path())));
@@ -1071,5 +1088,201 @@ public class PaimonUtil {
       columns.add(col);
     }
     return columns;
+  }
+
+  /**
+   * Clustering-column count written into the thrift descriptor. NATIVE_HDFS
+   * denormalizes partition values per file, so the backend must not treat
+   * Paimon partition keys as classic HDFS clustering columns.
+   */
+  public static int nativeHdfsClusteringCols(FePaimonTable table, int clusteringCols) {
+    return PaimonNativeHdfsDescriptor.isEnabled(table) ? 0 : clusteringCols;
+  }
+
+  /**
+   * Attaches a synthetic {@link THdfsTable} when this thread has enabled the
+   * NATIVE_HDFS descriptor. JNI and paimon-cpp leave {@code hdfsTable} unset.
+   */
+  public static void setSyntheticHdfsTableIfEnabled(
+      FePaimonTable table, org.apache.impala.thrift.TTableDescriptor desc) {
+    if (!PaimonNativeHdfsDescriptor.isEnabled(table)) return;
+    if (!(table.getPaimonApiTable() instanceof DataTable)) return;
+    desc.setHdfsTable(createSyntheticTHdfsTable(table));
+  }
+
+  /**
+   * Maps a Paimon file-format string ({@code parquet}, {@code orc}, {@code avro})
+   * to an HDFS format. Unknown values return null.
+   */
+  public static HdfsFileFormat toHdfsFileFormatOrNull(String paimonFormat) {
+    if (paimonFormat == null || paimonFormat.isEmpty()) return null;
+    switch (paimonFormat.toLowerCase(Locale.ROOT)) {
+      case "parquet": return HdfsFileFormat.PARQUET;
+      case "orc": return HdfsFileFormat.ORC;
+      case "avro": return HdfsFileFormat.AVRO;
+      default: return null;
+    }
+  }
+
+  public static HdfsFileFormat toHdfsFileFormat(String paimonFormat)
+      throws ImpalaRuntimeException {
+    HdfsFileFormat format = toHdfsFileFormatOrNull(paimonFormat);
+    if (format == null) {
+      throw new ImpalaRuntimeException(
+          "Paimon HDFS scan unsupported format: " + paimonFormat);
+    }
+    return format;
+  }
+
+  public static THdfsFileFormat toTHdfsFileFormat(HdfsFileFormat format) {
+    switch (format) {
+      case ORC: return THdfsFileFormat.ORC;
+      case AVRO: return THdfsFileFormat.AVRO;
+      case PARQUET: return THdfsFileFormat.PARQUET;
+      default:
+        throw new IllegalArgumentException(
+            "No THdfsFileFormat for Paimon format " + format);
+    }
+  }
+
+  public static byte toFbPaimonFileFormat(HdfsFileFormat format) {
+    switch (format) {
+      case PARQUET: return FbPaimonDataFileFormat.PARQUET;
+      case ORC: return FbPaimonDataFileFormat.ORC;
+      case AVRO: return FbPaimonDataFileFormat.AVRO;
+      default:
+        throw new IllegalArgumentException(
+            "No Paimon FlatBuffer format for " + format);
+    }
+  }
+
+  /**
+   * Minimal {@link THdfsTable} for a future NATIVE_HDFS scan. One synthetic
+   * partition (id 0) at the table location with an empty file list. The
+   * partition file format is only a shell (the table option, or Parquet when
+   * the option is not Parquet/ORC/Avro). Per-file format is stored on
+   * {@link FbPaimonSplitMetadata}.
+   */
+  public static THdfsTable createSyntheticTHdfsTable(FePaimonTable table) {
+    Preconditions.checkState(table.getPaimonApiTable() instanceof DataTable);
+    DataTable dataTable = (DataTable) table.getPaimonApiTable();
+    String location = dataTable.location().toString();
+    HdfsFileFormat shell = toHdfsFileFormatOrNull(
+        new CoreOptions(dataTable.options()).fileFormatString());
+    if (shell == null) shell = HdfsFileFormat.PARQUET;
+    THdfsPartition part = new THdfsPartition();
+    part.setId(0L);
+    THdfsPartitionLocation loc = new THdfsPartitionLocation();
+    loc.setPrefix_index(-1);
+    loc.setSuffix(location);
+    part.setLocation(loc);
+    THdfsStorageDescriptor sd = new THdfsStorageDescriptor();
+    sd.setFileFormat(toTHdfsFileFormat(shell));
+    sd.setBlockSize(0);
+    part.setHdfs_storage_descriptor(sd);
+    part.setPartitionKeyExprs(Lists.newArrayList());
+    Map<Long, THdfsPartition> partitions = new HashMap<>();
+    partitions.put(0L, part);
+    return new THdfsTable(location, table.getColumnNames(),
+        MetaStoreUtil.DEFAULT_NULL_PARTITION_KEY_VALUE,
+        FeFsTable.DEFAULT_NULL_COLUMN_VALUE, partitions, part);
+  }
+
+  /**
+   * FlatBuffer-encoded {@link FbPaimonDeletionVector}. {@code length} is
+   * Paimon {@code DeletionFile.length()}. {@code cardinality} is the number of
+   * deleted positions, or 0 when the index does not store it.
+   */
+  public static ByteBuffer createFbPaimonDeletionVector(
+      String path, long offset, long length, long cardinality) {
+    Preconditions.checkNotNull(path);
+    FlatBufferBuilder fbb = new FlatBufferBuilder();
+    int pathOffset = fbb.createString(path);
+    fbb.finish(FbPaimonDeletionVector.createFbPaimonDeletionVector(
+        fbb, pathOffset, offset, length, cardinality));
+    return finishedCopy(fbb);
+  }
+
+  /**
+   * Partition-value computer for {@link DataSplit#partition()}. That row
+   * contains only partition columns, so the computer uses the projected
+   * partition {@link RowType}.
+   */
+  private static InternalRowPartitionComputer partitionComputer(
+      Table table, List<String> partKeys, Options options) {
+    RowType partType = table.rowType().project(partKeys);
+    return new InternalRowPartitionComputer(options.get(PARTITION_DEFAULT_NAME),
+        partType, partKeys.toArray(new String[0]),
+        options.get(PARTITION_GENERATE_LEGACY_NAME));
+  }
+
+  /**
+   * {@link FbSplitFileMetadata} for one raw file. Includes that file's format,
+   * schema id, and row count even when the table is unpartitioned. A null
+   * {@code deletionFile} leaves the DV reference unset.
+   */
+  public static ByteBuffer createFbPaimonSplitFileMetadata(
+      Table table, DataSplit dataSplit, RawFile rawFile, DeletionFile deletionFile)
+      throws ImpalaRuntimeException {
+    Preconditions.checkNotNull(table);
+    Preconditions.checkNotNull(dataSplit);
+    Preconditions.checkNotNull(rawFile);
+    HdfsFileFormat format = toHdfsFileFormat(rawFile.format());
+    FlatBufferBuilder fbb = new FlatBufferBuilder();
+    int valuesOffset = partitionValuesOffset(fbb, table, dataSplit);
+    int dvOffset = 0;
+    if (deletionFile != null) {
+      long cardinality = deletionFile.cardinality() == null ?
+          0L : deletionFile.cardinality();
+      int dvPath = fbb.createString(deletionFile.path());
+      dvOffset = FbPaimonDeletionVector.createFbPaimonDeletionVector(
+          fbb, dvPath, deletionFile.offset(), deletionFile.length(), cardinality);
+    }
+    FbPaimonSplitMetadata.startFbPaimonSplitMetadata(fbb);
+    if (valuesOffset != 0) {
+      FbPaimonSplitMetadata.addPartitionValues(fbb, valuesOffset);
+    }
+    FbPaimonSplitMetadata.addFileFormat(fbb, toFbPaimonFileFormat(format));
+    FbPaimonSplitMetadata.addSchemaId(fbb, rawFile.schemaId());
+    FbPaimonSplitMetadata.addRowCount(fbb, rawFile.rowCount());
+    if (dvOffset != 0) FbPaimonSplitMetadata.addDeletionVector(fbb, dvOffset);
+    int paimonOffset = FbPaimonSplitMetadata.endFbPaimonSplitMetadata(fbb);
+    FbSplitFileMetadata.startFbSplitFileMetadata(fbb);
+    FbSplitFileMetadata.addPaimonMetadata(fbb, paimonOffset);
+    fbb.finish(FbSplitFileMetadata.endFbSplitFileMetadata(fbb));
+    return finishedCopy(fbb);
+  }
+
+  private static int partitionValuesOffset(
+      FlatBufferBuilder fbb, Table table, DataSplit dataSplit) {
+    List<String> partKeys = table.partitionKeys();
+    if (partKeys == null || partKeys.isEmpty()) return 0;
+    Options options = Options.fromMap(table.options());
+    InternalRowPartitionComputer computer =
+        partitionComputer(table, partKeys, options);
+    LinkedHashMap<String, String> partMap =
+        computer.generatePartValues(dataSplit.partition());
+    int[] valueOffsets = new int[partKeys.size()];
+    for (int i = 0; i < partKeys.size(); ++i) {
+      String key = partKeys.get(i);
+      int fieldId = table.rowType().getField(key).id();
+      String lit = partMap.get(key);
+      boolean isNull = lit == null || lit.equals(options.get(PARTITION_DEFAULT_NAME));
+      int valueVec = 0;
+      if (!isNull) {
+        byte[] bytes = lit.getBytes(StandardCharsets.UTF_8);
+        valueVec = FbPaimonPartitionValue.createValueVector(fbb, bytes);
+      }
+      valueOffsets[i] = FbPaimonPartitionValue.createFbPaimonPartitionValue(
+          fbb, fieldId, valueVec, isNull);
+    }
+    return FbPaimonSplitMetadata.createPartitionValuesVector(fbb, valueOffsets);
+  }
+
+  private static ByteBuffer finishedCopy(FlatBufferBuilder fbb) {
+    ByteBuffer bb = fbb.dataBuffer().slice();
+    ByteBuffer copy = ByteBuffer.allocate(bb.remaining());
+    copy.put(bb);
+    return (ByteBuffer) copy.flip();
   }
 }
