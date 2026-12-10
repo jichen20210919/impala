@@ -244,6 +244,30 @@ Status HdfsScanPlanNode::Init(const TPlanNode& tnode, FragmentState* state) {
   return Status::OK();
 }
 
+// Maps per-file Paimon split metadata onto a scanner format. The synthetic
+// partition format is not used: mixed Parquet/ORC/Avro files must not share it.
+static Status FileFormatFromPaimonMetadata(
+    const org::apache::impala::fb::FbPaimonSplitMetadata* meta,
+    THdfsFileFormat::type* format) {
+  DCHECK(meta != nullptr);
+  DCHECK(format != nullptr);
+  using org::apache::impala::fb::FbPaimonDataFileFormat;
+  switch (meta->file_format()) {
+    case FbPaimonDataFileFormat::FbPaimonDataFileFormat_PARQUET:
+      *format = THdfsFileFormat::PARQUET;
+      return Status::OK();
+    case FbPaimonDataFileFormat::FbPaimonDataFileFormat_ORC:
+      *format = THdfsFileFormat::ORC;
+      return Status::OK();
+    case FbPaimonDataFileFormat::FbPaimonDataFileFormat_AVRO:
+      *format = THdfsFileFormat::AVRO;
+      return Status::OK();
+    default:
+      return Status(Substitute(
+          "Unknown Paimon file format type: $0", meta->file_format()));
+  }
+}
+
 Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* state) {
   // Initialize the template tuple pool.
   using namespace org::apache::impala::fb;
@@ -294,6 +318,12 @@ Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* stat
       filesystem::path file_path;
       if (hdfs_table_->IsIcebergTable() && split.relative_path().empty()) {
         file_path.append(split.absolute_path(), filesystem::path::codecvt());
+      } else if (hdfs_table_->IsPaimonHdfsTable() && split.has_absolute_path()
+          && !split.absolute_path().empty()
+          && (split.relative_path().empty()
+              || split.relative_path() == split.absolute_path())) {
+        // External or fully-qualified Paimon path. Do not prefix the table dir.
+        file_path.append(split.absolute_path(), filesystem::path::codecvt());
       } else {
         file_path.append(partition_desc->location(), filesystem::path::codecvt())
             .append(split.relative_path(), filesystem::path::codecvt());
@@ -315,8 +345,8 @@ Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* stat
         file_desc->is_erasure_coded = split.is_erasure_coded();
         file_desc->file_metadata = file_metadata;
         file_desc->fragment_instance_id = instance_ctx->fragment_instance_id;
-        if (file_metadata) {
-          DCHECK(file_metadata->iceberg_metadata() != nullptr);
+        bool paimon_per_file_format = false;
+        if (file_metadata != nullptr && file_metadata->iceberg_metadata() != nullptr) {
           switch (file_metadata->iceberg_metadata()->file_format()) {
             case FbIcebergDataFileFormat::FbIcebergDataFileFormat_PARQUET:
               file_desc->file_format = THdfsFileFormat::PARQUET;
@@ -335,13 +365,22 @@ Status HdfsScanPlanNode::ProcessScanRangesAndInitSharedState(FragmentState* stat
                   "Unknown Iceberg file format type: $0",
                   file_metadata->iceberg_metadata()->file_format()));
           }
+        } else if (file_metadata != nullptr
+            && file_metadata->paimon_metadata() != nullptr) {
+          RETURN_IF_ERROR(FileFormatFromPaimonMetadata(
+              file_metadata->paimon_metadata(), &file_desc->file_format));
+          paimon_per_file_format = true;
         } else {
           file_desc->file_format = partition_desc->file_format();
         }
         RETURN_IF_ERROR(HdfsFsCache::instance()->GetConnection(
             native_file_path, &file_desc->fs, &fs_cache, nullptr,
             state->query_state()));
-        shared_state_.per_type_files_[partition_desc->file_format()].push_back(file_desc);
+        // Paimon mixed-format scans index by the file's own format. Other
+        // tables keep the partition format so Iceberg grouping is unchanged.
+        THdfsFileFormat::type type_key = paimon_per_file_format ?
+            file_desc->file_format : partition_desc->file_format();
+        shared_state_.per_type_files_[type_key].push_back(file_desc);
       } else {
         // File already processed
         file_desc = file_desc_it->second;

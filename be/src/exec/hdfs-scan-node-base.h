@@ -69,7 +69,8 @@ struct HdfsFileDesc {
       file_length(0),
       mtime(0),
       file_compression(THdfsCompression::NONE),
-      file_format(THdfsFileFormat::TEXT) {}
+      file_format(THdfsFileFormat::TEXT),
+      file_metadata(nullptr) {}
 
   io::ScanRange::FileInfo GetFileInfo() const {
     io::OpenFileOptions open_options =

@@ -690,7 +690,18 @@ Status DescriptorTbl::CreateTblDescriptorInternal(const TTableDescriptor& tdesc,
       *desc = pool->Add(new SystemTableDescriptor(tdesc));
       break;
     case TTableType::PAIMON_TABLE:
-      *desc = pool->Add(new PaimonTableDescriptor(tdesc));
+      // When hdfsTable is set (future NATIVE_HDFS path), describe as
+      // HdfsTableDescriptor so HdfsScanPlanNode can open columnar scanners.
+      // Otherwise keep the lightweight Paimon descriptor used by JNI / paimon-cpp.
+      if (tdesc.__isset.hdfsTable) {
+        HdfsTableDescriptor* hdfs_tbl = pool->Add(new HdfsTableDescriptor(tdesc, pool));
+        hdfs_tbl->SetUsesPhysicalFieldIds();
+        RETURN_IF_ERROR(hdfs_tbl->Init());
+        *desc = hdfs_tbl;
+        RETURN_IF_ERROR(CreatePartKeyExprs(*hdfs_tbl, pool));
+      } else {
+        *desc = pool->Add(new PaimonTableDescriptor(tdesc));
+      }
       break;
     default:
       DCHECK(false) << "invalid table type: " << tdesc.tableType;
@@ -752,8 +763,16 @@ Status DescriptorTbl::CreateInternal(ObjectPool* pool, const TDescriptorTable& t
 void DescriptorTbl::ReleaseResources() {
   // close partition exprs of hdfs tables
   for (auto entry: tbl_desc_map_) {
-    if (entry.second->type() != TTableType::HDFS_TABLE) continue;
-    static_cast<HdfsTableDescriptor*>(entry.second)->ReleaseResources();
+    TTableType::type type = entry.second->type();
+    if (type == TTableType::HDFS_TABLE) {
+      static_cast<HdfsTableDescriptor*>(entry.second)->ReleaseResources();
+      continue;
+    }
+    // Paimon NATIVE_HDFS descriptors are HdfsTableDescriptor instances.
+    if (type == TTableType::PAIMON_TABLE) {
+      auto* hdfs_tbl = dynamic_cast<HdfsTableDescriptor*>(entry.second);
+      if (hdfs_tbl != nullptr) hdfs_tbl->ReleaseResources();
+    }
   }
 }
 
@@ -761,8 +780,17 @@ void DescriptorTbl::GetHdfsTableDescs(vector<const HdfsTableDescriptor*>* descs)
   descs->clear();
   for (const auto& entry : tbl_desc_map_) {
     // See CreateTblDescriptorInternal() for the types described by HdfsTableDescriptor.
+    // PAIMON_TABLE uses HdfsTableDescriptor only when the thrift descriptor carries
+    // hdfsTable (NATIVE_HDFS). Otherwise it stays a PaimonTableDescriptor.
     TTableType::type type = entry.second->type();
-    if (type != TTableType::HDFS_TABLE && type != TTableType::ICEBERG_TABLE) continue;
+    if (type != TTableType::HDFS_TABLE && type != TTableType::ICEBERG_TABLE
+        && type != TTableType::PAIMON_TABLE) {
+      continue;
+    }
+    if (type == TTableType::PAIMON_TABLE
+        && dynamic_cast<const HdfsTableDescriptor*>(entry.second) == nullptr) {
+      continue;
+    }
     descs->push_back(static_cast<const HdfsTableDescriptor*>(entry.second));
   }
 }
