@@ -613,9 +613,11 @@ Status HdfsScanner::CodegenInitTuple(
   int replaced = 0;
   // If has_template_tuple is true, then we can certainly replace the callsites.
   // If has_template_tuple is false, then we should only replace the callsites for
-  // non-Iceberg tables, as for Iceberg tables we might still create a template
-  // tuple based on the partitioning in the data files.
-  if (has_template_tuple || !node->hdfs_table_->IsIcebergTable()) {
+  // non-Iceberg / non-Paimon tables, as those formats may still create a
+  // template tuple from per-file partition metadata at Open() time.
+  const bool per_file_partition_md = node->hdfs_table_->IsIcebergTable()
+      || node->hdfs_table_->IsPaimonHdfsTable();
+  if (has_template_tuple || !per_file_partition_md) {
     replaced = codegen->ReplaceCallSitesWithBoolConst(
       *init_tuple_fn, has_template_tuple, "has_template_tuple");
     DCHECK_REPLACE_COUNT(replaced, 1);

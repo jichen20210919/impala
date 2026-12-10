@@ -37,15 +37,13 @@ import java.util.Set;
 
 /**
  * Gates for direct {@code NATIVE_HDFS} MOR. A null return means the splits
- * are Parquet or ORC dedup, thin-aggregation, first-row, or thin
- * partial-update merge units. Sequence-group partial-update stays parked.
- * {@link #EXECUTION_ENABLED} selects a MOR
- * outcome for a null result. Deletion vectors and ORC are executed only
- * when {@link #DV_ORC_EXECUTION_ENABLED} is set. AUTO selects aggregation
- * when {@code PaimonScanPlanner.AUTO_AGGREGATION_MOR} is set, first-row
- * when {@code PaimonScanPlanner.AUTO_FIRST_ROW_MOR} is set, and thin
- * partial-update when {@code PaimonScanPlanner.AUTO_PARTIAL_UPDATE_MOR}
- * is set.
+ * are Parquet or ORC dedup, thin-aggregation, first-row, or partial-update
+ * merge units, including INT/BIGINT sequence groups.
+ * {@link #EXECUTION_ENABLED} selects a MOR outcome for a null result.
+ * Deletion vectors and ORC are executed only when
+ * {@link #DV_ORC_EXECUTION_ENABLED} is set. AUTO selects aggregation,
+ * first-row, thin partial-update, and sequence-group through the matching
+ * flags on {@code PaimonScanPlanner}.
  */
 public final class PaimonMorEligibility {
   /**
@@ -68,12 +66,12 @@ public final class PaimonMorEligibility {
 
   /**
    * Null when every non-raw split is a Parquet or ORC dedup, supported
-   * aggregation, first-row, or thin partial-update merge unit with one
-   * schema id. A deletion
-   * vector is allowed when {@link #DV_ORC_EXECUTION_ENABLED} is set.
-   * Non-null is a short
+   * aggregation, first-row, or partial-update merge unit with one schema
+   * id, including INT/BIGINT sequence groups. A deletion vector is allowed
+   * when {@link #DV_ORC_EXECUTION_ENABLED} is set. Non-null is a short
    * reason. Parked engines use the {@code merge-engine:} prefix. Unsupported
-   * aggregators use the {@code agg-} prefix.
+   * aggregators use the {@code agg-} prefix. Bad sequence groups use
+   * {@code sequence-group} or {@code partial-update-} prefixes.
    */
   public static String ineligibleReason(DataTable table, List<PaimonSplit> splits) {
     Map<String, String> options =
