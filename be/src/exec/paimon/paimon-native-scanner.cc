@@ -119,7 +119,14 @@ Status PaimonNativeScanner::CreateTableRead(RuntimeState* state,
   paimon::ReadContextBuilder read_context_builder(setting.table_location);
   read_context_builder.WithFileSystem(file_system_);
   read_context_builder.WithMemoryPool(pool_);
-  read_context_builder.SetReadFieldIds(project_field_ids_);
+  std::vector<int32_t> read_field_ids = project_field_ids_;
+  if (read_field_ids.empty() && read_row_kind_) {
+    // paimon-cpp reads all columns if none is given, so read a single column when only
+    // the row kind is needed. It is removed from the batches by NormalizeBatch().
+    read_field_ids.push_back(PickExtraColumnFieldId());
+    has_extra_column_ = true;
+  }
+  read_context_builder.SetReadFieldIds(read_field_ids);
   if (setting.__isset.table_schema_json && !setting.table_schema_json.empty()) {
     read_context_builder.SetTableSchema(setting.table_schema_json);
   }
@@ -246,6 +253,16 @@ Status PaimonNativeScanner::DeserializeSplits(
   return Status::OK();
 }
 
+int32_t PaimonNativeScanner::PickExtraColumnFieldId() const {
+  const vector<ColumnDescriptor>& col_descs = tuple_desc_->table_desc()->col_descs();
+  DCHECK(!col_descs.empty());
+  for (const ColumnDescriptor& col_desc : col_descs) {
+    const ColumnType& type = col_desc.type();
+    if (!type.IsComplexType() && !type.IsVarLenStringType()) return col_desc.field_id();
+  }
+  return col_descs[0].field_id();
+}
+
 Status PaimonNativeScanner::GetNextBatchDirect(RuntimeState* state,
     struct ArrowArray** array, struct ArrowSchema** schema, long* rows, void* arg) {
   DCHECK(batch_reader_ != nullptr);
@@ -274,8 +291,16 @@ static const char* VALUE_KIND_COLUMN = "_VALUE_KIND";
 
 Status PaimonNativeScanner::NormalizeBatch(
     std::shared_ptr<arrow::RecordBatch>* batch) {
+  // The scan node already removed the row kind column if it reads the row kind.
   if ((*batch)->num_columns() > 0 && (*batch)->column_name(0) == VALUE_KIND_COLUMN) {
     auto remove_result = (*batch)->RemoveColumn(0);
+    if (!remove_result.ok()) return Status(remove_result.status().message());
+    *batch = remove_result.ValueUnsafe();
+  }
+  // Remove the column that was only read because paimon-cpp reads all columns if none
+  // is given, see CreateTableRead().
+  if (has_extra_column_ && (*batch)->num_columns() > 0) {
+    auto remove_result = (*batch)->RemoveColumn((*batch)->num_columns() - 1);
     if (!remove_result.ok()) return Status(remove_result.status().message());
     *batch = remove_result.ValueUnsafe();
   }

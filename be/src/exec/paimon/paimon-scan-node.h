@@ -116,6 +116,14 @@ class PaimonScanNode : public ScanNode {
   /// full.
   void TransferToRowBatch(RowBatch* row_batch);
 
+  /// Moves the leading '_VALUE_KIND' column of the current arrow batch to
+  /// 'row_kind_array_' if the scanner reads the row kind.
+  Status ExtractRowKind();
+
+  /// Writes ROW__KIND STRING slots from 'row_kind_array_' into 'num_rows' tuples
+  /// starting at 'tuple_mem', using rows [start_row, start_row + num_rows).
+  Status WriteRowKindSlots(int64_t start_row, int num_rows, uint8_t* tuple_mem);
+
   /// Returns false if any runtime filter rejects 'row'.
   bool EvalRuntimeFilters(TupleRow* row);
 
@@ -133,6 +141,9 @@ class PaimonScanNode : public ScanNode {
 
   /// current unconsumed arrow record batch.
   std::shared_ptr<arrow::RecordBatch> paimon_arrow_record_batch_holder_;
+  /// INT8 '_VALUE_KIND' column extracted from the current batch when ROW__KIND is
+  /// selected. Null when the scanner does not read the row kind.
+  std::shared_ptr<arrow::Array> row_kind_array_;
   /// Index of the first row in 'paimon_arrow_record_batch_holder_' that has not been
   /// converted into 'scratch_batch_' yet.
   int arrow_batch_row_idx_ = 0;
