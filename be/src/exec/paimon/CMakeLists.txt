@@ -31,6 +31,7 @@ add_library(ExecPaimon
  paimon-jni-scanner.cc
  paimon-bucket-pruner.cc
  paimon-deletion-vector.cc
+ paimon-delete-node.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc
  paimon-predicate-converter.cc

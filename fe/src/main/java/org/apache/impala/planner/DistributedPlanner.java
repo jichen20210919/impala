@@ -203,6 +203,11 @@ public class DistributedPlanner {
       // The first child produces primary output of the SequenceNode. All other
       // children are CTEProducers that are executed in independent fragments.
       result = childFragments.get(0);
+    } else if (root instanceof PaimonDeleteNode) {
+      // Deletion vectors are applied in the same fragment as the data scan.
+      Preconditions.checkState(childFragments.size() == 1);
+      childFragments.get(0).addPlanRoot(root);
+      result = childFragments.get(0);
     } else {
       throw new InternalException("Cannot create plan fragment for this node type: "
           + root.getExplainString(ctx_.getQueryOptions()));

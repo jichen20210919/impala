@@ -124,22 +124,9 @@ public class PaimonNativeHdfsScanNode extends HdfsScanNode {
 
   @Override
   protected void setAllFormatFlags(boolean allParquet, boolean allColumnarFormat) {
-    // Avro is not a columnar scanner. A mixed Parquet/ORC/Avro plan still
-    // lists every format in file_formats, and each format is codegen'd on
-    // its own. allColumnarFormat only changes scan CPU cost and row-level
-    // runtime-filter cardinality reduction.
-    boolean onlyParquet = fileFormats_.size() == 1
-        && fileFormats_.contains(HdfsFileFormat.PARQUET);
-    super.setAllFormatFlags(onlyParquet, allColumnarFormats(fileFormats_));
-  }
-
-  /**
-   * True when every selected format uses a columnar scanner. Avro is absent
-   * from {@link HdfsScanNode#VALID_COLUMNAR_FORMATS}.
-   */
-  public static boolean allColumnarFormats(Set<HdfsFileFormat> formats) {
-    return formats != null && !formats.isEmpty()
-        && VALID_COLUMNAR_FORMATS.containsAll(formats);
+    boolean onlyParquet = scanFormats_.size() == 1
+        && scanFormats_.contains(HdfsFileFormat.PARQUET);
+    super.setAllFormatFlags(onlyParquet, !scanFormats_.isEmpty());
   }
 
   @Override

@@ -55,12 +55,13 @@ import java.util.Optional;
 /**
  * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
  * Forced {@code NATIVE_HDFS} uses {@link PaimonNativeHdfsScanNode} for raw
- * Parquet or ORC with no deletion vector, including a mix of those formats.
- * When the query references {@code INPUT__FILE__NAME} or {@code FILE__POSITION},
- * those hidden slots are materialized on that scan. Deletion vectors are not
- * applied. {@code AUTO} selects the HDFS path only when every split is the
- * same raw shape with no deletion vector. Any other shape keeps the
- * table-state JNI or paimon-cpp scanner.
+ * Parquet or ORC, including a mix of those formats. A raw scan with deletion
+ * vectors is wrapped in {@link PaimonDeleteNode}. When the query references
+ * {@code INPUT__FILE__NAME} or {@code FILE__POSITION} and there is no
+ * deletion vector, those hidden slots are materialized on the scan.
+ * {@code AUTO} selects the HDFS path only when every split is the same raw
+ * shape with no deletion vector. Raw files that carry a deletion vector, and
+ * any other shape, keep the table-state JNI or paimon-cpp scanner.
  */
 public class PaimonScanPlanner {
   private static final Logger LOG = LoggerFactory.getLogger(PaimonScanPlanner.class);
@@ -68,7 +69,11 @@ public class PaimonScanPlanner {
   /** Explain/profile label kept for metadata tests. Execution no longer returns it. */
   public static final String NATIVE_HDFS_NOT_IMPLEMENTED = "not implemented";
 
-  /** Raw files that carry a deletion vector. Applied in a later commit. */
+  /**
+   * Raw files that carry a deletion vector. Forced {@code NATIVE_HDFS} applies
+   * them. {@code AUTO} still returns this until deletion vectors are selected
+   * from {@code AUTO}.
+   */
   public static final String DV_NOT_WIRED =
       PaimonNativeHdfsReadEligibility.DELETION_VECTOR_SUPPORT_DISABLED + ":not-wired";
 
@@ -125,12 +130,23 @@ public class PaimonScanPlanner {
     PaimonScanPlanContext planCtx = PaimonScanPlanContext.plan(apiTable,
         PaimonJniReadFilter.empty(), Collections.emptyList(), /* topN */ null,
         /* limit */ -1, /* canPushLimit */ false);
-    String block = executionBlockReason((DataTable) apiTable, planCtx);
+    // allowDv is failClosed: only forced NATIVE_HDFS applies deletion vectors.
+    // AUTO still delegates raw+DV to the table-state scanner.
+    String block = executionBlockReason((DataTable) apiTable, planCtx, failClosed);
     if (block != null) return blocked(failClosed, block);
     PaimonNativeHdfsScanNode scan = new PaimonNativeHdfsScanNode(
         ctx_.getNextNodeId(), tblRef_, conjuncts_, aggInfo_, table_, planCtx);
-    // File-global positions for queries that name the virtual columns. No
-    // PaimonDeleteNode: deletion vectors stay fail-closed.
+    if (scan.hasDeletionVectors()) {
+      Preconditions.checkState(failClosed);
+      boolean clearFilePathSlot =
+          PaimonFilePositionSlots.addHiddenSlots(analyzer_, tblRef_);
+      scan.init(analyzer_);
+      LOG.info("Paimon scan of {} uses Impala HDFS readers with deletion vectors",
+          table_.getFullName());
+      return PaimonDeleteNode.create(
+          ctx_.getNextNodeId(), scan, analyzer_, clearFilePathSlot);
+    }
+    // File-global positions for queries that name the virtual columns.
     PaimonFilePositionSlots.materializeIfReferenced(analyzer_, tblRef_);
     scan.init(analyzer_);
     LOG.info("Paimon scan of {} uses Impala HDFS Parquet/ORC readers",
@@ -165,16 +181,18 @@ public class PaimonScanPlanner {
   }
 
   /**
-   * Forced execution is raw Parquet or ORC with no DV. Other outcomes stay
-   * fail-closed for forced mode. AUTO treats a non-null reason as "delegate".
+   * Forced execution is raw Parquet or ORC. Deletion vectors are included only
+   * when {@code allowDv} is true. AUTO passes false and delegates. Other
+   * outcomes stay fail-closed for forced mode.
    */
   private static String executionBlockReason(DataTable table,
-      PaimonScanPlanContext planCtx) {
+      PaimonScanPlanContext planCtx, boolean allowDv) {
     List<PaimonSplit> splits = planCtx.getPaimonSplits();
     Result result = PaimonNativeHdfsReadEligibility.evaluate(table, splits);
     if (!result.isEligible()) return result.getReason();
-    if (result.getOutcome() == Outcome.NATIVE_HDFS_RAW_WITH_DV) return DV_NOT_WIRED;
-    if (result.getOutcome() != Outcome.NATIVE_HDFS_RAW_NO_DV) {
+    if (result.getOutcome() == Outcome.NATIVE_HDFS_RAW_WITH_DV) {
+      if (!allowDv) return DV_NOT_WIRED;
+    } else if (result.getOutcome() != Outcome.NATIVE_HDFS_RAW_NO_DV) {
       return "unsupported outcome " + result.getOutcome().name();
     }
     String tableFormat = new CoreOptions(table.options()).fileFormatString();
