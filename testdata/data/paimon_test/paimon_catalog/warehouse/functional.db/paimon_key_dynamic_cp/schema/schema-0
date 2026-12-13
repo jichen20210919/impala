@@ -1,0 +1,26 @@
+{
+  "version" : 3,
+  "id" : 0,
+  "fields" : [ {
+    "id" : 0,
+    "name" : "id",
+    "type" : "INT NOT NULL"
+  }, {
+    "id" : 1,
+    "name" : "name",
+    "type" : "STRING"
+  }, {
+    "id" : 2,
+    "name" : "dt",
+    "type" : "STRING"
+  } ],
+  "highestFieldId" : 2,
+  "partitionKeys" : [ "dt" ],
+  "primaryKeys" : [ "id" ],
+  "options" : {
+    "bucket" : "-1",
+    "write-only" : "true",
+    "file.format" : "parquet"
+  },
+  "timeMillis" : 1797146732592
+}

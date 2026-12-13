@@ -72,6 +72,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PISDK-KEY-DYNAMIC | Impala INSERT + Paimon 2.1.0 SDK read after partition move (`test_paimon_insert_sdk`) |
 | PIN-PK-PART-CREATE | Impala CREATE cannot include partition cols in PRIMARY KEY |
 | PIP-HASH-FIXED (preloaded `paimon_pk_mor`) | Plan coverage for HASH_FIXED partitioned PK writes |
+| PIP-KEY-DYNAMIC-SINGLE-WRITER (preloaded `paimon_key_dynamic_cp`) | JNI KEY_DYNAMIC + UNPARTITIONED gather when `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE` |
 | PI-TYPE-* | alltypes + decimal boundary / CHAR pad / DATE partition |
 | PI-HASH-DYNAMIC / PI-MOD-BUCKET | Dynamic and mod bucket modes |
 | PI-MERGE-AGG / PI-DV-WRITE | Aggregation merge engine + DV writes |

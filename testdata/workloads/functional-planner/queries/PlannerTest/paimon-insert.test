@@ -258,3 +258,38 @@ WRITE TO PAIMON [functional_parquet.paimon_pk_dv, OVERWRITE=false]
    HDFS partitions=1/1 files=2 size=2.56KB
    row-size=44B cardinality=0
 ====
+# TEST-ID: PIP-KEY-DYNAMIC-SINGLE-WRITER
+# Cross-partition KEY_DYNAMIC insert uses JNI, SINGLE gather, and UNPARTITIONED exchange.
+insert into functional_parquet.paimon_key_dynamic_cp partition (dt)
+select id, name, dt from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=SINGLE
+|
+01:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=24B cardinality=unavailable
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
+   merge units: 1
+   merge engine: deduplicate
+   row-size=24B cardinality=unavailable
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=SINGLE
+|
+03:EXCHANGE [UNPARTITIONED]
+|
+02:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=24B cardinality=unavailable
+|
+01:EXCHANGE [HASH(dt)]
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
+   merge units: 1
+   merge engine: deduplicate
+   row-size=24B cardinality=unavailable
+====
