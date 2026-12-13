@@ -162,7 +162,7 @@ STORED AS PAIMON;
 SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
 INSERT INTO pin_key_dynamic_dist PARTITION (dt) VALUES (1, 'a', '2024-01-01');
 ---- CATCH
-DISTRIBUTED KEY_DYNAMIC write pipeline is not implemented yet
+NULL assigned bucket for DISTRIBUTED KEY_DYNAMIC insert row
 ====
 ---- QUERY
 # TEST-ID: PIN-PK-PART-CREATE

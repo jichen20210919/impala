@@ -199,8 +199,17 @@ public class Planner {
       }
       // Add optional sort node to the plan, based on clustered/noclustered plan hint.
       createPreInsertSort(insertStmt, rootFragment, ctx_.getRootAnalyzer());
-      // set up table sink for root fragment
-      rootFragment.setSink(insertStmt.createDataSink());
+      DataSink insertSink = insertStmt.createDataSink();
+      if (insertSink instanceof org.apache.impala.planner.paimon.PaimonTableSink
+          && PaimonCrossPartitionInsertPlanner.needsBootstrapUnion(
+              insertStmt, ctx_.getQueryOptions())) {
+        org.apache.impala.planner.paimon.PaimonTableSink paimonSink =
+            (org.apache.impala.planner.paimon.PaimonTableSink) insertSink;
+        paimonSink.getWriteType(ctx_.getQueryOptions());
+        paimonSink.addDistributedAssignedBucketOutputExpr(
+            ctx_.getRootAnalyzer(), rootFragment.getPlanRoot());
+      }
+      rootFragment.setSink(insertSink);
     } else if (ctx_.isUpdate() || ctx_.isDelete() || ctx_.isOptimize()
         || ctx_.isMerge()) {
       DmlStatementBase stmt;

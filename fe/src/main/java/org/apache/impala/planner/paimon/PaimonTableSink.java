@@ -20,8 +20,13 @@ package org.apache.impala.planner.paimon;
 import com.google.common.base.Preconditions;
 
 import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.DescriptorTable;
 import org.apache.impala.analysis.Expr;
+import org.apache.impala.analysis.SlotDescriptor;
+import org.apache.impala.analysis.SlotRef;
+import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.PaimonCrossPartitionInsertPlanner;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
@@ -74,6 +79,7 @@ public class PaimonTableSink extends TableSink {
   private String commitUser_ = null;
   private TPaimonCrossPartitionInsertMode crossPartitionInsertMode_ =
       TPaimonCrossPartitionInsertMode.OFF;
+  private int assignedBucketOutputExprIdx_ = -1;
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
       List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered) {
@@ -118,6 +124,26 @@ public class PaimonTableSink extends TableSink {
   /** Sets the commit user shared with catalogd finalize params. */
   public void setCommitUser(String commitUser) {
     commitUser_ = commitUser;
+  }
+
+  /**
+   * Appends the hidden {@code __paimon_assigned_bucket} slot for DISTRIBUTED
+   * cross-partition KEY_DYNAMIC inserts so the JNI sink can call {@code write(row, bucket)}.
+   */
+  public void addDistributedAssignedBucketOutputExpr(Analyzer analyzer, PlanNode planRoot)
+      throws ImpalaException {
+    resolveWriteRouting(analyzer.getQueryOptions());
+    if (crossPartitionInsertMode_ != TPaimonCrossPartitionInsertMode.DISTRIBUTED) return;
+    Preconditions.checkState(planRoot.getTupleIds().size() == 1);
+    org.apache.impala.analysis.TupleDescriptor tupleDesc =
+        analyzer.getDescTbl().getTupleDesc(planRoot.getTupleIds().get(0));
+    SlotDescriptor bucketSlot =
+        PaimonCrossPartitionInsertPlanner.findCrossPartitionAssignedBucketSlot(tupleDesc);
+    Preconditions.checkNotNull(bucketSlot, "missing assigned-bucket slot on insert row");
+    SlotRef ref = new SlotRef(bucketSlot);
+    ref.analyze(analyzer);
+    outputExprs_.add(ref);
+    assignedBucketOutputExprIdx_ = outputExprs_.size() - 1;
   }
 
   public TPaimonWriteType getWriteType(TQueryOptions queryOptions) {
@@ -264,6 +290,9 @@ public class PaimonTableSink extends TableSink {
     }
     if (crossPartitionInsertMode_ != TPaimonCrossPartitionInsertMode.OFF) {
       paimonSink.setCross_partition_insert_mode(crossPartitionInsertMode_);
+    }
+    if (assignedBucketOutputExprIdx_ >= 0) {
+      paimonSink.setAssigned_bucket_output_expr_idx(assignedBucketOutputExprIdx_);
     }
     if (commitUser_ != null) paimonSink.setCommit_user(commitUser_);
     TTableSink tTableSink = new TTableSink(DescriptorTable.TABLE_SINK_ID,

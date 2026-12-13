@@ -72,6 +72,8 @@ public class PaimonJniWriter implements AutoCloseable {
   private final RowPartitionKeyExtractor partitionKeyExtractor_;
   // Non-null for KEY_DYNAMIC cross-partition PK tables (SINGLE gather mode).
   private final PaimonKeyDynamicWriter keyDynamicWriter_;
+  // DISTRIBUTED cross-partition: parallel sinks use write(row, assignedBucket).
+  private final boolean distributedKeyDynamicCrossPartition_;
   private final CommitMessageSerializer serializer_ = new CommitMessageSerializer();
   private long totalRows_ = 0;
 
@@ -81,12 +83,10 @@ public class PaimonJniWriter implements AutoCloseable {
     if (!sink.isSetJni_tbl_obj()) {
       throw new ImpalaRuntimeException("Paimon JNI writer missing jni_tbl_obj");
     }
-    if (sink.isSetCross_partition_insert_mode()
-        && sink.getCross_partition_insert_mode()
-            == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
-      throw new ImpalaRuntimeException(
-          "DISTRIBUTED KEY_DYNAMIC write pipeline is not implemented yet");
-    }
+    distributedKeyDynamicCrossPartition_ =
+        sink.isSetCross_partition_insert_mode()
+            && sink.getCross_partition_insert_mode()
+                == TPaimonCrossPartitionInsertMode.DISTRIBUTED;
     Table table = SerializationUtils.deserialize(sink.getJni_tbl_obj());
     if (!(table instanceof FileStoreTable)) {
       throw new ImpalaRuntimeException("Paimon JNI writer requires a FileStoreTable");
@@ -111,11 +111,19 @@ public class PaimonJniWriter implements AutoCloseable {
     } else if (writeTable.bucketMode() == BucketMode.KEY_DYNAMIC) {
       partitionKeyExtractor_ = null;
       bucketAssigner_ = null;
-      try {
-        keyDynamicWriter_ =
-            new PaimonKeyDynamicWriter(writeTable, tableWrite_, ioManager_);
-      } catch (Exception e) {
-        throw new ImpalaRuntimeException("Failed to open Paimon KEY_DYNAMIC writer", e);
+      if (distributedKeyDynamicCrossPartition_) {
+        if (!sink.isSetAssigned_bucket_output_expr_idx()) {
+          throw new ImpalaRuntimeException(
+              "DISTRIBUTED KEY_DYNAMIC sink missing assigned_bucket_output_expr_idx");
+        }
+        keyDynamicWriter_ = null;
+      } else {
+        try {
+          keyDynamicWriter_ =
+              new PaimonKeyDynamicWriter(writeTable, tableWrite_, ioManager_);
+        } catch (Exception e) {
+          throw new ImpalaRuntimeException("Failed to open Paimon KEY_DYNAMIC writer", e);
+        }
       }
     } else {
       partitionKeyExtractor_ = null;
@@ -131,10 +139,18 @@ public class PaimonJniWriter implements AutoCloseable {
    * Arrow C Data Interface pointers) and writes each row.
    */
   public void WriteBatch(long schemaAddr, long arrayAddr) throws Exception {
+    WriteBatch(schemaAddr, arrayAddr, null);
+  }
+
+  /**
+   * @param buckets parallel to Arrow batch rows; required for DISTRIBUTED KEY_DYNAMIC.
+   */
+  public void WriteBatch(long schemaAddr, long arrayAddr, int[] buckets) throws Exception {
     try (ArrowSchema schema = ArrowSchema.wrap(schemaAddr);
          ArrowArray array = ArrowArray.wrap(arrayAddr);
          VectorSchemaRoot root =
              Data.importVectorSchemaRoot(allocator_, array, schema, null)) {
+      int rowIdx = 0;
       for (InternalRow row : arrowReader_.readBatch(root)) {
         if (bucketAssigner_ != null) {
           BinaryRow partition = partitionKeyExtractor_.partition(row);
@@ -142,9 +158,16 @@ public class PaimonJniWriter implements AutoCloseable {
           tableWrite_.write(row, bucketAssigner_.assign(partition, hash));
         } else if (keyDynamicWriter_ != null) {
           keyDynamicWriter_.write(row);
+        } else if (distributedKeyDynamicCrossPartition_) {
+          if (buckets == null || rowIdx >= buckets.length) {
+            throw new ImpalaRuntimeException(
+                "DISTRIBUTED KEY_DYNAMIC WriteBatch requires per-row buckets");
+          }
+          tableWrite_.write(row, buckets[rowIdx]);
         } else {
           tableWrite_.write(row);
         }
+        ++rowIdx;
         ++totalRows_;
       }
     }

@@ -71,6 +71,8 @@ Status PaimonJniTableSink::InitJNI() {
       env, paimon_jni_writer_cl_, "<init>", "([B)V", &paimon_jni_writer_ctor_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_writer_cl_, "WriteBatch", "(JJ)V",
       &paimon_jni_writer_write_batch_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_writer_cl_, "WriteBatch", "(JJ[I)V",
+      &paimon_jni_writer_write_batch_buckets_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_writer_cl_, "PrepareCommit",
       "()[B", &paimon_jni_writer_prepare_commit_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(
@@ -130,6 +132,9 @@ Status PaimonJniTableSink::Prepare(
   TPaimonTableSink sink_copy = paimon_sink_;
   RETURN_IF_ERROR(serializer.SerializeToString<TPaimonTableSink>(
       &sink_copy, &sink_param_serialized_));
+  if (paimon_sink_.__isset.assigned_bucket_output_expr_idx) {
+    assigned_bucket_output_expr_idx_ = paimon_sink_.assigned_bucket_output_expr_idx;
+  }
   return Status::OK();
 }
 
@@ -165,8 +170,29 @@ Status PaimonJniTableSink::WriteRows(const vector<TupleRow*>& rows) {
   JNIEnv* env = JniUtil::GetJNIEnv();
   {
     SCOPED_TIMER(write_timer_);
-    env->CallVoidMethod(j_jni_writer_, paimon_jni_writer_write_batch_,
-        reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array));
+    if (assigned_bucket_output_expr_idx_ >= 0) {
+      const int num_rows = static_cast<int>(rows.size());
+      jintArray j_buckets = env->NewIntArray(num_rows);
+      RETURN_ERROR_IF_EXC(env);
+      vector<jint> buckets(num_rows);
+      for (int i = 0; i < num_rows; ++i) {
+        void* val = output_expr_evals_[assigned_bucket_output_expr_idx_]->GetValue(
+            rows[i]);
+        if (val == nullptr) {
+          return Status("NULL assigned bucket for DISTRIBUTED KEY_DYNAMIC insert row");
+        }
+        buckets[i] = *reinterpret_cast<int32_t*>(val);
+      }
+      env->SetIntArrayRegion(j_buckets, 0, num_rows, buckets.data());
+      RETURN_ERROR_IF_EXC(env);
+      env->CallVoidMethod(j_jni_writer_, paimon_jni_writer_write_batch_buckets_,
+          reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array),
+          j_buckets);
+      env->DeleteLocalRef(j_buckets);
+    } else {
+      env->CallVoidMethod(j_jni_writer_, paimon_jni_writer_write_batch_,
+          reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array));
+    }
   }
   // Java import releases the C Data Interface structures.
   Status status = Status::OK();

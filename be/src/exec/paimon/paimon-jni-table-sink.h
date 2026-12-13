@@ -68,6 +68,7 @@ class PaimonJniTableSink : public DataSink {
   std::vector<int> all_field_idxs_;
 
   int64_t num_rows_written_ = 0;
+  int assigned_bucket_output_expr_idx_ = -1;
 
   RuntimeProfile::Counter* total_rows_ = nullptr;
   RuntimeProfile::Counter* convert_timer_ = nullptr;
@@ -78,6 +79,7 @@ class PaimonJniTableSink : public DataSink {
   inline static jclass paimon_jni_writer_cl_ = nullptr;
   inline static jmethodID paimon_jni_writer_ctor_ = nullptr;
   inline static jmethodID paimon_jni_writer_write_batch_ = nullptr;
+  inline static jmethodID paimon_jni_writer_write_batch_buckets_ = nullptr;
   inline static jmethodID paimon_jni_writer_prepare_commit_ = nullptr;
   inline static jmethodID paimon_jni_writer_close_ = nullptr;
 

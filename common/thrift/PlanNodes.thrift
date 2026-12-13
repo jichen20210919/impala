@@ -542,6 +542,7 @@ struct TPaimonGlobalIndexAssignNode {
   1: required binary jni_tbl_obj
   // TINYINT: 0 = ROW, 1 = KEY_PART (bootstrap union branch).
   2: required Types.TSlotId record_kind_slot_id
+  3: optional Types.TSlotId assigned_bucket_slot_id
 }
 
 // Per-column aggregator for merge-engine=aggregation. Names are lowercase.

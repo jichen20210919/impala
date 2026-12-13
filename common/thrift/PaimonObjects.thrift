@@ -303,6 +303,8 @@ struct TPaimonTableSink {
   15: optional string write_fallback_reason
   // Cross-partition KEY_DYNAMIC insert mode from PAIMON_CROSS_PARTITION_INSERT_MODE.
   16: optional Types.TPaimonCrossPartitionInsertMode cross_partition_insert_mode
+  // Output expr index of __paimon_assigned_bucket for DISTRIBUTED cross-partition writes.
+  17: optional i32 assigned_bucket_output_expr_idx
 }
 
 enum TPaimonOperation {

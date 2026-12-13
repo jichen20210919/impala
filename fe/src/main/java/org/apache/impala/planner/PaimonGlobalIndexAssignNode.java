@@ -42,13 +42,15 @@ import org.apache.paimon.table.Table;
 public class PaimonGlobalIndexAssignNode extends PlanNode {
   private final FePaimonTable table_;
   private final SlotId recordKindSlotId_;
+  private final SlotId assignedBucketSlotId_;
   private final byte[] jniTblObj_;
 
   public PaimonGlobalIndexAssignNode(PlanNodeId id, PlanNode child, FePaimonTable table,
-      SlotId recordKindSlotId) {
+      SlotId recordKindSlotId, SlotId assignedBucketSlotId) {
     super(id, child.getTupleIds(), "PAIMON GLOBAL INDEX ASSIGN");
     table_ = Preconditions.checkNotNull(table);
     recordKindSlotId_ = Preconditions.checkNotNull(recordKindSlotId);
+    assignedBucketSlotId_ = Preconditions.checkNotNull(assignedBucketSlotId);
     addChild(child);
     Table apiTable = table.getPaimonApiTable();
     Preconditions.checkState(apiTable instanceof FileStoreTable);
@@ -95,6 +97,7 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
     TPaimonGlobalIndexAssignNode assignNode = new TPaimonGlobalIndexAssignNode();
     assignNode.setJni_tbl_obj(jniTblObj_);
     assignNode.setRecord_kind_slot_id(recordKindSlotId_.asInt());
+    assignNode.setAssigned_bucket_slot_id(assignedBucketSlotId_.asInt());
     msg.setPaimon_global_index_assign_node(assignNode);
   }
 
