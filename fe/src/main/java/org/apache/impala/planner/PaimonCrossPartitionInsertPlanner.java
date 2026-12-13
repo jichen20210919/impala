@@ -83,6 +83,7 @@ public final class PaimonCrossPartitionInsertPlanner {
         "distributed cross-partition insert expects one output tuple");
     TupleId unionTupleId = inputRoot.getTupleIds().get(0);
     TupleDescriptor unionTuple = analyzer.getDescTbl().getTupleDesc(unionTupleId);
+    if (unionTuple.hasMemLayout()) unionTuple.resetHasMemoryLayout();
     addCrossPartitionMetadataSlots(analyzer, unionTuple);
     unionTuple.computeMemLayout();
 
@@ -100,7 +101,14 @@ public final class PaimonCrossPartitionInsertPlanner {
         bootstrapBucketSlot.getId());
     bootstrapNode.init(analyzer);
 
-    UnionNode unionNode = new UnionNode(ctx.getNextNodeId(), unionTupleId);
+    List<Expr> unionResultExprs = new ArrayList<>();
+    for (SlotDescriptor slot : unionTuple.getSlots()) {
+      SlotRef slotRef = new SlotRef(slot);
+      slotRef.analyze(analyzer);
+      unionResultExprs.add(slotRef);
+    }
+    UnionNode unionNode = new UnionNode(
+        ctx.getNextNodeId(), unionTupleId, unionResultExprs, false);
     unionNode.addChild(inputRoot, rowBranchExprs);
     unionNode.addChild(bootstrapNode, keyPartExprs);
     unionNode.init(analyzer);
@@ -159,9 +167,14 @@ public final class PaimonCrossPartitionInsertPlanner {
     TupleDescriptor tupleDesc =
         analyzer.getDescTbl().createTupleDescriptor("paimon_cp_bootstrap");
     tupleDesc.setIsMaterialized(true);
-    for (Expr resultExpr : insertStmt.getResultExprs()) {
+    List<org.apache.impala.catalog.Column> hiveColumns =
+        insertStmt.getTargetTable().getColumnsInHiveOrder();
+    List<Expr> resultExprs = insertStmt.getResultExprs();
+    Preconditions.checkState(hiveColumns.size() == resultExprs.size());
+    for (int i = 0; i < resultExprs.size(); ++i) {
       SlotDescriptor slot = analyzer.addSlotDescriptor(tupleDesc);
-      slot.setType(resultExpr.getType());
+      slot.setType(resultExprs.get(i).getType());
+      slot.setLabel(hiveColumns.get(i).getName());
       slot.setIsMaterialized(true);
     }
     addCrossPartitionMetadataSlots(analyzer, tupleDesc);
@@ -198,6 +211,46 @@ public final class PaimonCrossPartitionInsertPlanner {
       if (VALUE_KIND_SLOT_LABEL.equals(slot.getLabel())) return slot;
     }
     return null;
+  }
+
+  /** Maps Paimon row fields to insert/bootstrap tuple slots (excludes metadata). */
+  public static List<Integer> buildPaimonRowDataColumnSlotIds(FileStoreTable paimonTable,
+      TupleDescriptor tupleDesc) {
+    List<SlotDescriptor> dataSlots = new ArrayList<>();
+    for (SlotDescriptor slot : tupleDesc.getSlots()) {
+      if (isCrossPartitionMetadataSlot(slot)) continue;
+      dataSlots.add(slot);
+    }
+    List<org.apache.paimon.types.DataField> fields = paimonTable.rowType().getFields();
+    List<Integer> slotIds = new ArrayList<>();
+    for (int f = 0; f < fields.size(); ++f) {
+      String name = fields.get(f).name().toLowerCase();
+      SlotDescriptor match = null;
+      for (SlotDescriptor slot : dataSlots) {
+        org.apache.impala.catalog.Column col = slot.getColumn();
+        if (col != null && col.getName().equalsIgnoreCase(name)) {
+          match = slot;
+          break;
+        }
+        if (slot.getLabel() != null && slot.getLabel().equalsIgnoreCase(name)) {
+          match = slot;
+          break;
+        }
+      }
+      if (match == null && dataSlots.size() == fields.size()) {
+        match = dataSlots.get(f);
+      }
+      Preconditions.checkNotNull(match, "missing row slot for Paimon field %s", name);
+      slotIds.add(match.getId().asInt());
+    }
+    return slotIds;
+  }
+
+  private static boolean isCrossPartitionMetadataSlot(SlotDescriptor slot) {
+    String label = slot.getLabel();
+    return RECORD_KIND_SLOT_LABEL.equals(label)
+        || ASSIGNED_BUCKET_SLOT_LABEL.equals(label)
+        || VALUE_KIND_SLOT_LABEL.equals(label);
   }
 
   private static List<Expr> buildRowBranchExprs(InsertStmt insertStmt, Analyzer analyzer)

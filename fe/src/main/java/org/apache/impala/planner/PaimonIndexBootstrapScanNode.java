@@ -109,30 +109,8 @@ public class PaimonIndexBootstrapScanNode extends PlanNode {
 
   private static List<Integer> buildDataColumnSlotIds(
       FePaimonTable feTable, TupleDescriptor tupleDesc) {
-    FileStoreTable paimonTable =
-        org.apache.impala.catalog.paimon.PaimonWriteUtil.getFileStoreTable(feTable);
-    List<Integer> slotIds = new ArrayList<>();
-    for (DataField field : paimonTable.rowType().getFields()) {
-      String name = field.name().toLowerCase();
-      SlotDescriptor match = null;
-      for (SlotDescriptor slot : tupleDesc.getSlots()) {
-        if (isCrossPartitionMetadataSlot(slot)) continue;
-        Column col = slot.getColumn();
-        if (col != null && col.getName().equalsIgnoreCase(name)) {
-          match = slot;
-          break;
-        }
-      }
-      Preconditions.checkNotNull(match, "missing bootstrap slot for Paimon field %s", name);
-      slotIds.add(match.getId().asInt());
-    }
-    return slotIds;
-  }
-
-  private static boolean isCrossPartitionMetadataSlot(SlotDescriptor slot) {
-    String label = slot.getLabel();
-    return PaimonCrossPartitionInsertPlanner.RECORD_KIND_SLOT_LABEL.equals(label)
-        || PaimonCrossPartitionInsertPlanner.ASSIGNED_BUCKET_SLOT_LABEL.equals(label)
-        || PaimonCrossPartitionInsertPlanner.VALUE_KIND_SLOT_LABEL.equals(label);
+    return PaimonCrossPartitionInsertPlanner.buildPaimonRowDataColumnSlotIds(
+        org.apache.impala.catalog.paimon.PaimonWriteUtil.getFileStoreTable(feTable),
+        tupleDesc);
   }
 }

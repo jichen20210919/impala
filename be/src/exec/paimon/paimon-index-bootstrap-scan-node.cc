@@ -21,6 +21,7 @@
 #include <arrow/record_batch.h>
 
 #include "exec/arrow-converter.h"
+#include "exec/exec-node-util.h"
 #include "gen-cpp/PlanNodes_types.h"
 #include "runtime/raw-value.h"
 #include "runtime/row-batch.h"
@@ -48,9 +49,7 @@ Status PaimonIndexBootstrapScanPlanNode::Init(
   DCHECK(tnode.__isset.paimon_index_bootstrap_scan_node);
   const TPaimonIndexBootstrapScanNode& scan_node =
       tnode.paimon_index_bootstrap_scan_node;
-  if (scan_node.__isset.jni_tbl_obj) {
-    jni_tbl_obj_.assign(scan_node.jni_tbl_obj.begin(), scan_node.jni_tbl_obj.end());
-  }
+  jni_tbl_obj_.assign(scan_node.jni_tbl_obj.begin(), scan_node.jni_tbl_obj.end());
   if (scan_node.__isset.data_column_slot_ids) {
     data_column_slot_ids_ = scan_node.data_column_slot_ids;
   }
@@ -166,11 +165,8 @@ Status PaimonIndexBootstrapScanNode::FillBatch(
       for (int i = 0; i < to_copy; ++i) {
         TupleRow* out_row = row_batch->GetRow(row_base + i);
         const int32_t bucket = pending_buckets_[pending_row_idx_ + i];
-        Tuple* bucket_tuple =
-            out_row->GetTuple(assigned_bucket_slot_->parent_tuple_idx());
-        void* b_slot = reinterpret_cast<uint8_t*>(bucket_tuple)
-            + assigned_bucket_slot_->tuple_offset();
-        RawValue::Write(&bucket, b_slot, assigned_bucket_slot_->type(), nullptr);
+        Tuple* bucket_tuple = out_row->GetTuple(0);
+        RawValue::Write(&bucket, bucket_tuple, assigned_bucket_slot_, nullptr);
         bucket_tuple->SetNotNull(assigned_bucket_slot_->null_indicator_offset());
       }
       pending_row_idx_ += to_copy;
@@ -266,7 +262,7 @@ void PaimonIndexBootstrapScanNode::Close(RuntimeState* state) {
     JNIEnv* env = JniUtil::GetJNIEnv();
     if (env != nullptr) {
       env->CallVoidMethod(j_scanner_, scanner_jni_close_);
-      JniUtil::UnregisterGlobalRef(env, j_scanner_);
+      env->DeleteGlobalRef(j_scanner_);
       j_scanner_ = nullptr;
     }
   }

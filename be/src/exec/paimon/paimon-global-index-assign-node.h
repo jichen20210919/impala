@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "exec/exec-node.h"
+#include "exec/paimon/paimon-row-batch-converter.h"
 #include "runtime/descriptors.h"
 
 namespace arrow {
@@ -38,10 +39,13 @@ class ScalarExprEvaluator;
 class TupleRow;
 
 /// Plan-time state for {@link PaimonGlobalIndexAssignNode}.
+class ScalarExpr;
+
 class PaimonGlobalIndexAssignPlanNode : public PlanNode {
  public:
   Status Init(const TPlanNode& tnode, FragmentState* state) override;
   Status CreateExecNode(RuntimeState* state, ExecNode** node) const override;
+  void Close() override;
   ~PaimonGlobalIndexAssignPlanNode() override {}
 
   TSlotId record_kind_slot_id_ = TSlotId(-1);
@@ -50,6 +54,8 @@ class PaimonGlobalIndexAssignPlanNode : public PlanNode {
   std::vector<TSlotId> data_column_slot_ids_;
   int32_t num_assigners_ = 1;
   std::string jni_tbl_obj_;
+  std::vector<ScalarExpr*> data_column_exprs_;
+  std::vector<PaimonRowBatchConverter::Field> data_column_fields_;
 };
 
 /// JNI {@code GlobalIndexAssigner} for DISTRIBUTED cross-partition KEY_DYNAMIC inserts.

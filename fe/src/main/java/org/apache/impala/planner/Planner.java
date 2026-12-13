@@ -197,12 +197,17 @@ public class Planner {
             ctx_, distributedPlanner, ctx_.getRootAnalyzer(), rootFragment, insertStmt,
             fragments);
       }
-      // Add optional sort node to the plan, based on clustered/noclustered plan hint.
-      createPreInsertSort(insertStmt, rootFragment, ctx_.getRootAnalyzer());
+      // Pre-insert sort materializes only InsertStmt result slots; DISTRIBUTED
+      // cross-partition KEY_DYNAMIC plans need hidden metadata slots on the sink row.
+      if (!PaimonCrossPartitionInsertPlanner.needsBootstrapUnion(
+          insertStmt, ctx_.getQueryOptions())) {
+        createPreInsertSort(insertStmt, rootFragment, ctx_.getRootAnalyzer());
+      }
       DataSink insertSink = insertStmt.createDataSink();
       if (insertSink instanceof org.apache.impala.planner.paimon.PaimonTableSink
           && PaimonCrossPartitionInsertPlanner.needsBootstrapUnion(
-              insertStmt, ctx_.getQueryOptions())) {
+              insertStmt, ctx_.getQueryOptions())
+          && !ctx_.isSingleNodeExec()) {
         org.apache.impala.planner.paimon.PaimonTableSink paimonSink =
             (org.apache.impala.planner.paimon.PaimonTableSink) insertSink;
         paimonSink.getWriteType(ctx_.getQueryOptions());
@@ -1269,6 +1274,10 @@ public class Planner {
     MaxRowsProcessedVisitor visitor = new MaxRowsProcessedVisitor();
     singleNodePlan.accept(visitor);
     if (!visitor.valid()) return;
+    if (ctx.isInsertOrCtas() && PaimonCrossPartitionInsertPlanner.needsBootstrapUnion(
+        ctx.getAnalysisResult().getInsertStmt(), ctx.getQueryOptions())) {
+      return;
+    }
     // This optimization executes the plan on a single node so the threshold must
     // be based on the total number of rows processed.
     long maxRowsProcessed = visitor.getMaxRowsProcessed();

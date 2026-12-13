@@ -23,9 +23,12 @@
 #include <arrow/record_batch.h>
 
 #include "exec/arrow-converter.h"
+#include "exec/exec-node-util.h"
 #include "exec/paimon/paimon-row-batch-converter.h"
 #include "exprs/scalar-expr-evaluator.h"
+#include "exprs/scalar-expr.h"
 #include "exprs/slot-ref.h"
+#include "runtime/fragment-state.h"
 #include "gen-cpp/PlanNodes_types.h"
 #include "runtime/descriptors.h"
 #include "runtime/raw-value.h"
@@ -49,11 +52,8 @@ constexpr int8_t RECORD_KIND_ROW = 0;
 constexpr int8_t RECORD_KIND_KEY_PART = 1;
 
 int32_t ReadAssignedBucket(TupleRow* row, const SlotDescriptor* slot) {
-  Tuple* tuple = row->GetTuple(slot->parent_tuple_idx());
-  void* slot_mem = reinterpret_cast<uint8_t*>(tuple) + slot->tuple_offset();
-  int32_t bucket = 0;
-  RawValue::Read(&bucket, slot_mem, slot->type(), nullptr);
-  return bucket;
+  Tuple* tuple = row->GetTuple(0);
+  return *tuple->GetIntSlot(slot->tuple_offset());
 }
 
 Status FromArrowStatus(const arrow::Status& st) {
@@ -81,11 +81,48 @@ Status PaimonGlobalIndexAssignPlanNode::Init(
   if (assign_node.__isset.num_assigners) {
     num_assigners_ = assign_node.num_assigners;
   }
-  if (assign_node.__isset.jni_tbl_obj) {
-    jni_tbl_obj_.assign(
-        assign_node.jni_tbl_obj.begin(), assign_node.jni_tbl_obj.end());
+  jni_tbl_obj_.assign(assign_node.jni_tbl_obj.begin(), assign_node.jni_tbl_obj.end());
+  RETURN_IF_ERROR(PlanNode::Init(tnode, state));
+  if (data_column_slot_ids_.empty()) {
+    return Status("Paimon global index assign node missing data column slot ids");
   }
-  return PlanNode::Init(tnode, state);
+  if (jni_tbl_obj_.empty()) {
+    return Status("Paimon global index assign node missing jni_tbl_obj");
+  }
+
+  for (TSlotId sid : data_column_slot_ids_) {
+    const SlotDescriptor* slot = state->desc_tbl().GetSlotDescriptor(SlotId(sid));
+    if (slot == nullptr) {
+      return Status(Substitute("Invalid data column slot id $0", sid));
+    }
+    if (slot->col_path().size() != 1) {
+      return Status(
+          Substitute("Paimon assign node supports only top-level columns: slot $0",
+              sid));
+    }
+    SlotRef* slot_ref = state->obj_pool()->Add(SlotRef::TypeSafeCreate(slot));
+    RETURN_IF_ERROR(slot_ref->Init(*row_descriptor_, true, state));
+    data_column_exprs_.push_back(slot_ref);
+
+    PaimonRowBatchConverter::Field field;
+    field.expr_idx = static_cast<int>(data_column_exprs_.size()) - 1;
+    field.name = slot->parent()->table_desc()->GetColumnDesc(slot).name();
+    field.type = slot->type();
+    if (slot->type().IsTimestampType()) {
+      // Planner does not pass timestamp precision in slot metadata; use microseconds.
+      field.timestamp_precision = 6;
+      field.is_timestamp_ltz = false;
+    }
+    data_column_fields_.push_back(std::move(field));
+  }
+  return Status::OK();
+}
+
+void PaimonGlobalIndexAssignPlanNode::Close() {
+  ScalarExpr::Close(data_column_exprs_);
+  data_column_exprs_.clear();
+  data_column_fields_.clear();
+  PlanNode::Close();
 }
 
 Status PaimonGlobalIndexAssignPlanNode::CreateExecNode(
@@ -147,35 +184,19 @@ Status PaimonGlobalIndexAssignNode::Prepare(RuntimeState* state) {
   if (value_kind_slot_ == nullptr) {
     return Status("Paimon global index assign node missing value-kind slot");
   }
-  if (pnode.data_column_slot_ids_.empty()) {
-    return Status("Paimon global index assign node missing data column slot ids");
-  }
-  if (pnode.jni_tbl_obj_.empty()) {
-    return Status("Paimon global index assign node missing jni_tbl_obj");
-  }
+  DCHECK(!pnode.data_column_exprs_.empty());
+  DCHECK_EQ(pnode.data_column_exprs_.size(), pnode.data_column_fields_.size());
 
-  vector<PaimonRowBatchConverter::Field> fields;
-  for (TSlotId sid : pnode.data_column_slot_ids_) {
-    const SlotDescriptor* slot = state->desc_tbl().GetSlotDescriptor(SlotId(sid));
-    if (slot == nullptr) {
-      return Status(Substitute("Invalid data column slot id $0", sid));
-    }
-    SlotRef* slot_ref = state->obj_pool()->Add(SlotRef::TypeSafeCreate(slot));
-    RETURN_IF_ERROR(slot_ref->Init(*row_desc(), true, state));
+  vector<PaimonRowBatchConverter::Field> fields = pnode.data_column_fields_;
+  input_expr_evals_.reserve(pnode.data_column_exprs_.size());
+  input_field_idxs_.reserve(pnode.data_column_exprs_.size());
+  for (int i = 0; i < static_cast<int>(pnode.data_column_exprs_.size()); ++i) {
     ScalarExprEvaluator* eval = nullptr;
-    RETURN_IF_ERROR(
-        ScalarExprEvaluator::Create(*slot_ref, state, expr_perm_pool(), &eval));
-    PaimonRowBatchConverter::Field field;
-    field.expr_idx = static_cast<int>(input_expr_evals_.size());
-    field.name = slot->col_path().empty() ? slot->col_name() : slot->col_path();
-    field.type = slot->type();
-    if (slot->type().IsTimestampType()) {
-      field.timestamp_precision = slot->type().GetPrecision();
-      field.is_timestamp_ltz = slot->type().IsTimestampLtz();
-    }
+    RETURN_IF_ERROR(ScalarExprEvaluator::Create(*pnode.data_column_exprs_[i], state,
+        pool_, expr_perm_pool(), expr_results_pool(), &eval));
+    fields[i].expr_idx = static_cast<int>(input_expr_evals_.size());
     input_expr_evals_.push_back(eval);
-    input_field_idxs_.push_back(static_cast<int>(fields.size()));
-    fields.push_back(std::move(field));
+    input_field_idxs_.push_back(i);
   }
   input_converter_.reset(
       new PaimonRowBatchConverter(std::move(fields), state->local_time_zone()));
@@ -195,6 +216,7 @@ Status PaimonGlobalIndexAssignNode::Open(RuntimeState* state) {
   SCOPED_TIMER(runtime_profile_->total_time_counter());
   ScopedOpenEventAdder ea(this);
   RETURN_IF_ERROR(ExecNode::Open(state));
+  RETURN_IF_ERROR(ScalarExprEvaluator::Open(input_expr_evals_, state));
   child_row_batch_.reset(
       new RowBatch(child(0)->row_desc(), state->batch_size(), mem_tracker()));
   RETURN_IF_ERROR(child(0)->Open(state));
@@ -221,12 +243,9 @@ Status PaimonGlobalIndexAssignNode::Open(RuntimeState* state) {
 }
 
 int8_t PaimonGlobalIndexAssignNode::RecordKind(TupleRow* row) const {
-  Tuple* tuple = row->GetTuple(record_kind_slot_->parent_tuple_idx());
-  void* slot =
-      reinterpret_cast<uint8_t*>(tuple) + record_kind_slot_->tuple_offset();
-  int8_t value = 0;
-  RawValue::Read(&value, slot, record_kind_slot_->type(), nullptr);
-  return value;
+  Tuple* tuple = row->GetTuple(0);
+  return *reinterpret_cast<int8_t*>(
+      tuple->GetSlot(record_kind_slot_->tuple_offset()));
 }
 
 Status PaimonGlobalIndexAssignNode::IngestChildBatch(RowBatch* batch) {
@@ -302,18 +321,13 @@ Status PaimonGlobalIndexAssignNode::FillOutputBatch(
       for (int i = 0; i < to_copy; ++i) {
         TupleRow* out_row = row_batch->GetRow(row_base + i);
         int8_t kind = kind_array.Value(pending_output_idx_ + i);
-        Tuple* tuple = out_row->GetTuple(value_kind_slot_->parent_tuple_idx());
-        void* vk_slot =
-            reinterpret_cast<uint8_t*>(tuple) + value_kind_slot_->tuple_offset();
-        RawValue::Write(&kind, vk_slot, value_kind_slot_->type(), nullptr);
+        Tuple* tuple = out_row->GetTuple(0);
+        RawValue::Write(&kind, tuple, value_kind_slot_, nullptr);
         tuple->SetNotNull(value_kind_slot_->null_indicator_offset());
 
         const int32_t bucket = pending_buckets_[pending_output_idx_ + i];
-        Tuple* bucket_tuple =
-            out_row->GetTuple(assigned_bucket_slot_->parent_tuple_idx());
-        void* b_slot = reinterpret_cast<uint8_t*>(bucket_tuple)
-            + assigned_bucket_slot_->tuple_offset();
-        RawValue::Write(&bucket, b_slot, assigned_bucket_slot_->type(), nullptr);
+        Tuple* bucket_tuple = out_row->GetTuple(0);
+        RawValue::Write(&bucket, bucket_tuple, assigned_bucket_slot_, nullptr);
         bucket_tuple->SetNotNull(assigned_bucket_slot_->null_indicator_offset());
       }
       pending_output_idx_ += to_copy;
@@ -453,7 +467,7 @@ void PaimonGlobalIndexAssignNode::Close(RuntimeState* state) {
     JNIEnv* env = JniUtil::GetJNIEnv();
     if (env != nullptr) {
       env->CallVoidMethod(j_assigner_, assigner_jni_close_);
-      JniUtil::UnregisterGlobalRef(env, j_assigner_);
+      env->DeleteGlobalRef(j_assigner_);
       j_assigner_ = nullptr;
     }
   }
