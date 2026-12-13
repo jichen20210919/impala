@@ -33,6 +33,7 @@ import org.apache.impala.thrift.TDataSink;
 import org.apache.impala.thrift.TDataSinkType;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TPaimonTableSink;
+import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TPaimonWriteType;
 import org.apache.impala.thrift.TPaimonWriteTypeMode;
 import org.apache.impala.thrift.TQueryOptions;
@@ -158,6 +159,12 @@ public class PaimonTableSink extends TableSink {
           && writeFallbackReason_ != null
           && !PaimonWriteRouter.JNI_OVERRIDE_REASON.equals(writeFallbackReason_)) {
         output.append(" write-fallback=").append(writeFallbackReason_);
+      }
+      if (paimonTable_.bucketMode() == BucketMode.KEY_DYNAMIC
+          && queryOptions != null
+          && PaimonWriteUtil.getCrossPartitionInsertMode(queryOptions)
+              == TPaimonCrossPartitionInsertMode.SINGLE) {
+        output.append(" cross-partition-insert-mode=SINGLE");
       }
       output.append("\n");
     }

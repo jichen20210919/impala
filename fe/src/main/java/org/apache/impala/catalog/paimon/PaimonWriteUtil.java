@@ -21,6 +21,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
 
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
+import org.apache.impala.thrift.TQueryOptions;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.CoreOptions.ChangelogProducer;
 import org.apache.paimon.CoreOptions.MergeEngine;
@@ -202,9 +203,27 @@ public class PaimonWriteUtil {
    * function in Impala, a single writer is the only way to guarantee that. Dynamic
    * hash buckets also require a single HashBucketAssigner.
    */
+  public static TPaimonCrossPartitionInsertMode getCrossPartitionInsertMode(
+      TQueryOptions queryOptions) {
+    if (queryOptions != null && queryOptions.isSetPaimon_cross_partition_insert_mode()) {
+      return queryOptions.getPaimon_cross_partition_insert_mode();
+    }
+    return TPaimonCrossPartitionInsertMode.OFF;
+  }
+
   public static boolean requiresSingleWriter(FileStoreTable table) {
+    return requiresSingleWriter(table, TPaimonCrossPartitionInsertMode.OFF);
+  }
+
+  public static boolean requiresSingleWriter(FileStoreTable table,
+      TPaimonCrossPartitionInsertMode crossPartitionInsertMode) {
+    if (crossPartitionInsertMode == null) {
+      crossPartitionInsertMode = TPaimonCrossPartitionInsertMode.OFF;
+    }
     if (table.bucketMode() == BucketMode.HASH_DYNAMIC) return true;
-    if (table.bucketMode() == BucketMode.KEY_DYNAMIC) return true;
+    if (table.bucketMode() == BucketMode.KEY_DYNAMIC) {
+      return crossPartitionInsertMode == TPaimonCrossPartitionInsertMode.SINGLE;
+    }
     return !useWriteOnly(table);
   }
 

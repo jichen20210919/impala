@@ -18,6 +18,7 @@
 
 package org.apache.impala.catalog.paimon;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -53,7 +54,10 @@ public class PaimonWriteUtilTest {
     FileStoreTable table = createKeyDynamicTable();
     assertNull(PaimonWriteUtil.getUnsupportedJniWriteReason(
         table, TPaimonCrossPartitionInsertMode.SINGLE));
-    assertTrue(PaimonWriteUtil.requiresSingleWriter(table));
+    assertFalse(PaimonWriteUtil.requiresSingleWriter(
+        table, TPaimonCrossPartitionInsertMode.OFF));
+    assertTrue(PaimonWriteUtil.requiresSingleWriter(
+        table, TPaimonCrossPartitionInsertMode.SINGLE));
   }
 
   @Test

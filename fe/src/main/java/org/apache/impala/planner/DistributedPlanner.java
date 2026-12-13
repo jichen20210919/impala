@@ -252,8 +252,9 @@ public class DistributedPlanner {
       List<PlanFragment> fragments)
       throws ImpalaException {
     if (dmlStmt.getTargetTable() instanceof FePaimonTable
-        && PaimonWriteUtil.requiresSingleWriter(PaimonWriteUtil.getFileStoreTable(
-            (FePaimonTable) dmlStmt.getTargetTable()))) {
+        && PaimonWriteUtil.requiresSingleWriter(
+            PaimonWriteUtil.getFileStoreTable((FePaimonTable) dmlStmt.getTargetTable()),
+            PaimonWriteUtil.getCrossPartitionInsertMode(analyzer.getQueryOptions()))) {
       if (!inputFragment.isPartitioned()) return inputFragment;
       PlanFragment fragment = createMergeFragment(inputFragment);
       fragments.add(fragment);
