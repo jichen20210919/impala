@@ -22,7 +22,14 @@ import com.google.common.collect.ImmutableSet;
 
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
+import org.apache.impala.analysis.InsertStmt;
+import org.apache.impala.analysis.SlotDescriptor;
+import org.apache.impala.analysis.SlotRef;
+import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.common.ImpalaException;
+import org.apache.impala.planner.PaimonCrossPartitionInsertPlanner;
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TQueryOptions;
 import org.apache.paimon.CoreOptions;
@@ -199,7 +206,7 @@ public class PaimonWriteUtil {
 
   /**
    * True when cross-partition KEY_DYNAMIC inserts use the Spark-aligned distributed plan
-   * (trimmed-PK shuffle + global index assign; partition+bucket shuffle is phase 2).
+   * (trimmed-PK shuffle, global index assign, partition+assigned-bucket shuffle).
    */
   public static boolean usesDistributedCrossPartitionInsert(FileStoreTable table,
       TPaimonCrossPartitionInsertMode mode) {
@@ -211,6 +218,23 @@ public class PaimonWriteUtil {
   /**
    * Hash-partition expressions for shuffle stage 1 (trimmed primary keys only).
    */
+  /**
+   * Hash-partition expressions for DISTRIBUTED shuffle stage 2 (partition keys + assigned
+   * dynamic bucket from {@link PaimonCrossPartitionInsertPlanner#ASSIGNED_BUCKET_SLOT_LABEL}).
+   */
+  public static List<Expr> getPartitionAndAssignedBucketShuffleExprs(InsertStmt insertStmt,
+      Analyzer analyzer, TupleDescriptor rowTuple) throws ImpalaException {
+    List<Expr> result = new ArrayList<>(insertStmt.getPartitionKeyExprs());
+    SlotDescriptor bucketSlot =
+        PaimonCrossPartitionInsertPlanner.findCrossPartitionAssignedBucketSlot(rowTuple);
+    Preconditions.checkNotNull(bucketSlot, "missing %s slot on cross-partition insert row",
+        PaimonCrossPartitionInsertPlanner.ASSIGNED_BUCKET_SLOT_LABEL);
+    SlotRef bucketRef = new SlotRef(bucketSlot);
+    bucketRef.analyze(analyzer);
+    result.add(bucketRef);
+    return result;
+  }
+
   public static List<Expr> getTrimmedPrimaryKeyShuffleExprs(FeTable table,
       List<Expr> partitionKeyExprs, List<Expr> resultExprs, FileStoreTable paimonTable) {
     List<Expr> result = new ArrayList<>();

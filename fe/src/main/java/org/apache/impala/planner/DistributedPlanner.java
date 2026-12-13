@@ -251,11 +251,22 @@ public class DistributedPlanner {
       PlanFragment inputFragment, DmlStatementBase dmlStmt, Analyzer analyzer,
       List<PlanFragment> fragments)
       throws ImpalaException {
-    // KEY_DYNAMIC + DISTRIBUTED uses InsertStmt.getShuffleExprs() for Spark shuffle 1
-    // (trimmed PK) and must not gather to one writer. Shuffle 2 (partition+bucket) is
-    // phase 2 (IMPALA-15525); JNI assign/sink wiring is in PaimonGlobalIndexAssignNode /
-    // PaimonJniWriter.
-    if (dmlStmt.getTargetTable() instanceof FePaimonTable
+    return createDmlFragment(inputFragment, dmlStmt, analyzer, fragments, null, false);
+  }
+
+  /**
+   * @param shuffleExprsOverride when non-null, use instead of {@code getShuffleExprs()}.
+   * @param ignoreNoShuffleHint when true, never skip the exchange for NO SHUFFLE hints.
+   */
+  public PlanFragment createDmlFragment(
+      PlanFragment inputFragment, DmlStatementBase dmlStmt, Analyzer analyzer,
+      List<PlanFragment> fragments, List<Expr> shuffleExprsOverride,
+      boolean ignoreNoShuffleHint)
+      throws ImpalaException {
+    // KEY_DYNAMIC + DISTRIBUTED stage 1 uses InsertStmt.getShuffleExprs() (trimmed PK).
+    // Stage 2 passes an explicit partition+assigned-bucket override via shuffleExprsOverride.
+    if (shuffleExprsOverride == null
+        && dmlStmt.getTargetTable() instanceof FePaimonTable
         && PaimonWriteUtil.requiresSingleWriter(
             PaimonWriteUtil.getFileStoreTable((FePaimonTable) dmlStmt.getTargetTable()),
             PaimonWriteUtil.getCrossPartitionInsertMode(analyzer.getQueryOptions()))) {
@@ -272,12 +283,14 @@ public class DistributedPlanner {
     boolean enforceKuduWriterLimit = dmlStmt.getTargetTable() instanceof FeKuduTable
         && (analyzer.getQueryOptions().getMax_fs_writers() > 0 || isComputeCost);
 
-    if (dmlStmt.hasNoShuffleHint() && !enforceHdfsWriterLimit
+    if (!ignoreNoShuffleHint && dmlStmt.hasNoShuffleHint() && !enforceHdfsWriterLimit
         && !enforceKuduWriterLimit) {
       return inputFragment;
     }
 
-    List<Expr> shuffleExprs = new ArrayList<>(dmlStmt.getShuffleExprs());
+    List<Expr> shuffleExprs = shuffleExprsOverride != null
+        ? new ArrayList<>(shuffleExprsOverride)
+        : new ArrayList<>(dmlStmt.getShuffleExprs());
     boolean enforceShuffle = !shuffleExprs.isEmpty();
     // If shuffle exprs are not set, fall back to partition key exprs for the exchange.
     List<Expr> exchangeExprs = enforceShuffle

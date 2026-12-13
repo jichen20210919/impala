@@ -193,6 +193,9 @@ public class Planner {
             rootFragment, insertStmt, ctx_.getRootAnalyzer(), fragments);
         PaimonCrossPartitionInsertPlanner.wrapGlobalIndexAssignIfNeeded(
             ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt);
+        rootFragment = PaimonCrossPartitionInsertPlanner.wrapPartitionBucketExchangeIfNeeded(
+            ctx_, distributedPlanner, ctx_.getRootAnalyzer(), rootFragment, insertStmt,
+            fragments);
       }
       // Add optional sort node to the plan, based on clustered/noclustered plan hint.
       createPreInsertSort(insertStmt, rootFragment, ctx_.getRootAnalyzer());

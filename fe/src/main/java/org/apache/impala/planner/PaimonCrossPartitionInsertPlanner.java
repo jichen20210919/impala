@@ -49,6 +49,8 @@ import org.apache.paimon.table.FileStoreTable;
 public final class PaimonCrossPartitionInsertPlanner {
   /** Hidden TINYINT on the bootstrap union tuple: 0 = ROW, 1 = KEY_PART. */
   public static final String RECORD_KIND_SLOT_LABEL = "__paimon_cp_record_kind";
+  /** Hidden INT filled by {@link PaimonGlobalIndexAssignNode} for shuffle stage 2. */
+  public static final String ASSIGNED_BUCKET_SLOT_LABEL = "__paimon_assigned_bucket";
   private static final byte RECORD_KIND_ROW = 0;
   private static final byte RECORD_KIND_KEY_PART = 1;
 
@@ -79,7 +81,7 @@ public final class PaimonCrossPartitionInsertPlanner {
         "distributed cross-partition insert expects one output tuple");
     TupleId unionTupleId = inputRoot.getTupleIds().get(0);
     TupleDescriptor unionTuple = analyzer.getDescTbl().getTupleDesc(unionTupleId);
-    addRecordKindSlot(analyzer, unionTuple);
+    addCrossPartitionMetadataSlots(analyzer, unionTuple);
     unionTuple.computeMemLayout();
 
     TupleDescriptor bootstrapTuple = createBootstrapTuple(analyzer, insertStmt);
@@ -125,6 +127,22 @@ public final class PaimonCrossPartitionInsertPlanner {
     fragment.setPlanRoot(assignNode);
   }
 
+  /**
+   * Adds Spark shuffle stage 2 ({@code hash(partition, assigned bucket)}) after assigner.
+   */
+  public static PlanFragment wrapPartitionBucketExchangeIfNeeded(PlannerContext ctx,
+      DistributedPlanner distributedPlanner, Analyzer analyzer, PlanFragment fragment,
+      InsertStmt insertStmt, List<PlanFragment> fragments) throws ImpalaException {
+    if (!needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return fragment;
+
+    TupleDescriptor tupleDesc =
+        analyzer.getDescTbl().getTupleDesc(fragment.getPlanRoot().getTupleIds().get(0));
+    List<Expr> shuffleExprs = PaimonWriteUtil.getPartitionAndAssignedBucketShuffleExprs(
+        insertStmt, analyzer, tupleDesc);
+    return distributedPlanner.createDmlFragment(
+        fragment, insertStmt, analyzer, fragments, shuffleExprs, true);
+  }
+
   private static TupleDescriptor createBootstrapTuple(
       Analyzer analyzer, InsertStmt insertStmt) {
     TupleDescriptor tupleDesc =
@@ -135,16 +153,28 @@ public final class PaimonCrossPartitionInsertPlanner {
       slot.setType(resultExpr.getType());
       slot.setIsMaterialized(true);
     }
-    addRecordKindSlot(analyzer, tupleDesc);
+    addCrossPartitionMetadataSlots(analyzer, tupleDesc);
     tupleDesc.computeMemLayout();
     return tupleDesc;
   }
 
-  private static void addRecordKindSlot(Analyzer analyzer, TupleDescriptor tupleDesc) {
-    SlotDescriptor slot = analyzer.addSlotDescriptor(tupleDesc);
-    slot.setLabel(RECORD_KIND_SLOT_LABEL);
-    slot.setType(Type.TINYINT);
-    slot.setIsMaterialized(true);
+  private static void addCrossPartitionMetadataSlots(
+      Analyzer analyzer, TupleDescriptor tupleDesc) {
+    SlotDescriptor recordKindSlot = analyzer.addSlotDescriptor(tupleDesc);
+    recordKindSlot.setLabel(RECORD_KIND_SLOT_LABEL);
+    recordKindSlot.setType(Type.TINYINT);
+    recordKindSlot.setIsMaterialized(true);
+    SlotDescriptor bucketSlot = analyzer.addSlotDescriptor(tupleDesc);
+    bucketSlot.setLabel(ASSIGNED_BUCKET_SLOT_LABEL);
+    bucketSlot.setType(Type.INT);
+    bucketSlot.setIsMaterialized(true);
+  }
+
+  static SlotDescriptor findCrossPartitionAssignedBucketSlot(TupleDescriptor tupleDesc) {
+    for (SlotDescriptor slot : tupleDesc.getSlots()) {
+      if (ASSIGNED_BUCKET_SLOT_LABEL.equals(slot.getLabel())) return slot;
+    }
+    return null;
   }
 
   private static List<Expr> buildRowBranchExprs(InsertStmt insertStmt, Analyzer analyzer)
@@ -154,6 +184,7 @@ public final class PaimonCrossPartitionInsertPlanner {
       result.add(expr.clone());
     }
     result.add(recordKindLiteral(analyzer, RECORD_KIND_ROW));
+    result.add(NullLiteral.create(Type.INT));
     return result;
   }
 
@@ -174,7 +205,7 @@ public final class PaimonCrossPartitionInsertPlanner {
 
     List<Expr> resultExprs = insertStmt.getResultExprs();
     List<SlotDescriptor> bootstrapSlots = bootstrapTuple.getSlots();
-    Preconditions.checkState(resultExprs.size() == bootstrapSlots.size());
+    Preconditions.checkState(bootstrapSlots.size() >= resultExprs.size());
     List<Expr> result = new ArrayList<>();
     for (int i = 0; i < resultExprs.size(); ++i) {
       Expr resultExpr = resultExprs.get(i);
@@ -187,6 +218,7 @@ public final class PaimonCrossPartitionInsertPlanner {
       }
     }
     result.add(recordKindLiteral(analyzer, RECORD_KIND_KEY_PART));
+    result.add(NullLiteral.create(Type.INT));
     return result;
   }
 
