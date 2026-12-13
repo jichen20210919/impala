@@ -227,6 +227,8 @@ TEST(QueryOptions, SetEnumOptions) {
       (JNI, AUTO, NATIVE, NATIVE_HDFS)), true);
   TestEnumCase(options, CASE(paimon_write_type, TPaimonWriteTypeMode,
       (JNI, AUTO, NATIVE)), true);
+  TestEnumCase(options, CASE(paimon_cross_partition_insert_mode,
+      TPaimonCrossPartitionInsertMode, (OFF, SINGLE, DISTRIBUTED)), true);
   {
     TQueryOptions opts;
     EXPECT_OK(SetQueryOption("paimon_scan_options", "scan.mode=latest", &opts, nullptr));

@@ -861,6 +861,10 @@ struct TQueryOptions {
   // See comment in ImpalaService.thrift
   214: optional Types.TPaimonWriteTypeMode paimon_write_type =
       Types.TPaimonWriteTypeMode.AUTO;
+
+  // See comment in ImpalaService.thrift
+  215: optional Types.TPaimonCrossPartitionInsertMode
+      paimon_cross_partition_insert_mode = Types.TPaimonCrossPartitionInsertMode.OFF;
 }
 
 // Impala currently has three types of sessions: Beeswax, HiveServer2 and external

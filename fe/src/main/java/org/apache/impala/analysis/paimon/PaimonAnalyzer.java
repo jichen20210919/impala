@@ -37,6 +37,7 @@ import org.apache.impala.common.AnalysisException;
 import org.apache.impala.planner.paimon.PaimonWriteRouter;
 import org.apache.impala.thrift.TBucketType;
 import org.apache.impala.thrift.TPaimonCatalog;
+import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TPaimonWriteTypeMode;
 import org.apache.impala.thrift.TShowStatsParams;
 import org.apache.paimon.CoreOptions;
@@ -132,9 +133,22 @@ public class PaimonAnalyzer {
           "Impala cannot use native INSERT into Paimon table %s: %s",
           table.getFullName(), nativeReason));
     }
+    TPaimonCrossPartitionInsertMode crossPartitionMode =
+        TPaimonCrossPartitionInsertMode.OFF;
+    if (analyzer.getQueryOptions().isSetPaimon_cross_partition_insert_mode()) {
+      crossPartitionMode =
+          analyzer.getQueryOptions().getPaimon_cross_partition_insert_mode();
+    }
+    if (crossPartitionMode == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
+      throw new AnalysisException(String.format(
+          "Impala does not support INSERT into Paimon table %s: "
+              + "PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED is not supported",
+          table.getFullName()));
+    }
     // Native-eligible tables skip JNI-only gates. Otherwise require JNI writability.
     if (nativeReason != null) {
-      String reason = PaimonWriteUtil.getUnsupportedWriteReason(fileStoreTable);
+      String reason =
+          PaimonWriteUtil.getUnsupportedWriteReason(fileStoreTable, crossPartitionMode);
       if (reason != null) {
         throw new AnalysisException(String.format(
             "Impala does not support INSERT into Paimon table %s: %s",

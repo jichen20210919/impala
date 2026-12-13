@@ -409,6 +409,8 @@ constexpr unsigned NUM_QUERY_OPTIONS =
       PAIMON_DISABLE_COUNT_STAR_OPTIMIZATION, TQueryOptionLevel::ADVANCED)               \
   QUERY_OPT_FN(paimon_scan_options, PAIMON_SCAN_OPTIONS, TQueryOptionLevel::ADVANCED)    \
   QUERY_OPT_FN(paimon_write_type, PAIMON_WRITE_TYPE, TQueryOptionLevel::ADVANCED)        \
+  QUERY_OPT_FN(paimon_cross_partition_insert_mode, PAIMON_CROSS_PARTITION_INSERT_MODE,     \
+      TQueryOptionLevel::ADVANCED)                                                       \
   ;
 
 /// Enforce practical limits on some query options to avoid undesired query state.

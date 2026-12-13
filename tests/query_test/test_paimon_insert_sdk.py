@@ -85,6 +85,26 @@ class TestPaimonInsertSdkVerify(ImpalaTestSuite):
         'id=3|name=NULL',
     ], rows
 
+  def test_paimon_insert_sdk_key_dynamic(self, unique_database):
+    """PISDK-KEY-DYNAMIC: cross-partition PK upsert visible to SDK reader."""
+    tbl = '%s.sdk_key_dynamic' % unique_database
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE')
+    try:
+      self.client.execute(
+          'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+          'PARTITIONED BY (dt STRING) STORED AS PAIMON' % tbl)
+      self.client.execute(
+          "INSERT INTO %s PARTITION (dt) VALUES (1, 'a', 'p1')" % tbl)
+      self.client.execute(
+          "INSERT INTO %s PARTITION (dt) VALUES (1, 'b', 'p2')" % tbl)
+      location = self._get_table_location(tbl)
+      rows = self._sdk_rows(location)
+      assert rows == [
+          'id=1|name=b|dt=p2',
+      ], rows
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
   def test_paimon_insert_sdk_pk_upsert(self, unique_database):
     """PISDK-PK: duplicate primary keys merge to the latest value."""
     tbl = '%s.sdk_pk' % unique_database

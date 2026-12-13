@@ -69,6 +69,8 @@ public class PaimonJniWriter implements AutoCloseable {
   // Non-null for HASH_DYNAMIC tables; assigns buckets before write(row, bucket).
   private final BucketAssigner bucketAssigner_;
   private final RowPartitionKeyExtractor partitionKeyExtractor_;
+  // Non-null for KEY_DYNAMIC cross-partition PK tables (SINGLE gather mode).
+  private final PaimonKeyDynamicWriter keyDynamicWriter_;
   private final CommitMessageSerializer serializer_ = new CommitMessageSerializer();
   private long totalRows_ = 0;
 
@@ -98,9 +100,20 @@ public class PaimonJniWriter implements AutoCloseable {
           writeTable.store().newIndexFileHandler(), /*numChannels=*/1,
           /*numAssigners=*/1, /*assignId=*/0, options.dynamicBucketTargetRowNum(),
           options.dynamicBucketMaxBuckets());
+      keyDynamicWriter_ = null;
+    } else if (writeTable.bucketMode() == BucketMode.KEY_DYNAMIC) {
+      partitionKeyExtractor_ = null;
+      bucketAssigner_ = null;
+      try {
+        keyDynamicWriter_ =
+            new PaimonKeyDynamicWriter(writeTable, tableWrite_, ioManager_);
+      } catch (Exception e) {
+        throw new ImpalaRuntimeException("Failed to open Paimon KEY_DYNAMIC writer", e);
+      }
     } else {
       partitionKeyExtractor_ = null;
       bucketAssigner_ = null;
+      keyDynamicWriter_ = null;
     }
     LOG.info("Opened Paimon JNI writer for {} (bucketMode={})", writeTable.name(),
         writeTable.bucketMode());
@@ -120,6 +133,8 @@ public class PaimonJniWriter implements AutoCloseable {
           BinaryRow partition = partitionKeyExtractor_.partition(row);
           int hash = partitionKeyExtractor_.trimmedPrimaryKey(row).hashCode();
           tableWrite_.write(row, bucketAssigner_.assign(partition, hash));
+        } else if (keyDynamicWriter_ != null) {
+          keyDynamicWriter_.write(row);
         } else {
           tableWrite_.write(row);
         }
@@ -133,6 +148,9 @@ public class PaimonJniWriter implements AutoCloseable {
    * version, a 4-byte big-endian count N, then N times (4-byte length + message bytes).
    */
   public byte[] PrepareCommit() throws Exception {
+    if (keyDynamicWriter_ != null) {
+      keyDynamicWriter_.finishAssigner();
+    }
     if (bucketAssigner_ != null) {
       bucketAssigner_.prepareCommit(BatchWriteBuilder.COMMIT_IDENTIFIER);
     }
@@ -156,6 +174,11 @@ public class PaimonJniWriter implements AutoCloseable {
 
   @Override
   public void close() {
+    try {
+      if (keyDynamicWriter_ != null) keyDynamicWriter_.close();
+    } catch (Exception e) {
+      LOG.warn("Failed to close Paimon KEY_DYNAMIC writer", e);
+    }
     try {
       tableWrite_.close();
     } catch (Exception e) {

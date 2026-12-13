@@ -20,8 +20,10 @@ package org.apache.impala.catalog.paimon;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
 
+import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.CoreOptions.ChangelogProducer;
+import org.apache.paimon.CoreOptions.MergeEngine;
 import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
@@ -70,7 +72,12 @@ public class PaimonWriteUtil {
    * reason why it cannot.
    */
   public static String getUnsupportedWriteReason(FileStoreTable table) {
-    return getUnsupportedJniWriteReason(table);
+    return getUnsupportedJniWriteReason(table, TPaimonCrossPartitionInsertMode.OFF);
+  }
+
+  public static String getUnsupportedWriteReason(FileStoreTable table,
+      TPaimonCrossPartitionInsertMode crossPartitionInsertMode) {
+    return getUnsupportedJniWriteReason(table, crossPartitionInsertMode);
   }
 
   /**
@@ -80,18 +87,65 @@ public class PaimonWriteUtil {
    * converter for row materialization.
    */
   public static String getUnsupportedJniWriteReason(FileStoreTable table) {
+    return getUnsupportedJniWriteReason(table, TPaimonCrossPartitionInsertMode.OFF);
+  }
+
+  public static String getUnsupportedJniWriteReason(FileStoreTable table,
+      TPaimonCrossPartitionInsertMode crossPartitionInsertMode) {
+    if (crossPartitionInsertMode == null) {
+      crossPartitionInsertMode = TPaimonCrossPartitionInsertMode.OFF;
+    }
     CoreOptions options = table.coreOptions();
     if (options.changelogProducer() == ChangelogProducer.INPUT) {
       return String.format("'%s' = '%s' is not supported",
           CoreOptions.CHANGELOG_PRODUCER.key(), ChangelogProducer.INPUT);
     }
     BucketMode bucketMode = table.bucketMode();
-    if (bucketMode == BucketMode.KEY_DYNAMIC
-        || bucketMode == BucketMode.POSTPONE_MODE) {
+    if (bucketMode == BucketMode.POSTPONE_MODE) {
       return String.format("bucket mode %s is not supported by the JNI writer",
           bucketMode);
     }
+    if (bucketMode == BucketMode.KEY_DYNAMIC) {
+      if (crossPartitionInsertMode == TPaimonCrossPartitionInsertMode.OFF) {
+        return String.format("bucket mode %s is not supported by the JNI writer",
+            bucketMode);
+      }
+      if (crossPartitionInsertMode == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
+        return "PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED is not supported";
+      }
+      String reason = getUnsupportedCrossPartitionInsertReason(table);
+      if (reason != null) return reason;
+    }
     return getUnsupportedConverterColumnReason(table);
+  }
+
+  /**
+   * Cross-partition upsert when the primary key does not contain every partition key.
+   */
+  public static boolean isCrossPartitionUpsert(FileStoreTable table) {
+    if (table.partitionKeys().isEmpty()) return false;
+    return !table.primaryKeys().containsAll(table.partitionKeys());
+  }
+
+  /**
+   * Returns null when KEY_DYNAMIC inserts are allowed with
+   * {@code PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE}, otherwise a short reason.
+   */
+  public static String getUnsupportedCrossPartitionInsertReason(FileStoreTable table) {
+    if (!isCrossPartitionUpsert(table)) {
+      return "table is not a cross-partition primary-key table";
+    }
+    CoreOptions options = table.coreOptions();
+    if (options.mergeEngine() != MergeEngine.DEDUPLICATE) {
+      return String.format("cross-partition insert requires '%s' = '%s'",
+          CoreOptions.MERGE_ENGINE.key(), MergeEngine.DEDUPLICATE);
+    }
+    java.time.Duration indexTtl = options.crossPartitionUpsertIndexTtl();
+    if (indexTtl != null && !indexTtl.isZero()) {
+      return String.format("'%s' is not supported",
+          CoreOptions.CROSS_PARTITION_UPSERT_INDEX_TTL.key());
+    }
+    return null;
   }
 
   /**
@@ -150,6 +204,7 @@ public class PaimonWriteUtil {
    */
   public static boolean requiresSingleWriter(FileStoreTable table) {
     if (table.bucketMode() == BucketMode.HASH_DYNAMIC) return true;
+    if (table.bucketMode() == BucketMode.KEY_DYNAMIC) return true;
     return !useWriteOnly(table);
   }
 

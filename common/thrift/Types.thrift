@@ -185,6 +185,16 @@ enum TPaimonWriteTypeMode {
   NATIVE = 2
 }
 
+// Query option for cross-partition primary-key INSERT (KEY_DYNAMIC / bucket=-1).
+enum TPaimonCrossPartitionInsertMode {
+  // Reject KEY_DYNAMIC JNI inserts (default).
+  OFF = 0
+  // Gather to one JNI writer and use GlobalIndexAssigner (phase 1).
+  SINGLE = 1
+  // Spark-aligned distributed topology (not implemented).
+  DISTRIBUTED = 2
+}
+
 // A TNetworkAddress is the standard host, port representation of a
 // network address. The hostname field must be resolvable to an IPv4
 // address.

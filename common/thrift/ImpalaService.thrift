@@ -1151,6 +1151,12 @@ enum TImpalaQueryOptions {
   // writer when PaimonWriteRouter allows (append unaware/fixed and PK fixed-bucket);
   // otherwise JNI. NATIVE fails if the table is not native-eligible. Case-insensitive.
   PAIMON_WRITE_TYPE = 213
+
+  // Enables INSERT into cross-partition primary-key tables (KEY_DYNAMIC). OFF (default)
+  // keeps the existing AnalysisException. SINGLE gathers rows to one JNI writer with
+  // Paimon's GlobalIndexAssigner. DISTRIBUTED is reserved for a Spark-aligned plan.
+  // Case-insensitive.
+  PAIMON_CROSS_PARTITION_INSERT_MODE = 214
 }
 
 // The summary of a DML statement.

@@ -398,6 +398,16 @@ SELECT * FROM paimon_tbl.branch_feature;
         writer.
       </p>
       <p>
+        Cross-partition primary-key inserts (partitioned tables whose
+        <codeph>PRIMARY KEY</codeph> omits a partition column, Paimon
+        <codeph>KEY_DYNAMIC</codeph> / <codeph>bucket=-1</codeph>) are disabled by
+        default. Set <codeph>PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE</codeph> to
+        enable the JNI writer path with Paimon's
+        <codeph>GlobalIndexAssigner</codeph> on a single gathered writer (deduplicate
+        merge engine only). <codeph>DISTRIBUTED</codeph> is reserved for a future
+        Spark-aligned plan. The default remains <codeph>OFF</codeph>.
+      </p>
+      <p>
         For a primary-key table, the scan returns one merged row per key. It
         does not return the raw changelog. Deletion vectors that belong to the
         snapshot are applied by the Paimon reader. Impala projects the scalar

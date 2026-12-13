@@ -1518,6 +1518,13 @@ Status impala::SetQueryOption(TImpalaQueryOptions::type option, const string& va
         query_options->__set_paimon_write_type(enum_type);
         break;
       }
+      case TImpalaQueryOptions::PAIMON_CROSS_PARTITION_INSERT_MODE: {
+        TPaimonCrossPartitionInsertMode::type enum_type;
+        RETURN_IF_ERROR(GetThriftEnum(value, "paimon cross partition insert mode",
+            _TPaimonCrossPartitionInsertMode_VALUES_TO_NAMES, &enum_type));
+        query_options->__set_paimon_cross_partition_insert_mode(enum_type);
+        break;
+      }
       default:
         string key = to_string(option);
         if (IsRemovedQueryOption(key)) {

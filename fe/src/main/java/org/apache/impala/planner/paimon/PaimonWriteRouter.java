@@ -104,7 +104,7 @@ public final class PaimonWriteRouter {
       return "changelog:input";
     }
     // WM6 / TG2: cross-partition upsert requires dynamic bucket.
-    if (primaryKey && isCrossPartitionUpsert(table, options)) {
+    if (primaryKey && PaimonWriteUtil.isCrossPartitionUpsert(table)) {
       return "cross-partition";
     }
 
@@ -134,13 +134,6 @@ public final class PaimonWriteRouter {
       TPaimonWriteTypeMode mode, String fallbackReason) {
     return mode == TPaimonWriteTypeMode.NATIVE && fallbackReason != null
         && !JNI_OVERRIDE_REASON.equals(fallbackReason);
-  }
-
-  private static boolean isCrossPartitionUpsert(
-      FileStoreTable table, Map<String, String> options) {
-    // Cross-partition upsert when PK does not contain all partition keys.
-    if (table.partitionKeys().isEmpty()) return false;
-    return !table.primaryKeys().containsAll(table.partitionKeys());
   }
 
   private static String metastoreReason(Map<String, String> options) {

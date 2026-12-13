@@ -44,7 +44,8 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | changelog-producer=lookup | SUPPORTED | `PI-CHANGELOG-LOOKUP*`, `PIP-CHANGELOG-LOOKUP-SINGLE-WRITER`, `PISDK-CHANGELOG-LOOKUP` | Compact commits emit changelog | Incremental shows `+I`/`-U`/`+U`; single writer |
 | changelog-producer=none | SUPPORTED | `PI-CHANGELOG-NONE*` | Default-ish PK producer | Upsert merges; no `changelog_record_count` |
 | changelog-producer=full-compaction | SUPPORTED* | `PI-CHANGELOG-FULL-COMPACTION*` | Writable; compact changelog not observed on Impala INSERT | *Merged rows + options ok; changelog gen gap |
-| KEY_DYNAMIC / POSTPONE / changelog=INPUT | UNSUPPORTED | Explicit analysis gates; `PIN-*` | Modes exist in SDK | Stable `AnalysisException` |
+| KEY_DYNAMIC cross-partition PK INSERT | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; `PI-KEY-DYNAMIC-*`; JNI `PaimonKeyDynamicWriter` | Spark `GlobalIndexAssigner` topology (single gather v1) | *Deduplicate merge-engine only; gathered single writer |
+| POSTPONE / changelog=INPUT | UNSUPPORTED | Explicit analysis gates; `PIN-*` | Modes exist in SDK | Stable `AnalysisException` |
 | Complex types (ARRAY/MAP/STRUCT) | UNSUPPORTED | Converter allowlist only scalars; `PIN-COMPLEX-*` | SDK can store complex | Expected-error at CREATE |
 | Concurrent writers / commit conflicts | SUPPORTED* | `test_paimon_insert_concurrent` (PIC-*) | Commit/snapshot races without Impala-side retry | *Append/PK retry conflict+FNFE; same-target OW allows conflict losers |
 | Partial-update merge engine | SUPPORTED | `PINAT-MERGE-PARTIAL` under NATIVE | Null fields do not clobber existing values | Updated row merges non-null columns |
@@ -67,6 +68,8 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PIN-STATIC-PART-EXTRA-COLS | Impala rejects source partition cols when PARTITION is fully static |
 | PI-OW-STATIC-* / PI-OW-DYNAMIC-* / PI-OW-MIXED-* / PI-OW-SEQUENCE | Scoped overwrite; untouched partitions; INTO→OW→INTO |
 | PI-SETUP-PK / PI-PK-* / PI-OW-PK-WHOLE | PK upsert across statements / VALUES / SELECT; whole-table OW |
+| PI-KEY-DYNAMIC-* | Cross-partition PK (`KEY_DYNAMIC`) with `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; partition move deduplicate |
+| PISDK-KEY-DYNAMIC | Impala INSERT + Paimon 2.1.0 SDK read after partition move (`test_paimon_insert_sdk`) |
 | PIN-PK-PART-CREATE | Impala CREATE cannot include partition cols in PRIMARY KEY |
 | PIP-HASH-FIXED (preloaded `paimon_pk_mor`) | Plan coverage for HASH_FIXED partitioned PK writes |
 | PI-TYPE-* | alltypes + decimal boundary / CHAR pad / DATE partition |
