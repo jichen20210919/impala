@@ -186,6 +186,8 @@ public class Planner {
       InsertStmt insertStmt = ctx_.getAnalysisResult().getInsertStmt();
       insertStmt.substituteResultExprs(rootNodeSmap, ctx_.getRootAnalyzer());
       if (!ctx_.isSingleNodeExec()) {
+        PaimonCrossPartitionInsertPlanner.wrapBootstrapUnionIfNeeded(
+            ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt);
         // Repartition on partition keys
         rootFragment = distributedPlanner.createDmlFragment(
             rootFragment, insertStmt, ctx_.getRootAnalyzer(), fragments);

@@ -74,7 +74,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PIN-PK-PART-CREATE | Impala CREATE cannot include partition cols in PRIMARY KEY |
 | PIP-HASH-FIXED (preloaded `paimon_pk_mor`) | Plan coverage for HASH_FIXED partitioned PK writes |
 | PIP-KEY-DYNAMIC-SINGLE-WRITER (preloaded `paimon_key_dynamic_cp`) | JNI KEY_DYNAMIC + UNPARTITIONED gather when `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE` |
-| PIP-KEY-DYNAMIC-DISTRIBUTED | `HASH(id)` exchange, no `UNPARTITIONED` gather; runtime not implemented (`PIN-KEY-DYNAMIC-DISTRIBUTED`) |
+| PIP-KEY-DYNAMIC-DISTRIBUTED | `UNION` + `PAIMON INDEX BOOTSTRAP`, `HASH(id)` exchange; runtime not implemented (`PIN-KEY-DYNAMIC-DISTRIBUTED`) |
 | PI-TYPE-* | alltypes + decimal boundary / CHAR pad / DATE partition |
 | PI-HASH-DYNAMIC / PI-MOD-BUCKET | Dynamic and mod bucket modes |
 | PI-MERGE-AGG / PI-DV-WRITE | Aggregation merge engine + DV writes |
