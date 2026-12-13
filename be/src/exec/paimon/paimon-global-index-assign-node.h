@@ -17,19 +17,26 @@
 
 #pragma once
 
+#include <memory>
+
 #include "exec/exec-node.h"
+#include "runtime/descriptors.h"
 
 namespace impala {
 
-/// Per-fragment GlobalIndexAssigner for DISTRIBUTED cross-partition KEY_DYNAMIC inserts.
-/// Phase 2 wires JNI Paimon assigner here; until then rows pass through unchanged.
+/// Plan-time state for {@link PaimonGlobalIndexAssignNode}.
 class PaimonGlobalIndexAssignPlanNode : public PlanNode {
  public:
   Status Init(const TPlanNode& tnode, FragmentState* state) override;
   Status CreateExecNode(RuntimeState* state, ExecNode** node) const override;
   ~PaimonGlobalIndexAssignPlanNode() override {}
+
+  TSlotId record_kind_slot_id_ = TSlotId(-1);
+  TSlotId assigned_bucket_slot_id_ = TSlotId(-1);
 };
 
+/// Drops KEY_PART bootstrap rows and stamps {@code __paimon_assigned_bucket} on ROW
+/// records. JNI {@code GlobalIndexAssigner} (bucket + retractions) is follow-up work.
 class PaimonGlobalIndexAssignNode : public ExecNode {
  public:
   PaimonGlobalIndexAssignNode(ObjectPool* pool,
@@ -39,6 +46,21 @@ class PaimonGlobalIndexAssignNode : public ExecNode {
   Status Open(RuntimeState* state) override;
   Status GetNext(RuntimeState* state, RowBatch* row_batch, bool* eos) override;
   void Close(RuntimeState* state) override;
+
+ private:
+  int8_t RecordKind(TupleRow* row) const;
+  void SetAssignedBucket(TupleRow* row, int32_t bucket) const;
+  Status FilterChildBatch(RowBatch* out, int* added);
+
+  const SlotDescriptor* record_kind_slot_ = nullptr;
+  const SlotDescriptor* assigned_bucket_slot_ = nullptr;
+
+  std::unique_ptr<RowBatch> child_row_batch_;
+  int child_row_idx_ = 0;
+  bool child_eos_ = false;
+
+  RuntimeProfile::Counter* key_part_rows_filtered_counter_ = nullptr;
+  RuntimeProfile::Counter* rows_emitted_counter_ = nullptr;
 };
 
 } // namespace impala
