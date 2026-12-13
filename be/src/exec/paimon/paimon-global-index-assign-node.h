@@ -26,6 +26,7 @@
 #include "runtime/descriptors.h"
 
 namespace arrow {
+class Array;
 class RecordBatch;
 }
 
