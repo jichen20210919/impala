@@ -72,6 +72,7 @@ enum TPlanNodeType {
   PAIMON_MOR_SCAN_NODE = 29
   // Unary node after trimmed-PK exchange for cross-partition KEY_DYNAMIC inserts.
   PAIMON_GLOBAL_INDEX_ASSIGN_NODE = 30
+  PAIMON_INDEX_BOOTSTRAP_SCAN_NODE = 31
 }
 
 // phases of an execution node
@@ -537,6 +538,14 @@ struct TPaimonDeleteNode {
 }
 
 // Per-fragment GlobalIndexAssigner for DISTRIBUTED cross-partition KEY_DYNAMIC inserts.
+// IndexBootstrap KEY_PART rows for DISTRIBUTED cross-partition inserts.
+struct TPaimonIndexBootstrapScanNode {
+  1: required binary jni_tbl_obj
+  2: optional list<Types.TSlotId> data_column_slot_ids
+  3: optional i32 num_assigners
+  4: optional Types.TSlotId assigned_bucket_slot_id
+}
+
 struct TPaimonGlobalIndexAssignNode {
   // Java-serialized FileStoreTable.
   1: required binary jni_tbl_obj
@@ -1010,6 +1019,7 @@ struct TPlanNode {
   38: optional TPaimonDeleteNode paimon_delete_node
   39: optional TPaimonMorScanNode paimon_mor_scan_node
   40: optional TPaimonGlobalIndexAssignNode paimon_global_index_assign_node
+  41: optional TPaimonIndexBootstrapScanNode paimon_index_bootstrap_scan_node
 }
 
 // A flattened representation of a tree of PlanNodes, obtained by depth-first

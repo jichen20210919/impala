@@ -29,11 +29,13 @@ import org.apache.impala.common.JniUtil;
 import org.apache.paimon.arrow.reader.ArrowBatchReader;
 import org.apache.paimon.arrow.vector.ArrowCStruct;
 import org.apache.paimon.crosspartition.GlobalIndexAssigner;
+import org.apache.paimon.crosspartition.IndexBootstrap;
 import org.apache.paimon.data.GenericRow;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.disk.IOManager;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.RowType;
 
 import org.slf4j.Logger;
@@ -73,6 +75,9 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
   private final IOManager ioManager_;
   private final PaimonArrowFormatNativeWriter outputWriter_;
   private final InternalRow.FieldGetter[] fieldGetters_;
+  private final RowType bootstrapType_;
+  private final InternalRow.FieldGetter[] bootstrapFieldGetters_;
+  private final int bootstrapBucketFieldIdx_;
   private final int batchSize_;
   private final Deque<EmittedRow> emitQueue_ = new ArrayDeque<>();
   private boolean ingestFinished_;
@@ -92,6 +97,17 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
       fieldGetters_[i] = InternalRow.createFieldGetter(
           rowType.getFields().get(i).type(), i);
     }
+    bootstrapType_ = IndexBootstrap.bootstrapType(table_.schema());
+    bootstrapFieldGetters_ =
+        new InternalRow.FieldGetter[bootstrapType_.getFieldCount()];
+    int bucketFieldIdx = -1;
+    for (int i = 0; i < bootstrapFieldGetters_.length; i++) {
+      DataField field = bootstrapType_.getFields().get(i);
+      bootstrapFieldGetters_[i] =
+          InternalRow.createFieldGetter(field.type(), i);
+      if (IndexBootstrap.BUCKET_FIELD.equals(field.name())) bucketFieldIdx = i;
+    }
+    bootstrapBucketFieldIdx_ = bucketFieldIdx;
     outputWriter_ = new PaimonArrowFormatNativeWriter(
         rowType, batchSize, /*caseSensitive=*/true, allocator_, /*writeRowKind=*/true);
     assigner_ = new GlobalIndexAssigner(table_);
@@ -112,8 +128,8 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
         table_.name(), numAssigners, assignId);
   }
 
-  public void ingestBatch(long schemaAddr, long arrayAddr, byte[] recordKinds)
-      throws Exception {
+  public void ingestBatch(long schemaAddr, long arrayAddr, byte[] recordKinds,
+      int[] keyPartBuckets) throws Exception {
     if (ingestFinished_) {
       throw new IllegalStateException("Paimon assigner ingest already finished");
     }
@@ -128,7 +144,11 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
         }
         byte kind = recordKinds[rowIdx++];
         if (kind == RECORD_KIND_KEY_PART) {
-          assigner_.bootstrapKey(row);
+          int bucket = 0;
+          if (keyPartBuckets != null && rowIdx < keyPartBuckets.length) {
+            bucket = keyPartBuckets[rowIdx];
+          }
+          assigner_.bootstrapKey(toBootstrapKeyRow(row, bucket));
         } else if (kind == RECORD_KIND_ROW) {
           assigner_.processInput(row);
         } else {
@@ -186,6 +206,22 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
     addresses[1] = cStruct.arrayAddress();
     addresses[2] = allocator_.getAllocatedMemory();
     return batchBuckets.size();
+  }
+
+  private InternalRow toBootstrapKeyRow(InternalRow inputRow, int bucket) {
+    GenericRow out = new GenericRow(bootstrapType_.getFieldCount());
+    for (int i = 0; i < bootstrapType_.getFieldCount(); i++) {
+      if (i == bootstrapBucketFieldIdx_) {
+        out.setField(i, bucket);
+        continue;
+      }
+      String name = bootstrapType_.getFields().get(i).name();
+      int inputIdx = table_.rowType().getFieldIndex(name);
+      if (inputIdx >= 0) {
+        out.setField(i, fieldGetters_[inputIdx].getFieldOrNull(inputRow));
+      }
+    }
+    return out;
   }
 
   private GenericRow copyRow(InternalRow row) {

@@ -45,6 +45,16 @@ namespace impala {
 namespace {
 
 static const char* VALUE_KIND_COLUMN = "_VALUE_KIND";
+constexpr int8_t RECORD_KIND_ROW = 0;
+constexpr int8_t RECORD_KIND_KEY_PART = 1;
+
+int32_t ReadAssignedBucket(TupleRow* row, const SlotDescriptor* slot) {
+  Tuple* tuple = row->GetTuple(slot->parent_tuple_idx());
+  void* slot_mem = reinterpret_cast<uint8_t*>(tuple) + slot->tuple_offset();
+  int32_t bucket = 0;
+  RawValue::Read(&bucket, slot_mem, slot->type(), nullptr);
+  return bucket;
+}
 
 Status FromArrowStatus(const arrow::Status& st) {
   DCHECK(!st.ok());
@@ -95,7 +105,7 @@ Status PaimonGlobalIndexAssignNode::InitJNI() {
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "open", "(II)V",
       &assigner_jni_open_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "ingestBatch",
-      "(JJ[B)V", &assigner_jni_ingest_));
+      "(JJ[B[I)V", &assigner_jni_ingest_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "finishIngest", "()V",
       &assigner_jni_finish_ingest_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "drainOutputBatch",
@@ -226,10 +236,15 @@ Status PaimonGlobalIndexAssignNode::IngestChildBatch(RowBatch* batch) {
   rows.reserve(batch->num_rows());
   vector<int8_t> kinds;
   kinds.reserve(batch->num_rows());
+  vector<jint> key_part_buckets;
+  key_part_buckets.reserve(batch->num_rows());
   for (int i = 0; i < batch->num_rows(); ++i) {
     TupleRow* row = batch->GetRow(i);
     rows.push_back(row);
-    kinds.push_back(RecordKind(row));
+    const int8_t kind = RecordKind(row);
+    kinds.push_back(kind);
+    key_part_buckets.push_back(kind == RECORD_KIND_KEY_PART
+        ? ReadAssignedBucket(row, assigned_bucket_slot_) : 0);
   }
 
   std::shared_ptr<arrow::Array> data;
@@ -246,8 +261,14 @@ Status PaimonGlobalIndexAssignNode::IngestChildBatch(RowBatch* batch) {
   env->SetByteArrayRegion(jkinds, 0, kinds.size(),
       reinterpret_cast<const jbyte*>(kinds.data()));
   RETURN_ERROR_IF_EXC(env);
+  jintArray jkey_buckets = env->NewIntArray(static_cast<jsize>(key_part_buckets.size()));
+  RETURN_ERROR_IF_EXC(env);
+  env->SetIntArrayRegion(jkey_buckets, 0, key_part_buckets.size(), key_part_buckets.data());
+  RETURN_ERROR_IF_EXC(env);
   env->CallVoidMethod(j_assigner_, assigner_jni_ingest_,
-      reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array), jkinds);
+      reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array), jkinds,
+      jkey_buckets);
+  env->DeleteLocalRef(jkey_buckets);
   env->DeleteLocalRef(jkinds);
   RETURN_ERROR_IF_EXC(env);
   return Status::OK();

@@ -93,8 +93,11 @@ public final class PaimonCrossPartitionInsertPlanner {
     List<Expr> keyPartExprs = buildKeyPartBranchExprs(
         analyzer, bootstrapTuple, insertStmt, paimonTable);
 
+    SlotDescriptor bootstrapBucketSlot =
+        findCrossPartitionAssignedBucketSlot(bootstrapTuple);
     PaimonIndexBootstrapScanNode bootstrapNode = new PaimonIndexBootstrapScanNode(
-        ctx.getNextNodeId(), bootstrapTupleId, feTable);
+        ctx.getNextNodeId(), bootstrapTupleId, feTable, bootstrapTuple,
+        bootstrapBucketSlot.getId());
     bootstrapNode.init(analyzer);
 
     UnionNode unionNode = new UnionNode(ctx.getNextNodeId(), unionTupleId);
@@ -239,7 +242,10 @@ public final class PaimonCrossPartitionInsertPlanner {
       }
     }
     result.add(recordKindLiteral(analyzer, RECORD_KIND_KEY_PART));
-    result.add(NullLiteral.create(Type.INT));
+    SlotDescriptor bucketSlot = findCrossPartitionAssignedBucketSlot(bootstrapTuple);
+    SlotRef bucketRef = new SlotRef(bucketSlot);
+    bucketRef.analyze(analyzer);
+    result.add(bucketRef);
     result.add(NullLiteral.create(Type.TINYINT));
     return result;
   }

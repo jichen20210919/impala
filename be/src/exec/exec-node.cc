@@ -50,6 +50,7 @@
 #include "exec/nested-loop-join-node.h"
 #include "exec/paimon/paimon-delete-node.h"
 #include "exec/paimon/paimon-global-index-assign-node.h"
+#include "exec/paimon/paimon-index-bootstrap-scan-node.h"
 #include "exec/paimon/paimon-mor-scan-node.h"
 #include "exec/paimon/paimon-scan-plan-node.h"
 #include "exec/partial-sort-node.h"
@@ -268,6 +269,9 @@ Status PlanNode::CreatePlanNode(
       break;
     case TPlanNodeType::PAIMON_GLOBAL_INDEX_ASSIGN_NODE:
       *node = pool->Add(new PaimonGlobalIndexAssignPlanNode());
+      break;
+    case TPlanNodeType::PAIMON_INDEX_BOOTSTRAP_SCAN_NODE:
+      *node = pool->Add(new PaimonIndexBootstrapScanPlanNode());
       break;
     case TPlanNodeType::UNPIVOT_NODE:
       *node = pool->Add(new UnpivotPlanNode());
