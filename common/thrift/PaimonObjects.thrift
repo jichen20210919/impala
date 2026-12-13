@@ -301,6 +301,8 @@ struct TPaimonTableSink {
   14: optional string commit_user
   // EXPLAIN / profile reason when AUTO selected JNI (unset for NATIVE / forced JNI).
   15: optional string write_fallback_reason
+  // Cross-partition KEY_DYNAMIC insert mode from PAIMON_CROSS_PARTITION_INSERT_MODE.
+  16: optional Types.TPaimonCrossPartitionInsertMode cross_partition_insert_mode
 }
 
 enum TPaimonOperation {

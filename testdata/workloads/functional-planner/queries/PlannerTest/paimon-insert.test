@@ -293,3 +293,36 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PART
    merge engine: deduplicate
    row-size=24B cardinality=unavailable
 ====
+# TEST-ID: PIP-KEY-DYNAMIC-DISTRIBUTED
+# DISTRIBUTED scaffolding: trimmed-PK hash shuffle, no single-writer gather (phase 2).
+insert into functional_parquet.paimon_key_dynamic_cp partition (dt)
+select id, name, dt from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=DISTRIBUTED
+||
+01:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=24B cardinality=unavailable
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
+   merge units: 1
+   merge engine: deduplicate
+   row-size=24B cardinality=unavailable
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=DISTRIBUTED
+|
+02:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=24B cardinality=unavailable
+|
+01:EXCHANGE [HASH(id)]
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
+   merge units: 1
+   merge engine: deduplicate
+   row-size=24B cardinality=unavailable
+====

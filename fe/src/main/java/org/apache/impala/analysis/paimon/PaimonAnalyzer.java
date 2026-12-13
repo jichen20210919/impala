@@ -139,12 +139,6 @@ public class PaimonAnalyzer {
       crossPartitionMode =
           analyzer.getQueryOptions().getPaimon_cross_partition_insert_mode();
     }
-    if (crossPartitionMode == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
-      throw new AnalysisException(String.format(
-          "Impala does not support INSERT into Paimon table %s: "
-              + "PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED is not supported",
-          table.getFullName()));
-    }
     // Native-eligible tables skip JNI-only gates. Otherwise require JNI writability.
     if (nativeReason != null) {
       String reason =

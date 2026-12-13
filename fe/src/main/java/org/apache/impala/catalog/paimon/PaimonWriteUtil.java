@@ -20,6 +20,9 @@ package org.apache.impala.catalog.paimon;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
 
+import org.apache.impala.catalog.Column;
+import org.apache.impala.catalog.FeTable;
+import org.apache.impala.analysis.Expr;
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TQueryOptions;
 import org.apache.paimon.CoreOptions;
@@ -111,9 +114,6 @@ public class PaimonWriteUtil {
         return String.format("bucket mode %s is not supported by the JNI writer",
             bucketMode);
       }
-      if (crossPartitionInsertMode == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
-        return "PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED is not supported";
-      }
       String reason = getUnsupportedCrossPartitionInsertReason(table);
       if (reason != null) return reason;
     }
@@ -198,11 +198,35 @@ public class PaimonWriteUtil {
   }
 
   /**
-   * Returns true if all rows must be written by a single writer instance. Writers
-   * that compact must own their buckets exclusively, and without an exact bucket
-   * function in Impala, a single writer is the only way to guarantee that. Dynamic
-   * hash buckets also require a single HashBucketAssigner.
+   * True when cross-partition KEY_DYNAMIC inserts use the Spark-aligned distributed plan
+   * (trimmed-PK shuffle; bucket-assign and partition+bucket shuffle are phase 2).
    */
+  public static boolean usesDistributedCrossPartitionInsert(FileStoreTable table,
+      TPaimonCrossPartitionInsertMode mode) {
+    return mode == TPaimonCrossPartitionInsertMode.DISTRIBUTED
+        && table.bucketMode() == BucketMode.KEY_DYNAMIC
+        && isCrossPartitionUpsert(table);
+  }
+
+  /**
+   * Hash-partition expressions for shuffle stage 1 (trimmed primary keys only).
+   */
+  public static List<Expr> getTrimmedPrimaryKeyShuffleExprs(FeTable table,
+      List<Expr> partitionKeyExprs, List<Expr> resultExprs, FileStoreTable paimonTable) {
+    List<Expr> result = new ArrayList<>();
+    int numClusteringCols = table.getNumClusteringCols();
+    for (String key : paimonTable.schema().trimmedPrimaryKeys()) {
+      Column col = table.getColumn(key.toLowerCase());
+      Preconditions.checkNotNull(col, "trimmed PK column %s", key);
+      if (col.getPosition() < numClusteringCols) {
+        result.add(partitionKeyExprs.get(col.getPosition()));
+      } else {
+        result.add(resultExprs.get(col.getPosition() - numClusteringCols));
+      }
+    }
+    return result;
+  }
+
   public static TPaimonCrossPartitionInsertMode getCrossPartitionInsertMode(
       TQueryOptions queryOptions) {
     if (queryOptions != null && queryOptions.isSetPaimon_cross_partition_insert_mode()) {

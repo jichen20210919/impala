@@ -61,6 +61,7 @@ import org.apache.impala.planner.HdfsTableSink;
 import org.apache.impala.planner.TableSink;
 import org.apache.impala.rewrite.ExprRewriter;
 import org.apache.impala.thrift.TIcebergPartitionTransformType;
+import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TSortingOrder;
 import org.apache.impala.util.ExprUtil;
 import org.apache.impala.util.IcebergUtil;
@@ -199,6 +200,10 @@ public class InsertStmt extends DmlStatementBase {
   // non-Kudu tables.
   private List<Expr> primaryKeyExprs_ = new ArrayList<>();
 
+  // Set in analyze() for Paimon KEY_DYNAMIC cross-partition inserts.
+  private TPaimonCrossPartitionInsertMode paimonCrossPartitionInsertMode_ =
+      TPaimonCrossPartitionInsertMode.OFF;
+
   // Set by the Frontend if the target table is transactional.
   private long writeId_ = -1;
 
@@ -259,6 +264,7 @@ public class InsertStmt extends DmlStatementBase {
     columnPermutation_ = other.columnPermutation_;
     isUpsert_ = other.isUpsert_;
     writeId_ = other.writeId_;
+    paimonCrossPartitionInsertMode_ = other.paimonCrossPartitionInsertMode_;
   }
 
   @Override
@@ -279,6 +285,7 @@ public class InsertStmt extends DmlStatementBase {
     resultExprs_.clear();
     mentionedColumns_.clear();
     primaryKeyExprs_.clear();
+    paimonCrossPartitionInsertMode_ = TPaimonCrossPartitionInsertMode.OFF;
     writeId_ = -1;
   }
 
@@ -642,6 +649,8 @@ public class InsertStmt extends DmlStatementBase {
 
     if (table_ instanceof FePaimonTable) {
       PaimonAnalyzer.analyzeInsertStmt(table_, analyzer);
+      paimonCrossPartitionInsertMode_ =
+          PaimonWriteUtil.getCrossPartitionInsertMode(analyzer.getQueryOptions());
       setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
     }
   }
@@ -1191,6 +1200,11 @@ public class InsertStmt extends DmlStatementBase {
     if (!(table_ instanceof FePaimonTable)) return super.getShuffleExprs();
     FileStoreTable paimonTable =
         PaimonWriteUtil.getFileStoreTable((FePaimonTable) table_);
+    if (PaimonWriteUtil.usesDistributedCrossPartitionInsert(
+        paimonTable, paimonCrossPartitionInsertMode_)) {
+      return PaimonWriteUtil.getTrimmedPrimaryKeyShuffleExprs(
+          table_, partitionKeyExprs_, resultExprs_, paimonTable);
+    }
     if (paimonTable.bucketMode() != BucketMode.HASH_FIXED) {
       return super.getShuffleExprs();
     }

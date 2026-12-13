@@ -27,6 +27,7 @@ import org.apache.commons.lang3.SerializationUtils;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.JniUtil;
+import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TPaimonTableSink;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.arrow.reader.ArrowBatchReader;
@@ -79,6 +80,12 @@ public class PaimonJniWriter implements AutoCloseable {
     JniUtil.deserializeThrift(PROTOCOL_FACTORY, sink, sinkParamThrift);
     if (!sink.isSetJni_tbl_obj()) {
       throw new ImpalaRuntimeException("Paimon JNI writer missing jni_tbl_obj");
+    }
+    if (sink.isSetCross_partition_insert_mode()
+        && sink.getCross_partition_insert_mode()
+            == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
+      throw new ImpalaRuntimeException(
+          "DISTRIBUTED KEY_DYNAMIC write pipeline is not implemented yet");
     }
     Table table = SerializationUtils.deserialize(sink.getJni_tbl_obj());
     if (!(table instanceof FileStoreTable)) {

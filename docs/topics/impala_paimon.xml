@@ -404,8 +404,10 @@ SELECT * FROM paimon_tbl.branch_feature;
         default. Set <codeph>PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE</codeph> to
         enable the JNI writer path with Paimon's
         <codeph>GlobalIndexAssigner</codeph> on a single gathered writer (deduplicate
-        merge engine only). <codeph>DISTRIBUTED</codeph> is reserved for a future
-        Spark-aligned plan. The default remains <codeph>OFF</codeph>.
+        merge engine only). <codeph>DISTRIBUTED</codeph> uses a Spark-aligned
+        hash shuffle on trimmed primary keys but fails at runtime until the
+        distributed write pipeline is implemented. The default remains
+        <codeph>OFF</codeph>.
       </p>
       <p>
         For a primary-key table, the scan returns one merged row per key. It

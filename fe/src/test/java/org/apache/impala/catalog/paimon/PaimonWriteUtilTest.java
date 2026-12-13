@@ -61,9 +61,13 @@ public class PaimonWriteUtilTest {
   }
 
   @Test
-  public void testDistributedModeRejectedAtJniGate() throws Exception {
+  public void testDistributedModeAllowedAtJniGate() throws Exception {
     FileStoreTable table = createKeyDynamicTable();
-    assertNotNull(PaimonWriteUtil.getUnsupportedJniWriteReason(
+    assertNull(PaimonWriteUtil.getUnsupportedJniWriteReason(
+        table, TPaimonCrossPartitionInsertMode.DISTRIBUTED));
+    assertTrue(PaimonWriteUtil.usesDistributedCrossPartitionInsert(
+        table, TPaimonCrossPartitionInsertMode.DISTRIBUTED));
+    assertFalse(PaimonWriteUtil.requiresSingleWriter(
         table, TPaimonCrossPartitionInsertMode.DISTRIBUTED));
   }
 

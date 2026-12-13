@@ -251,6 +251,9 @@ public class DistributedPlanner {
       PlanFragment inputFragment, DmlStatementBase dmlStmt, Analyzer analyzer,
       List<PlanFragment> fragments)
       throws ImpalaException {
+    // KEY_DYNAMIC + DISTRIBUTED uses InsertStmt.getShuffleExprs() for Spark shuffle 1
+    // (trimmed PK) and must not gather to one writer. Shuffle 2 (partition+bucket) and
+    // the bucket-assigner phase are not wired yet (see PaimonJniWriter).
     if (dmlStmt.getTargetTable() instanceof FePaimonTable
         && PaimonWriteUtil.requiresSingleWriter(
             PaimonWriteUtil.getFileStoreTable((FePaimonTable) dmlStmt.getTargetTable()),

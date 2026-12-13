@@ -72,6 +72,8 @@ public class PaimonTableSink extends TableSink {
   private TPaimonWriteType writeType_ = null;
   private String writeFallbackReason_ = null;
   private String commitUser_ = null;
+  private TPaimonCrossPartitionInsertMode crossPartitionInsertMode_ =
+      TPaimonCrossPartitionInsertMode.OFF;
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
       List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered) {
@@ -100,6 +102,7 @@ public class PaimonTableSink extends TableSink {
    */
   private void resolveWriteRouting(TQueryOptions queryOptions) {
     if (writeType_ != null) return;
+    crossPartitionInsertMode_ = PaimonWriteUtil.getCrossPartitionInsertMode(queryOptions);
     TPaimonWriteTypeMode mode = TPaimonWriteTypeMode.AUTO;
     if (queryOptions != null && queryOptions.isSetPaimon_write_type()) {
       mode = queryOptions.getPaimon_write_type();
@@ -162,9 +165,13 @@ public class PaimonTableSink extends TableSink {
       }
       if (paimonTable_.bucketMode() == BucketMode.KEY_DYNAMIC
           && queryOptions != null
-          && PaimonWriteUtil.getCrossPartitionInsertMode(queryOptions)
-              == TPaimonCrossPartitionInsertMode.SINGLE) {
-        output.append(" cross-partition-insert-mode=SINGLE");
+          && PaimonWriteUtil.isCrossPartitionUpsert(paimonTable_)) {
+        TPaimonCrossPartitionInsertMode cpMode =
+            PaimonWriteUtil.getCrossPartitionInsertMode(queryOptions);
+        if (cpMode == TPaimonCrossPartitionInsertMode.SINGLE
+            || cpMode == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
+          output.append(" cross-partition-insert-mode=").append(cpMode.name());
+        }
       }
       output.append("\n");
     }
@@ -254,6 +261,9 @@ public class PaimonTableSink extends TableSink {
       if (writeFallbackReason_ != null) {
         paimonSink.setWrite_fallback_reason(writeFallbackReason_);
       }
+    }
+    if (crossPartitionInsertMode_ != TPaimonCrossPartitionInsertMode.OFF) {
+      paimonSink.setCross_partition_insert_mode(crossPartitionInsertMode_);
     }
     if (commitUser_ != null) paimonSink.setCommit_user(commitUser_);
     TTableSink tTableSink = new TTableSink(DescriptorTable.TABLE_SINK_ID,
