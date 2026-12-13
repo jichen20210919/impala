@@ -19,11 +19,16 @@ package org.apache.impala.planner;
 
 import com.google.common.base.Preconditions;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.apache.commons.lang3.SerializationUtils;
 import org.apache.impala.analysis.Analyzer;
+import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.SlotId;
 import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.thrift.TExplainLevel;
@@ -33,24 +38,30 @@ import org.apache.impala.thrift.TPlanNodeType;
 import org.apache.impala.thrift.TQueryOptions;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.types.DataField;
 
 /**
  * Per-fragment {@code GlobalIndexAssigner} for DISTRIBUTED cross-partition KEY_DYNAMIC
- * inserts. Sits on the trimmed-PK exchange consumer. Phase 2: BE JNI runs Paimon's
- * assigner; until then the exec node passes rows through unchanged.
+ * inserts. Sits on the trimmed-PK exchange consumer; BE JNI runs Paimon's assigner.
  */
 public class PaimonGlobalIndexAssignNode extends PlanNode {
   private final FePaimonTable table_;
   private final SlotId recordKindSlotId_;
   private final SlotId assignedBucketSlotId_;
+  private final SlotId valueKindSlotId_;
+  private final List<Integer> dataColumnSlotIds_;
   private final byte[] jniTblObj_;
 
   public PaimonGlobalIndexAssignNode(PlanNodeId id, PlanNode child, FePaimonTable table,
-      SlotId recordKindSlotId, SlotId assignedBucketSlotId) {
+      InsertStmt insertStmt, TupleDescriptor tupleDesc, SlotId recordKindSlotId,
+      SlotId assignedBucketSlotId, SlotId valueKindSlotId) {
     super(id, child.getTupleIds(), "PAIMON GLOBAL INDEX ASSIGN");
     table_ = Preconditions.checkNotNull(table);
+    Preconditions.checkNotNull(insertStmt);
     recordKindSlotId_ = Preconditions.checkNotNull(recordKindSlotId);
     assignedBucketSlotId_ = Preconditions.checkNotNull(assignedBucketSlotId);
+    valueKindSlotId_ = Preconditions.checkNotNull(valueKindSlotId);
+    dataColumnSlotIds_ = buildDataColumnSlotIds(table, tupleDesc);
     addChild(child);
     Table apiTable = table.getPaimonApiTable();
     Preconditions.checkState(apiTable instanceof FileStoreTable);
@@ -87,7 +98,6 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
 
   @Override
   public void computeNodeResourceProfile(TQueryOptions queryOptions) {
-    // JNI assigner state is accounted on the backend when implemented.
     nodeResourceProfile_ = ResourceProfile.noReservation(0);
   }
 
@@ -98,6 +108,9 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
     assignNode.setJni_tbl_obj(jniTblObj_);
     assignNode.setRecord_kind_slot_id(recordKindSlotId_.asInt());
     assignNode.setAssigned_bucket_slot_id(assignedBucketSlotId_.asInt());
+    assignNode.setValue_kind_slot_id(valueKindSlotId_.asInt());
+    assignNode.setData_column_slot_ids(dataColumnSlotIds_);
+    assignNode.setNum_assigners(Math.max(1, numInstances_));
     msg.setPaimon_global_index_assign_node(assignNode);
   }
 
@@ -116,5 +129,34 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
       }
     }
     return null;
+  }
+
+  private static List<Integer> buildDataColumnSlotIds(
+      FePaimonTable feTable, TupleDescriptor tupleDesc) {
+    FileStoreTable paimonTable =
+        org.apache.impala.catalog.paimon.PaimonWriteUtil.getFileStoreTable(feTable);
+    List<Integer> slotIds = new ArrayList<>();
+    for (DataField field : paimonTable.rowType().getFields()) {
+      String name = field.name().toLowerCase();
+      SlotDescriptor match = null;
+      for (SlotDescriptor slot : tupleDesc.getSlots()) {
+        if (isCrossPartitionMetadataSlot(slot)) continue;
+        Column col = slot.getColumn();
+        if (col != null && col.getName().equalsIgnoreCase(name)) {
+          match = slot;
+          break;
+        }
+      }
+      Preconditions.checkNotNull(match, "missing insert slot for Paimon field %s", name);
+      slotIds.add(match.getId().asInt());
+    }
+    return slotIds;
+  }
+
+  private static boolean isCrossPartitionMetadataSlot(SlotDescriptor slot) {
+    String label = slot.getLabel();
+    return PaimonCrossPartitionInsertPlanner.RECORD_KIND_SLOT_LABEL.equals(label)
+        || PaimonCrossPartitionInsertPlanner.ASSIGNED_BUCKET_SLOT_LABEL.equals(label)
+        || PaimonCrossPartitionInsertPlanner.VALUE_KIND_SLOT_LABEL.equals(label);
   }
 }

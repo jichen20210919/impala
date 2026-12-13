@@ -69,6 +69,7 @@ class PaimonJniTableSink : public DataSink {
 
   int64_t num_rows_written_ = 0;
   int assigned_bucket_output_expr_idx_ = -1;
+  int value_kind_output_expr_idx_ = -1;
 
   RuntimeProfile::Counter* total_rows_ = nullptr;
   RuntimeProfile::Counter* convert_timer_ = nullptr;

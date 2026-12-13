@@ -1,0 +1,215 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package org.apache.impala.util.paimon;
+
+import org.apache.arrow.c.ArrowArray;
+import org.apache.arrow.c.ArrowSchema;
+import org.apache.arrow.c.Data;
+import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.vector.VectorSchemaRoot;
+import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.common.ImpalaRuntimeException;
+import org.apache.impala.common.JniUtil;
+import org.apache.paimon.arrow.reader.ArrowBatchReader;
+import org.apache.paimon.arrow.vector.ArrowCStruct;
+import org.apache.paimon.crosspartition.GlobalIndexAssigner;
+import org.apache.paimon.data.GenericRow;
+import org.apache.paimon.data.InternalRow;
+import org.apache.paimon.disk.IOManager;
+import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.table.Table;
+import org.apache.paimon.types.RowType;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+
+/**
+ * JNI bridge for per-fragment {@link GlobalIndexAssigner} on DISTRIBUTED cross-partition
+ * KEY_DYNAMIC inserts.
+ */
+public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
+  private static final Logger LOG =
+      LoggerFactory.getLogger(PaimonGlobalIndexAssignerJni.class);
+
+  private static final byte RECORD_KIND_ROW = 0;
+  private static final byte RECORD_KIND_KEY_PART = 1;
+
+  private static final class EmittedRow {
+    final GenericRow row;
+    final int bucket;
+
+    EmittedRow(GenericRow row, int bucket) {
+      this.row = row;
+      this.bucket = bucket;
+    }
+  }
+
+  private final FileStoreTable table_;
+  private final BufferAllocator allocator_;
+  private final ArrowBatchReader inputReader_;
+  private final GlobalIndexAssigner assigner_;
+  private final IOManager ioManager_;
+  private final PaimonArrowFormatNativeWriter outputWriter_;
+  private final InternalRow.FieldGetter[] fieldGetters_;
+  private final int batchSize_;
+  private final Deque<EmittedRow> emitQueue_ = new ArrayDeque<>();
+  private boolean ingestFinished_;
+
+  public PaimonGlobalIndexAssignerJni(byte[] jniTblObj, int batchSize) {
+    batchSize_ = batchSize;
+    Table t = SerializationUtils.deserialize(jniTblObj);
+    if (!(t instanceof FileStoreTable)) {
+      throw new RuntimeException("Paimon assigner requires FileStoreTable");
+    }
+    table_ = (FileStoreTable) t;
+    allocator_ = new RootAllocator(Long.MAX_VALUE);
+    inputReader_ = new ArrowBatchReader(table_.rowType(), true);
+    RowType rowType = table_.rowType();
+    fieldGetters_ = new InternalRow.FieldGetter[rowType.getFieldCount()];
+    for (int i = 0; i < fieldGetters_.length; i++) {
+      fieldGetters_[i] = InternalRow.createFieldGetter(
+          rowType.getFields().get(i).type(), i);
+    }
+    outputWriter_ = new PaimonArrowFormatNativeWriter(
+        rowType, batchSize, /*caseSensitive=*/true, allocator_, /*writeRowKind=*/true);
+    assigner_ = new GlobalIndexAssigner(table_);
+    ioManager_ = IOManager.create(System.getProperty("java.io.tmpdir"));
+  }
+
+  public void open(int numAssigners, int assignId) throws Exception {
+    JniUtil.setContextClassLoaderForThisThread(this.getClass().getClassLoader());
+    assigner_.open(
+        /*offHeapMemory=*/0,
+        /*compactionExecutor=*/null,
+        ioManager_,
+        numAssigners,
+        assignId,
+        (InternalRow row, Integer bucket) -> emitQueue_.add(
+            new EmittedRow(copyRow(row), bucket)));
+    LOG.info("Opened Paimon global index assigner for {} (numAssigners={}, assignId={})",
+        table_.name(), numAssigners, assignId);
+  }
+
+  public void ingestBatch(long schemaAddr, long arrayAddr, byte[] recordKinds)
+      throws Exception {
+    if (ingestFinished_) {
+      throw new IllegalStateException("Paimon assigner ingest already finished");
+    }
+    try (ArrowSchema schema = ArrowSchema.wrap(schemaAddr);
+         ArrowArray array = ArrowArray.wrap(arrayAddr);
+         VectorSchemaRoot root =
+             Data.importVectorSchemaRoot(allocator_, array, schema, null)) {
+      int rowIdx = 0;
+      for (InternalRow row : inputReader_.readBatch(root)) {
+        if (recordKinds == null || rowIdx >= recordKinds.length) {
+          throw new ImpalaRuntimeException("Missing record kind for assigner batch row");
+        }
+        byte kind = recordKinds[rowIdx++];
+        if (kind == RECORD_KIND_KEY_PART) {
+          assigner_.bootstrapKey(row);
+        } else if (kind == RECORD_KIND_ROW) {
+          assigner_.processInput(row);
+        } else {
+          throw new ImpalaRuntimeException(
+              "Unexpected Paimon cross-partition record kind: " + kind);
+        }
+      }
+    }
+  }
+
+  public void finishIngest() throws Exception {
+    if (ingestFinished_) return;
+    assigner_.endBoostrap(true);
+    ingestFinished_ = true;
+  }
+
+  /**
+   * Exports one Arrow batch of assigned rows. {@code buckets} is filled for each returned
+   * row. {@code addresses} is [schemaAddr, arrayAddr, allocatedBytes]. Returns 0 if done.
+   */
+  public int drainOutputBatch(long[] addresses, int[] buckets, int maxRows)
+      throws Exception {
+    if (!ingestFinished_) {
+      throw new IllegalStateException("finishIngest() required before drainOutputBatch");
+    }
+    if (maxRows <= 0) return 0;
+    if (outputWriter_.empty() && emitQueue_.isEmpty() && !outputWriter_.hasPending()) {
+      return 0;
+    }
+    if (outputWriter_.empty() && outputWriter_.hasPending()) {
+      if (!outputWriter_.drainPending()) return 0;
+    }
+    List<Integer> batchBuckets = new ArrayList<>();
+    while (batchBuckets.size() < maxRows && (!emitQueue_.isEmpty()
+        || outputWriter_.hasPending())) {
+      if (emitQueue_.isEmpty()) {
+        if (!outputWriter_.drainPending()) break;
+        continue;
+      }
+      EmittedRow next = emitQueue_.poll();
+      if (!outputWriter_.write(next.row)) {
+        emitQueue_.addFirst(next);
+        break;
+      }
+      batchBuckets.add(next.bucket);
+    }
+    if (batchBuckets.isEmpty()) return 0;
+    if (buckets != null) {
+      for (int i = 0; i < batchBuckets.size() && i < buckets.length; ++i) {
+        buckets[i] = batchBuckets.get(i);
+      }
+    }
+    ArrowCStruct cStruct = outputWriter_.flush();
+    addresses[0] = cStruct.schemaAddress();
+    addresses[1] = cStruct.arrayAddress();
+    addresses[2] = allocator_.getAllocatedMemory();
+    return batchBuckets.size();
+  }
+
+  private GenericRow copyRow(InternalRow row) {
+    GenericRow out = new GenericRow(fieldGetters_.length);
+    out.setRowKind(row.getRowKind());
+    for (int i = 0; i < fieldGetters_.length; i++) {
+      out.setField(i, fieldGetters_[i].getFieldOrNull(row));
+    }
+    return out;
+  }
+
+  @Override
+  public void close() {
+    try {
+      assigner_.close();
+    } catch (IOException e) {
+      LOG.warn("Failed to close Paimon global index assigner", e);
+    }
+    try {
+      ioManager_.close();
+    } catch (Exception e) {
+      LOG.warn("Failed to close Paimon assigner IOManager", e);
+    }
+    outputWriter_.close();
+    allocator_.close();
+  }
+}

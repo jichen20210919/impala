@@ -677,6 +677,16 @@ SELECT id, name, dt FROM key_dynamic_dist_tbl ORDER BY id;
 INT, STRING, STRING
 ====
 ---- QUERY
+# TEST-ID: PI-KEY-DYNAMIC-DISTRIBUTED-PART-MOVE
+INSERT INTO key_dynamic_dist_tbl PARTITION (dt) VALUES (1, 'a', 'p1');
+INSERT INTO key_dynamic_dist_tbl PARTITION (dt) VALUES (1, 'b', 'p2');
+SELECT id, name, dt FROM key_dynamic_dist_tbl ORDER BY id;
+---- RESULTS
+1,'b','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
 # TEST-ID: PI-KEY-DYNAMIC-DISTRIBUTED-RESET
 SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF;
 ---- RESULTS

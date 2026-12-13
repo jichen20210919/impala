@@ -38,7 +38,10 @@ import org.apache.paimon.index.BucketAssigner;
 import org.apache.paimon.index.HashBucketAssigner;
 import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.RowType;
 import org.apache.paimon.table.sink.BatchTableWrite;
 import org.apache.paimon.table.sink.BatchWriteBuilder;
 import org.apache.paimon.table.sink.CommitMessage;
@@ -49,6 +52,7 @@ import org.apache.thrift.protocol.TBinaryProtocol;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -94,7 +98,14 @@ public class PaimonJniWriter implements AutoCloseable {
     FileStoreTable writeTable =
         ((FileStoreTable) table).copy(sink.getWrite_options());
     allocator_ = new RootAllocator(Long.MAX_VALUE);
-    arrowReader_ = new ArrowBatchReader(writeTable.rowType(), true);
+    if (distributedKeyDynamicCrossPartition_ && sink.isSetValue_kind_output_expr_idx()) {
+      List<DataField> readFields = new ArrayList<>();
+      readFields.add(SpecialFields.VALUE_KIND);
+      readFields.addAll(writeTable.rowType().getFields());
+      arrowReader_ = new ArrowBatchReader(new RowType(readFields), true);
+    } else {
+      arrowReader_ = new ArrowBatchReader(writeTable.rowType(), true);
+    }
     // Lookup/compaction spill may need a temp directory even for write-only tables.
     ioManager_ = IOManager.create(System.getProperty("java.io.tmpdir"));
     tableWrite_ = writeTable.newBatchWriteBuilder().newWrite().withIOManager(ioManager_);
@@ -115,6 +126,10 @@ public class PaimonJniWriter implements AutoCloseable {
         if (!sink.isSetAssigned_bucket_output_expr_idx()) {
           throw new ImpalaRuntimeException(
               "DISTRIBUTED KEY_DYNAMIC sink missing assigned_bucket_output_expr_idx");
+        }
+        if (!sink.isSetValue_kind_output_expr_idx()) {
+          throw new ImpalaRuntimeException(
+              "DISTRIBUTED KEY_DYNAMIC sink missing value_kind_output_expr_idx");
         }
         keyDynamicWriter_ = null;
       } else {

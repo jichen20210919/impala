@@ -305,6 +305,8 @@ struct TPaimonTableSink {
   16: optional Types.TPaimonCrossPartitionInsertMode cross_partition_insert_mode
   // Output expr index of __paimon_assigned_bucket for DISTRIBUTED cross-partition writes.
   17: optional i32 assigned_bucket_output_expr_idx
+  // Output expr for __paimon_value_kind (Arrow _VALUE_KIND) on DISTRIBUTED writes.
+  18: optional i32 value_kind_output_expr_idx
 }
 
 enum TPaimonOperation {

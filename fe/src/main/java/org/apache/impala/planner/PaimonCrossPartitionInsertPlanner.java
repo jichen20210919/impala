@@ -51,6 +51,8 @@ public final class PaimonCrossPartitionInsertPlanner {
   public static final String RECORD_KIND_SLOT_LABEL = "__paimon_cp_record_kind";
   /** Hidden INT filled by {@link PaimonGlobalIndexAssignNode} for shuffle stage 2. */
   public static final String ASSIGNED_BUCKET_SLOT_LABEL = "__paimon_assigned_bucket";
+  /** Hidden TINYINT Paimon row kind for DISTRIBUTED sink Arrow _VALUE_KIND. */
+  public static final String VALUE_KIND_SLOT_LABEL = "__paimon_value_kind";
   private static final byte RECORD_KIND_ROW = 0;
   private static final byte RECORD_KIND_KEY_PART = 1;
 
@@ -121,12 +123,14 @@ public final class PaimonCrossPartitionInsertPlanner {
     SlotDescriptor assignedBucketSlot = findCrossPartitionAssignedBucketSlot(tupleDesc);
     Preconditions.checkNotNull(assignedBucketSlot, "missing %s slot",
         ASSIGNED_BUCKET_SLOT_LABEL);
+    SlotDescriptor valueKindSlot = findCrossPartitionValueKindSlot(tupleDesc);
+    Preconditions.checkNotNull(valueKindSlot, "missing %s slot", VALUE_KIND_SLOT_LABEL);
 
     FePaimonTable feTable =
         (FePaimonTable) Preconditions.checkNotNull(insertStmt.getTargetTable());
     PaimonGlobalIndexAssignNode assignNode = new PaimonGlobalIndexAssignNode(
-        ctx.getNextNodeId(), root, feTable, recordKindSlot.getId(),
-        assignedBucketSlot.getId());
+        ctx.getNextNodeId(), root, feTable, insertStmt, tupleDesc,
+        recordKindSlot.getId(), assignedBucketSlot.getId(), valueKindSlot.getId());
     assignNode.init(analyzer);
     fragment.setPlanRoot(assignNode);
   }
@@ -172,12 +176,23 @@ public final class PaimonCrossPartitionInsertPlanner {
     bucketSlot.setLabel(ASSIGNED_BUCKET_SLOT_LABEL);
     bucketSlot.setType(Type.INT);
     bucketSlot.setIsMaterialized(true);
+    SlotDescriptor valueKindSlot = analyzer.addSlotDescriptor(tupleDesc);
+    valueKindSlot.setLabel(VALUE_KIND_SLOT_LABEL);
+    valueKindSlot.setType(Type.TINYINT);
+    valueKindSlot.setIsMaterialized(true);
   }
 
   public static SlotDescriptor findCrossPartitionAssignedBucketSlot(
       TupleDescriptor tupleDesc) {
     for (SlotDescriptor slot : tupleDesc.getSlots()) {
       if (ASSIGNED_BUCKET_SLOT_LABEL.equals(slot.getLabel())) return slot;
+    }
+    return null;
+  }
+
+  public static SlotDescriptor findCrossPartitionValueKindSlot(TupleDescriptor tupleDesc) {
+    for (SlotDescriptor slot : tupleDesc.getSlots()) {
+      if (VALUE_KIND_SLOT_LABEL.equals(slot.getLabel())) return slot;
     }
     return null;
   }
@@ -190,6 +205,7 @@ public final class PaimonCrossPartitionInsertPlanner {
     }
     result.add(recordKindLiteral(analyzer, RECORD_KIND_ROW));
     result.add(NullLiteral.create(Type.INT));
+    result.add(NullLiteral.create(Type.TINYINT));
     return result;
   }
 
@@ -224,6 +240,7 @@ public final class PaimonCrossPartitionInsertPlanner {
     }
     result.add(recordKindLiteral(analyzer, RECORD_KIND_KEY_PART));
     result.add(NullLiteral.create(Type.INT));
+    result.add(NullLiteral.create(Type.TINYINT));
     return result;
   }
 

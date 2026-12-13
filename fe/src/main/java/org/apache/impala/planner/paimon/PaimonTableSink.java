@@ -80,6 +80,7 @@ public class PaimonTableSink extends TableSink {
   private TPaimonCrossPartitionInsertMode crossPartitionInsertMode_ =
       TPaimonCrossPartitionInsertMode.OFF;
   private int assignedBucketOutputExprIdx_ = -1;
+  private int valueKindOutputExprIdx_ = -1;
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
       List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered) {
@@ -137,12 +138,19 @@ public class PaimonTableSink extends TableSink {
     Preconditions.checkState(planRoot.getTupleIds().size() == 1);
     org.apache.impala.analysis.TupleDescriptor tupleDesc =
         analyzer.getDescTbl().getTupleDesc(planRoot.getTupleIds().get(0));
+    SlotDescriptor valueKindSlot =
+        PaimonCrossPartitionInsertPlanner.findCrossPartitionValueKindSlot(tupleDesc);
+    Preconditions.checkNotNull(valueKindSlot, "missing value-kind slot on insert row");
+    SlotRef valueKindRef = new SlotRef(valueKindSlot);
+    valueKindRef.analyze(analyzer);
+    outputExprs_.add(valueKindRef);
+    valueKindOutputExprIdx_ = outputExprs_.size() - 1;
     SlotDescriptor bucketSlot =
         PaimonCrossPartitionInsertPlanner.findCrossPartitionAssignedBucketSlot(tupleDesc);
     Preconditions.checkNotNull(bucketSlot, "missing assigned-bucket slot on insert row");
-    SlotRef ref = new SlotRef(bucketSlot);
-    ref.analyze(analyzer);
-    outputExprs_.add(ref);
+    SlotRef bucketRef = new SlotRef(bucketSlot);
+    bucketRef.analyze(analyzer);
+    outputExprs_.add(bucketRef);
     assignedBucketOutputExprIdx_ = outputExprs_.size() - 1;
   }
 
@@ -293,6 +301,9 @@ public class PaimonTableSink extends TableSink {
     }
     if (assignedBucketOutputExprIdx_ >= 0) {
       paimonSink.setAssigned_bucket_output_expr_idx(assignedBucketOutputExprIdx_);
+    }
+    if (valueKindOutputExprIdx_ >= 0) {
+      paimonSink.setValue_kind_output_expr_idx(valueKindOutputExprIdx_);
     }
     if (commitUser_ != null) paimonSink.setCommit_user(commitUser_);
     TTableSink tTableSink = new TTableSink(DescriptorTable.TABLE_SINK_ID,

@@ -543,6 +543,11 @@ struct TPaimonGlobalIndexAssignNode {
   // TINYINT: 0 = ROW, 1 = KEY_PART (bootstrap union branch).
   2: required Types.TSlotId record_kind_slot_id
   3: optional Types.TSlotId assigned_bucket_slot_id
+  // Insert row slots in Paimon rowType field order (excludes cross-partition metadata).
+  4: optional list<Types.TSlotId> data_column_slot_ids
+  5: optional i32 num_assigners
+  // TINYINT Paimon RowKind for DISTRIBUTED sink (_VALUE_KIND); filled by assign output.
+  6: optional Types.TSlotId value_kind_slot_id
 }
 
 // Per-column aggregator for merge-engine=aggregation. Names are lowercase.

@@ -135,6 +135,9 @@ Status PaimonJniTableSink::Prepare(
   if (paimon_sink_.__isset.assigned_bucket_output_expr_idx) {
     assigned_bucket_output_expr_idx_ = paimon_sink_.assigned_bucket_output_expr_idx;
   }
+  if (paimon_sink_.__isset.value_kind_output_expr_idx) {
+    value_kind_output_expr_idx_ = paimon_sink_.value_kind_output_expr_idx;
+  }
   return Status::OK();
 }
 
@@ -161,6 +164,35 @@ Status PaimonJniTableSink::WriteRows(const vector<TupleRow*>& rows) {
     SCOPED_TIMER(convert_timer_);
     RETURN_IF_ERROR(converter_->Convert(output_expr_evals_, rows, all_field_idxs_,
         arrow::default_memory_pool(), &data));
+  }
+  if (value_kind_output_expr_idx_ >= 0) {
+    arrow::Int8Builder kind_builder(arrow::default_memory_pool());
+    arrow::Status st = kind_builder.Reserve(rows.size());
+    if (!st.ok()) return FromArrowStatus(st);
+    for (TupleRow* row : rows) {
+      void* val = output_expr_evals_[value_kind_output_expr_idx_]->GetValue(row);
+      if (val == nullptr) {
+        return Status("NULL Paimon row value kind for DISTRIBUTED KEY_DYNAMIC row");
+      }
+      st = kind_builder.Append(*reinterpret_cast<int8_t*>(val));
+      if (!st.ok()) return FromArrowStatus(st);
+    }
+    std::shared_ptr<arrow::Array> kind_array;
+    st = kind_builder.Finish(&kind_array);
+    if (!st.ok()) return FromArrowStatus(st);
+    const auto* struct_array = static_cast<const arrow::StructArray*>(data.get());
+    std::vector<std::shared_ptr<arrow::Field>> fields;
+    fields.push_back(arrow::field("_VALUE_KIND", arrow::int8()));
+    for (const auto& f : struct_array->type()->fields()) fields.push_back(f);
+    std::vector<std::shared_ptr<arrow::Array>> children;
+    children.push_back(std::move(kind_array));
+    for (int i = 0; i < struct_array->num_fields(); ++i) {
+      children.push_back(struct_array->field(i));
+    }
+    arrow::Result<std::shared_ptr<arrow::Array>> wrapped =
+        arrow::StructArray::Make(children, fields);
+    if (!wrapped.ok()) return FromArrowStatus(wrapped.status());
+    data = wrapped.ValueOrDie();
   }
   ArrowArray c_array;
   ArrowSchema c_schema;

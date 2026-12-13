@@ -17,7 +17,15 @@
 
 #include "exec/paimon/paimon-global-index-assign-node.h"
 
-#include "exec/exec-node-util.h"
+#include <arrow/api.h>
+#include <arrow/c/abi.h>
+#include <arrow/c/bridge.h>
+#include <arrow/record_batch.h>
+
+#include "exec/arrow-converter.h"
+#include "exec/paimon/paimon-row-batch-converter.h"
+#include "exprs/scalar-expr-evaluator.h"
+#include "exprs/slot-ref.h"
 #include "gen-cpp/PlanNodes_types.h"
 #include "runtime/descriptors.h"
 #include "runtime/raw-value.h"
@@ -25,7 +33,10 @@
 #include "runtime/runtime-state.h"
 #include "runtime/tuple-row.h"
 #include "runtime/tuple.h"
+#include "util/jni-util.h"
 #include "util/runtime-profile-counters.h"
+
+#include <boost/algorithm/string.hpp>
 
 #include "common/names.h"
 
@@ -33,10 +44,12 @@ namespace impala {
 
 namespace {
 
-constexpr int8_t RECORD_KIND_ROW = 0;
-constexpr int8_t RECORD_KIND_KEY_PART = 1;
-// Placeholder until JNI GlobalIndexAssigner sets the real bucket.
-constexpr int32_t PLACEHOLDER_BUCKET = 0;
+static const char* VALUE_KIND_COLUMN = "_VALUE_KIND";
+
+Status FromArrowStatus(const arrow::Status& st) {
+  DCHECK(!st.ok());
+  return Status("Paimon global index assign node: " + st.ToString());
+}
 
 } // namespace
 
@@ -49,6 +62,19 @@ Status PaimonGlobalIndexAssignPlanNode::Init(
   if (assign_node.__isset.assigned_bucket_slot_id) {
     assigned_bucket_slot_id_ = assign_node.assigned_bucket_slot_id;
   }
+  if (assign_node.__isset.value_kind_slot_id) {
+    value_kind_slot_id_ = assign_node.value_kind_slot_id;
+  }
+  if (assign_node.__isset.data_column_slot_ids) {
+    data_column_slot_ids_ = assign_node.data_column_slot_ids;
+  }
+  if (assign_node.__isset.num_assigners) {
+    num_assigners_ = assign_node.num_assigners;
+  }
+  if (assign_node.__isset.jni_tbl_obj) {
+    jni_tbl_obj_.assign(
+        assign_node.jni_tbl_obj.begin(), assign_node.jni_tbl_obj.end());
+  }
   return PlanNode::Init(tnode, state);
 }
 
@@ -56,6 +82,26 @@ Status PaimonGlobalIndexAssignPlanNode::CreateExecNode(
     RuntimeState* state, ExecNode** node) const {
   ObjectPool* pool = state->obj_pool();
   *node = pool->Add(new PaimonGlobalIndexAssignNode(pool, *this, state->desc_tbl()));
+  return Status::OK();
+}
+
+Status PaimonGlobalIndexAssignNode::InitJNI() {
+  JNIEnv* env = JniUtil::GetJNIEnv();
+  if (env == nullptr) return Status("Failed to get/create JVM");
+  RETURN_IF_ERROR(JniUtil::GetGlobalClassRef(env,
+      "org/apache/impala/util/paimon/PaimonGlobalIndexAssignerJni", &assigner_jni_cl_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "<init>", "([BI)V",
+      &assigner_jni_ctor_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "open", "(II)V",
+      &assigner_jni_open_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "ingestBatch",
+      "(JJ[B)V", &assigner_jni_ingest_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "finishIngest", "()V",
+      &assigner_jni_finish_ingest_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "drainOutputBatch",
+      "([J[II)I", &assigner_jni_drain_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(
+      env, assigner_jni_cl_, "close", "()V", &assigner_jni_close_));
   return Status::OK();
 }
 
@@ -68,6 +114,7 @@ Status PaimonGlobalIndexAssignNode::Prepare(RuntimeState* state) {
   RETURN_IF_ERROR(ExecNode::Prepare(state));
 
   const auto& pnode = static_cast<const PaimonGlobalIndexAssignPlanNode&>(plan_node_);
+  num_assigners_ = std::max(1, pnode.num_assigners_);
   DCHECK_EQ(1, row_desc()->tuple_descriptors().size());
   const TupleDescriptor* tuple_desc = row_desc()->tuple_descriptors()[0];
   for (SlotDescriptor* slot : tuple_desc->slots()) {
@@ -76,6 +123,10 @@ Status PaimonGlobalIndexAssignNode::Prepare(RuntimeState* state) {
         && slot->id() == pnode.assigned_bucket_slot_id_) {
       assigned_bucket_slot_ = slot;
     }
+    if (pnode.value_kind_slot_id_ != TSlotId(-1)
+        && slot->id() == pnode.value_kind_slot_id_) {
+      value_kind_slot_ = slot;
+    }
   }
   if (record_kind_slot_ == nullptr) {
     return Status("Paimon global index assign node missing record-kind slot");
@@ -83,12 +134,49 @@ Status PaimonGlobalIndexAssignNode::Prepare(RuntimeState* state) {
   if (assigned_bucket_slot_ == nullptr) {
     return Status("Paimon global index assign node missing assigned-bucket slot");
   }
-  if (!assigned_bucket_slot_->type().IsIntegerType()) {
-    return Status("Assigned bucket slot must be an integer type");
+  if (value_kind_slot_ == nullptr) {
+    return Status("Paimon global index assign node missing value-kind slot");
+  }
+  if (pnode.data_column_slot_ids_.empty()) {
+    return Status("Paimon global index assign node missing data column slot ids");
+  }
+  if (pnode.jni_tbl_obj_.empty()) {
+    return Status("Paimon global index assign node missing jni_tbl_obj");
   }
 
-  key_part_rows_filtered_counter_ =
-      ADD_COUNTER(runtime_profile_, "KeyPartRowsFiltered", TUnit::UNIT);
+  vector<PaimonRowBatchConverter::Field> fields;
+  for (TSlotId sid : pnode.data_column_slot_ids_) {
+    const SlotDescriptor* slot = state->desc_tbl().GetSlotDescriptor(SlotId(sid));
+    if (slot == nullptr) {
+      return Status(Substitute("Invalid data column slot id $0", sid));
+    }
+    SlotRef* slot_ref = state->obj_pool()->Add(SlotRef::TypeSafeCreate(slot));
+    RETURN_IF_ERROR(slot_ref->Init(*row_desc(), true, state));
+    ScalarExprEvaluator* eval = nullptr;
+    RETURN_IF_ERROR(
+        ScalarExprEvaluator::Create(*slot_ref, state, expr_perm_pool(), &eval));
+    PaimonRowBatchConverter::Field field;
+    field.expr_idx = static_cast<int>(input_expr_evals_.size());
+    field.name = slot->col_path().empty() ? slot->col_name() : slot->col_path();
+    field.type = slot->type();
+    if (slot->type().IsTimestampType()) {
+      field.timestamp_precision = slot->type().GetPrecision();
+      field.is_timestamp_ltz = slot->type().IsTimestampLtz();
+    }
+    input_expr_evals_.push_back(eval);
+    input_field_idxs_.push_back(static_cast<int>(fields.size()));
+    fields.push_back(std::move(field));
+  }
+  input_converter_.reset(
+      new PaimonRowBatchConverter(std::move(fields), state->local_time_zone()));
+  RETURN_IF_ERROR(input_converter_->Init());
+
+  arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc));
+  RETURN_IF_ERROR(arrow_converter_->Init(state));
+
+  ingest_timer_ = ADD_TIMER(runtime_profile_, "AssignIngestTime");
+  assign_timer_ = ADD_TIMER(runtime_profile_, "AssignFinishTime");
+  output_timer_ = ADD_TIMER(runtime_profile_, "AssignOutputTime");
   rows_emitted_counter_ = ADD_COUNTER(runtime_profile_, "RowsEmitted", TUnit::UNIT);
   return Status::OK();
 }
@@ -100,13 +188,30 @@ Status PaimonGlobalIndexAssignNode::Open(RuntimeState* state) {
   child_row_batch_.reset(
       new RowBatch(child(0)->row_desc(), state->batch_size(), mem_tracker()));
   RETURN_IF_ERROR(child(0)->Open(state));
+
+  const auto& pnode = static_cast<const PaimonGlobalIndexAssignPlanNode&>(plan_node_);
+  JNIEnv* env = JniUtil::GetJNIEnv();
+  jbyteArray jtbl = env->NewByteArray(pnode.jni_tbl_obj_.size());
+  RETURN_ERROR_IF_EXC(env);
+  env->SetByteArrayRegion(jtbl, 0, pnode.jni_tbl_obj_.size(),
+      reinterpret_cast<const jbyte*>(pnode.jni_tbl_obj_.data()));
+  RETURN_ERROR_IF_EXC(env);
+  jobject assigner = env->NewObject(assigner_jni_cl_, assigner_jni_ctor_, jtbl,
+      static_cast<jint>(state->batch_size()));
+  env->DeleteLocalRef(jtbl);
+  RETURN_ERROR_IF_EXC(env);
+  RETURN_IF_ERROR(JniUtil::LocalToGlobalRef(env, assigner, &j_assigner_));
+  env->DeleteLocalRef(assigner);
+
+  const int assign_id = state->instance_ctx().per_fragment_instance_idx % num_assigners_;
+  env->CallVoidMethod(
+      j_assigner_, assigner_jni_open_, num_assigners_, assign_id);
+  RETURN_ERROR_IF_EXC(env);
   return Status::OK();
 }
 
 int8_t PaimonGlobalIndexAssignNode::RecordKind(TupleRow* row) const {
-  DCHECK(record_kind_slot_ != nullptr);
   Tuple* tuple = row->GetTuple(record_kind_slot_->parent_tuple_idx());
-  DCHECK(tuple != nullptr);
   void* slot =
       reinterpret_cast<uint8_t*>(tuple) + record_kind_slot_->tuple_offset();
   int8_t value = 0;
@@ -114,38 +219,138 @@ int8_t PaimonGlobalIndexAssignNode::RecordKind(TupleRow* row) const {
   return value;
 }
 
-void PaimonGlobalIndexAssignNode::SetAssignedBucket(
-    TupleRow* row, int32_t bucket) const {
-  DCHECK(assigned_bucket_slot_ != nullptr);
-  Tuple* tuple = row->GetTuple(assigned_bucket_slot_->parent_tuple_idx());
-  DCHECK(tuple != nullptr);
-  void* slot =
-      reinterpret_cast<uint8_t*>(tuple) + assigned_bucket_slot_->tuple_offset();
-  RawValue::Write(&bucket, slot, assigned_bucket_slot_->type(), nullptr);
-  tuple->SetNotNull(assigned_bucket_slot_->null_indicator_offset());
+Status PaimonGlobalIndexAssignNode::IngestChildBatch(RowBatch* batch) {
+  if (batch->num_rows() == 0) return Status::OK();
+  SCOPED_TIMER(ingest_timer_);
+  vector<TupleRow*> rows;
+  rows.reserve(batch->num_rows());
+  vector<int8_t> kinds;
+  kinds.reserve(batch->num_rows());
+  for (int i = 0; i < batch->num_rows(); ++i) {
+    TupleRow* row = batch->GetRow(i);
+    rows.push_back(row);
+    kinds.push_back(RecordKind(row));
+  }
+
+  std::shared_ptr<arrow::Array> data;
+  RETURN_IF_ERROR(input_converter_->Convert(input_expr_evals_, rows, input_field_idxs_,
+      arrow::default_memory_pool(), &data));
+  ArrowArray c_array;
+  ArrowSchema c_schema;
+  arrow::Status st = arrow::ExportArray(*data, &c_array, &c_schema);
+  if (!st.ok()) return FromArrowStatus(st);
+
+  JNIEnv* env = JniUtil::GetJNIEnv();
+  jbyteArray jkinds = env->NewByteArray(static_cast<jsize>(kinds.size()));
+  RETURN_ERROR_IF_EXC(env);
+  env->SetByteArrayRegion(jkinds, 0, kinds.size(),
+      reinterpret_cast<const jbyte*>(kinds.data()));
+  RETURN_ERROR_IF_EXC(env);
+  env->CallVoidMethod(j_assigner_, assigner_jni_ingest_,
+      reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array), jkinds);
+  env->DeleteLocalRef(jkinds);
+  RETURN_ERROR_IF_EXC(env);
+  return Status::OK();
 }
 
-Status PaimonGlobalIndexAssignNode::FilterChildBatch(RowBatch* out, int* added) {
-  DCHECK(!out->AtCapacity());
+Status PaimonGlobalIndexAssignNode::FillOutputBatch(
+    RuntimeState* state, RowBatch* row_batch, int* added) {
   *added = 0;
-  const int max_rows = out->capacity() - out->num_rows();
-  if (max_rows == 0) return Status::OK();
+  if (output_eos_ && pending_arrow_batch_ == nullptr) return Status::OK();
 
-  while (child_row_idx_ < child_row_batch_->num_rows() && *added < max_rows) {
-    TupleRow* src = child_row_batch_->GetRow(child_row_idx_++);
-    const int8_t kind = RecordKind(src);
-    if (kind == RECORD_KIND_KEY_PART) {
-      COUNTER_ADD(key_part_rows_filtered_counter_, 1);
+  const int capacity = row_batch->capacity() - row_batch->num_rows();
+  if (capacity == 0) return Status::OK();
+
+  while (*added < capacity) {
+    if (pending_arrow_batch_ != nullptr) {
+      const int pending_rows = pending_arrow_batch_->num_rows() - pending_output_idx_;
+      const int to_copy = std::min(capacity - *added, pending_rows);
+      DCHECK(pending_value_kind_column_ != nullptr);
+      DCHECK_EQ(static_cast<int>(pending_buckets_.size()),
+          pending_arrow_batch_->num_rows());
+
+      const int row_base = row_batch->num_rows();
+      for (int i = 0; i < to_copy; ++i) row_batch->AddRow();
+      TupleRow* first_row = row_batch->GetRow(row_base);
+      uint8_t* tuple_mem = reinterpret_cast<uint8_t*>(first_row->GetTuple(0));
+      RETURN_IF_ERROR(arrow_converter_->Convert(*pending_arrow_batch_, pending_output_idx_,
+          pending_output_idx_ + to_copy, tuple_mem, expr_results_pool()));
+
+      const auto& kind_array =
+          static_cast<const arrow::Int8Array&>(*pending_value_kind_column_);
+      for (int i = 0; i < to_copy; ++i) {
+        TupleRow* out_row = row_batch->GetRow(row_base + i);
+        int8_t kind = kind_array.Value(pending_output_idx_ + i);
+        Tuple* tuple = out_row->GetTuple(value_kind_slot_->parent_tuple_idx());
+        void* vk_slot =
+            reinterpret_cast<uint8_t*>(tuple) + value_kind_slot_->tuple_offset();
+        RawValue::Write(&kind, vk_slot, value_kind_slot_->type(), nullptr);
+        tuple->SetNotNull(value_kind_slot_->null_indicator_offset());
+
+        const int32_t bucket = pending_buckets_[pending_output_idx_ + i];
+        Tuple* bucket_tuple =
+            out_row->GetTuple(assigned_bucket_slot_->parent_tuple_idx());
+        void* b_slot = reinterpret_cast<uint8_t*>(bucket_tuple)
+            + assigned_bucket_slot_->tuple_offset();
+        RawValue::Write(&bucket, b_slot, assigned_bucket_slot_->type(), nullptr);
+        bucket_tuple->SetNotNull(assigned_bucket_slot_->null_indicator_offset());
+      }
+      pending_output_idx_ += to_copy;
+      *added += to_copy;
+      if (pending_output_idx_ >= pending_arrow_batch_->num_rows()) {
+        pending_arrow_batch_.reset();
+        pending_value_kind_column_.reset();
+        pending_buckets_.clear();
+        pending_output_idx_ = 0;
+      }
       continue;
     }
-    if (kind != RECORD_KIND_ROW) {
-      return Status(Substitute(
-          "Unexpected Paimon cross-partition record kind: $0", static_cast<int>(kind)));
+
+    if (output_eos_) return Status::OK();
+
+    jlongArray jaddrs = nullptr;
+    jintArray jbuckets = nullptr;
+    JNIEnv* env = JniUtil::GetJNIEnv();
+    {
+      SCOPED_TIMER(output_timer_);
+      jaddrs = env->NewLongArray(3);
+      jbuckets = env->NewIntArray(capacity);
+      RETURN_ERROR_IF_EXC(env);
+      const int drained = env->CallIntMethod(j_assigner_, assigner_jni_drain_,
+          jaddrs, jbuckets, capacity);
+      RETURN_ERROR_IF_EXC(env);
+      if (drained <= 0) {
+        output_eos_ = true;
+        env->DeleteLocalRef(jaddrs);
+        env->DeleteLocalRef(jbuckets);
+        return Status::OK();
+      }
+      jlong addr_buf[3];
+      env->GetLongArrayRegion(jaddrs, 0, 3, addr_buf);
+      vector<int32_t> buckets(drained);
+      env->GetIntArrayRegion(jbuckets, 0, drained, reinterpret_cast<jint*>(buckets.data()));
+      env->DeleteLocalRef(jaddrs);
+      env->DeleteLocalRef(jbuckets);
+
+      auto import_result = arrow::ImportRecordBatch(
+          reinterpret_cast<struct ArrowArray*>(addr_buf[1]),
+          reinterpret_cast<struct ArrowSchema*>(addr_buf[0]));
+      if (!import_result.ok()) return FromArrowStatus(import_result.status());
+      pending_arrow_batch_ = import_result.ValueUnsafe();
+      pending_buckets_ = std::move(buckets);
+      pending_output_idx_ = 0;
+
+      if (pending_arrow_batch_->num_columns() == 0
+          || !boost::iequals(
+              pending_arrow_batch_->column_name(0), VALUE_KIND_COLUMN)) {
+        return Status(Substitute(
+            "Paimon assigner output missing $0 column", VALUE_KIND_COLUMN));
+      }
+      pending_value_kind_column_ = pending_arrow_batch_->column(0);
+      auto removed = pending_arrow_batch_->RemoveColumn(0);
+      if (!removed.ok()) return FromArrowStatus(removed.status());
+      pending_arrow_batch_ = removed.ValueUnsafe();
     }
-    TupleRow* dst = out->GetRow(out->AddRow());
-    out->CopyRow(src, dst);
-    SetAssignedBucket(dst, PLACEHOLDER_BUCKET);
-    ++(*added);
   }
   return Status::OK();
 }
@@ -155,7 +360,6 @@ Status PaimonGlobalIndexAssignNode::GetNext(
   SCOPED_TIMER(runtime_profile_->total_time_counter());
   ScopedGetNextEventAdder ea(this, eos);
   RETURN_IF_ERROR(ExecDebugAction(TExecNodePhase::GETNEXT, state));
-  DCHECK(child_row_batch_ != nullptr);
   DCHECK(!row_batch->AtCapacity());
 
   if (ReachedLimit()) {
@@ -165,54 +369,75 @@ Status PaimonGlobalIndexAssignNode::GetNext(
 
   *eos = false;
   const int num_rows_before = row_batch->num_rows();
-  do {
+
+  while (!row_batch->AtCapacity()) {
     RETURN_IF_CANCELLED(state);
     RETURN_IF_ERROR(QueryMaintenance(state));
-    const bool child_batch_done = child_row_batch_->num_rows() == 0
-        || child_row_idx_ == child_row_batch_->num_rows();
-    if (child_batch_done) {
-      if (child_row_batch_->num_rows() > 0) {
-        child_row_batch_->TransferResourceOwnership(row_batch);
+
+    if (!input_finished_) {
+      if (!child_eos_) {
+        child_row_batch_->Reset();
+        RETURN_IF_ERROR(
+            child(0)->GetNext(state, child_row_batch_.get(), &child_eos_));
+        RETURN_IF_ERROR(IngestChildBatch(child_row_batch_.get()));
+        if (child_row_batch_->num_rows() > 0) {
+          child_row_batch_->TransferResourceOwnership(row_batch);
+        }
       }
-      child_row_idx_ = 0;
-      child_row_batch_->Reset();
-      if (row_batch->AtCapacity()) break;
       if (child_eos_) {
-        *eos = true;
+        {
+          SCOPED_TIMER(assign_timer_);
+          JNIEnv* env = JniUtil::GetJNIEnv();
+          env->CallVoidMethod(j_assigner_, assigner_jni_finish_ingest_);
+          RETURN_ERROR_IF_EXC(env);
+        }
+        input_finished_ = true;
+        bootstrap_finished_ = true;
+      }
+      if (!input_finished_) {
+        // Consumed a child batch without producing assign output yet.
         break;
       }
-      RETURN_IF_ERROR(child(0)->GetNext(state, child_row_batch_.get(), &child_eos_));
-      if (child_row_batch_->num_rows() == 0) continue;
     }
 
     int added = 0;
-    RETURN_IF_ERROR(FilterChildBatch(row_batch, &added));
-    row_batch->CommitRows(added);
-    if (limit_ != -1) {
-      const int64_t produced = row_batch->num_rows() - num_rows_before;
-      const int64_t room = limit_ - rows_returned();
-      if (produced >= room) {
-        if (produced > room) {
-          row_batch->set_num_rows(num_rows_before + static_cast<int>(room));
-        }
-        *eos = true;
-        child_row_batch_->TransferResourceOwnership(row_batch);
-        break;
-      }
+    RETURN_IF_ERROR(FillOutputBatch(state, row_batch, &added));
+    if (added > 0) row_batch->CommitRows(added);
+
+    if (output_eos_ && pending_arrow_batch_ == nullptr && added == 0) {
+      *eos = true;
+      break;
     }
-  } while (!*eos && !row_batch->AtCapacity());
+    if (added > 0) break;
+    if (output_eos_) {
+      *eos = true;
+      break;
+    }
+  }
 
   const int produced = row_batch->num_rows() - num_rows_before;
   IncrementNumRowsReturned(produced);
   COUNTER_ADD(rows_emitted_counter_, produced);
   COUNTER_SET(rows_returned_counter_, rows_returned());
+  if (input_finished_ && output_eos_ && pending_arrow_batch_ == nullptr) {
+    *eos = true;
+  }
   return Status::OK();
 }
 
 void PaimonGlobalIndexAssignNode::Close(RuntimeState* state) {
   if (is_closed()) return;
   SCOPED_TIMER(runtime_profile_->total_time_counter());
+  if (j_assigner_ != nullptr) {
+    JNIEnv* env = JniUtil::GetJNIEnv();
+    if (env != nullptr) {
+      env->CallVoidMethod(j_assigner_, assigner_jni_close_);
+      JniUtil::UnregisterGlobalRef(env, j_assigner_);
+      j_assigner_ = nullptr;
+    }
+  }
   child_row_batch_.reset();
+  pending_arrow_batch_.reset();
   child(0)->Close(state);
   ExecNode::Close(state);
 }

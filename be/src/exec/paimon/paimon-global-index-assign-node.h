@@ -17,12 +17,24 @@
 
 #pragma once
 
+#include <jni.h>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "exec/exec-node.h"
 #include "runtime/descriptors.h"
 
+namespace arrow {
+class RecordBatch;
+}
+
 namespace impala {
+
+class ArrowToTupleConverter;
+class PaimonRowBatchConverter;
+class ScalarExprEvaluator;
+class TupleRow;
 
 /// Plan-time state for {@link PaimonGlobalIndexAssignNode}.
 class PaimonGlobalIndexAssignPlanNode : public PlanNode {
@@ -33,14 +45,19 @@ class PaimonGlobalIndexAssignPlanNode : public PlanNode {
 
   TSlotId record_kind_slot_id_ = TSlotId(-1);
   TSlotId assigned_bucket_slot_id_ = TSlotId(-1);
+  TSlotId value_kind_slot_id_ = TSlotId(-1);
+  std::vector<TSlotId> data_column_slot_ids_;
+  int32_t num_assigners_ = 1;
+  std::string jni_tbl_obj_;
 };
 
-/// Drops KEY_PART bootstrap rows and stamps {@code __paimon_assigned_bucket} on ROW
-/// records. JNI {@code GlobalIndexAssigner} (bucket + retractions) is follow-up work.
+/// JNI {@code GlobalIndexAssigner} for DISTRIBUTED cross-partition KEY_DYNAMIC inserts.
 class PaimonGlobalIndexAssignNode : public ExecNode {
  public:
   PaimonGlobalIndexAssignNode(ObjectPool* pool,
       const PaimonGlobalIndexAssignPlanNode& pnode, const DescriptorTbl& descs);
+
+  static Status InitJNI() WARN_UNUSED_RESULT;
 
   Status Prepare(RuntimeState* state) override;
   Status Open(RuntimeState* state) override;
@@ -48,19 +65,46 @@ class PaimonGlobalIndexAssignNode : public ExecNode {
   void Close(RuntimeState* state) override;
 
  private:
+  Status IngestChildBatch(RowBatch* batch);
+  Status FillOutputBatch(RuntimeState* state, RowBatch* row_batch, int* added);
   int8_t RecordKind(TupleRow* row) const;
-  void SetAssignedBucket(TupleRow* row, int32_t bucket) const;
-  Status FilterChildBatch(RowBatch* out, int* added);
 
   const SlotDescriptor* record_kind_slot_ = nullptr;
   const SlotDescriptor* assigned_bucket_slot_ = nullptr;
+  const SlotDescriptor* value_kind_slot_ = nullptr;
+
+  std::vector<ScalarExprEvaluator*> input_expr_evals_;
+  std::vector<int> input_field_idxs_;
+  std::unique_ptr<PaimonRowBatchConverter> input_converter_;
+  std::unique_ptr<ArrowToTupleConverter> arrow_converter_;
 
   std::unique_ptr<RowBatch> child_row_batch_;
-  int child_row_idx_ = 0;
   bool child_eos_ = false;
+  bool input_finished_ = false;
+  bool bootstrap_finished_ = false;
+  bool output_eos_ = false;
 
-  RuntimeProfile::Counter* key_part_rows_filtered_counter_ = nullptr;
+  int32_t num_assigners_ = 1;
+
+  std::shared_ptr<arrow::RecordBatch> pending_arrow_batch_;
+  std::shared_ptr<arrow::Array> pending_value_kind_column_;
+  std::vector<int32_t> pending_buckets_;
+  int pending_output_idx_ = 0;
+
+  RuntimeProfile::Counter* ingest_timer_ = nullptr;
+  RuntimeProfile::Counter* assign_timer_ = nullptr;
+  RuntimeProfile::Counter* output_timer_ = nullptr;
   RuntimeProfile::Counter* rows_emitted_counter_ = nullptr;
+
+  inline static jclass assigner_jni_cl_ = nullptr;
+  inline static jmethodID assigner_jni_ctor_ = nullptr;
+  inline static jmethodID assigner_jni_open_ = nullptr;
+  inline static jmethodID assigner_jni_ingest_ = nullptr;
+  inline static jmethodID assigner_jni_finish_ingest_ = nullptr;
+  inline static jmethodID assigner_jni_drain_ = nullptr;
+  inline static jmethodID assigner_jni_close_ = nullptr;
+
+  jobject j_assigner_ = nullptr;
 };
 
 } // namespace impala
