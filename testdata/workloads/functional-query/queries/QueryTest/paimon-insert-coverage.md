@@ -45,7 +45,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | changelog-producer=none | SUPPORTED | `PI-CHANGELOG-NONE*` | Default-ish PK producer | Upsert merges; no `changelog_record_count` |
 | changelog-producer=full-compaction | SUPPORTED* | `PI-CHANGELOG-FULL-COMPACTION*` | Writable; compact changelog not observed on Impala INSERT | *Merged rows + options ok; changelog gen gap |
 | KEY_DYNAMIC cross-partition PK INSERT | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; `PI-KEY-DYNAMIC-*`; JNI `PaimonKeyDynamicWriter` | Spark `GlobalIndexAssigner` topology (single gather v1) | *Deduplicate merge-engine only; gathered single writer |
-| KEY_DYNAMIC cross-partition PK INSERT (distributed) | PARTIAL* | `PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED`; `PIP-KEY-DYNAMIC-DISTRIBUTED`; `PI-KEY-DYNAMIC-DISTRIBUTED-*` | Spark double-shuffle + parallel writers (phase 2) | JNI `IndexBootstrap` scan + `GlobalIndexAssigner`; *needs cluster e2e on non-empty tables |
+| KEY_DYNAMIC cross-partition PK INSERT (distributed) | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED`; `PIP-KEY-DYNAMIC-DISTRIBUTED`; `PI-KEY-DYNAMIC-DISTRIBUTED-*` | Spark double-shuffle + parallel writers | *Deduplicate only; JNI bootstrap + assign + parallel sinks; cluster e2e recommended |
 | POSTPONE / changelog=INPUT | UNSUPPORTED | Explicit analysis gates; `PIN-*` | Modes exist in SDK | Stable `AnalysisException` |
 | Complex types (ARRAY/MAP/STRUCT) | UNSUPPORTED | Converter allowlist only scalars; `PIN-COMPLEX-*` | SDK can store complex | Expected-error at CREATE |
 | Concurrent writers / commit conflicts | SUPPORTED* | `test_paimon_insert_concurrent` (PIC-*) | Commit/snapshot races without Impala-side retry | *Append/PK retry conflict+FNFE; same-target OW allows conflict losers |
@@ -74,7 +74,8 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PIN-PK-PART-CREATE | Impala CREATE cannot include partition cols in PRIMARY KEY |
 | PIP-HASH-FIXED (preloaded `paimon_pk_mor`) | Plan coverage for HASH_FIXED partitioned PK writes |
 | PIP-KEY-DYNAMIC-SINGLE-WRITER (preloaded `paimon_key_dynamic_cp`) | JNI KEY_DYNAMIC + UNPARTITIONED gather when `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE` |
-| PIP-KEY-DYNAMIC-DISTRIBUTED | `UNION` + `PAIMON INDEX BOOTSTRAP`, `HASH(id)` exchange; assign node filters bootstrap rows (`PI-KEY-DYNAMIC-DISTRIBUTED-INSERT`) |
+| PIP-KEY-DYNAMIC-DISTRIBUTED | `UNION` + `PAIMON INDEX BOOTSTRAP`, `HASH(id)` → assign → `HASH(dt,__paimon_assigned_bucket)` |
+| PI-KEY-DYNAMIC-DISTRIBUTED-* | DISTRIBUTED insert smoke + partition move (`PI-KEY-DYNAMIC-DISTRIBUTED-PART-MOVE`) |
 | PI-TYPE-* | alltypes + decimal boundary / CHAR pad / DATE partition |
 | PI-HASH-DYNAMIC / PI-MOD-BUCKET | Dynamic and mod bucket modes |
 | PI-MERGE-AGG / PI-DV-WRITE | Aggregation merge engine + DV writes |

@@ -402,12 +402,12 @@ SELECT * FROM paimon_tbl.branch_feature;
         <codeph>PRIMARY KEY</codeph> omits a partition column, Paimon
         <codeph>KEY_DYNAMIC</codeph> / <codeph>bucket=-1</codeph>) are disabled by
         default. Set <codeph>PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE</codeph> to
-        enable the JNI writer path with Paimon's
-        <codeph>GlobalIndexAssigner</codeph> on a single gathered writer (deduplicate
-        merge engine only). <codeph>DISTRIBUTED</codeph> uses a Spark-aligned
-        hash shuffle on trimmed primary keys but fails at runtime until the
-        distributed write pipeline is implemented. The default remains
-        <codeph>OFF</codeph>.
+        enable a gathered JNI writer with Paimon's
+        <codeph>GlobalIndexAssigner</codeph> (deduplicate merge engine only). Set
+        <codeph>DISTRIBUTED</codeph> for a Spark-aligned plan: bootstrap existing
+        index rows, hash shuffle on trimmed primary keys, assign buckets, then hash
+        shuffle on partition and bucket for parallel JNI writers (deduplicate merge
+        engine only). The default remains <codeph>OFF</codeph>.
       </p>
       <p>
         For a primary-key table, the scan returns one merged row per key. It

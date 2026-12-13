@@ -294,7 +294,7 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PART
    row-size=24B cardinality=unavailable
 ====
 # TEST-ID: PIP-KEY-DYNAMIC-DISTRIBUTED
-# DISTRIBUTED scaffolding: trimmed-PK hash shuffle, no single-writer gather (phase 2).
+# DISTRIBUTED cross-partition PK: bootstrap union, trimmed-PK shuffle, assign, bucket shuffle.
 insert into functional_parquet.paimon_key_dynamic_cp partition (dt)
 select id, name, dt from functional_parquet.paimon_key_dynamic_cp
 ---- QUERYOPTIONS
