@@ -315,9 +315,11 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PART
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
 |  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=DISTRIBUTED
 |
-03:SORT
+04:SORT
 |  order by: dt ASC NULLS LAST
 |  row-size=24B cardinality=unavailable
+|
+03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
 |
 02:EXCHANGE [HASH(id)]
 |

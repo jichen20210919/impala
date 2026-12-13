@@ -191,6 +191,8 @@ public class Planner {
         // Repartition on partition keys
         rootFragment = distributedPlanner.createDmlFragment(
             rootFragment, insertStmt, ctx_.getRootAnalyzer(), fragments);
+        PaimonCrossPartitionInsertPlanner.wrapGlobalIndexAssignIfNeeded(
+            ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt);
       }
       // Add optional sort node to the plan, based on clustered/noclustered plan hint.
       createPreInsertSort(insertStmt, rootFragment, ctx_.getRootAnalyzer());

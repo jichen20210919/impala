@@ -45,6 +45,7 @@ add_library(ExecPaimon
  paimon-mor-merger.cc
  paimon-mor-scan-node.cc
  paimon-delete-node.cc
+ paimon-global-index-assign-node.cc
  paimon-scanner-factory.cc
  paimon-native-scanner.cc
  paimon-predicate-converter.cc

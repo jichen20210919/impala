@@ -199,7 +199,7 @@ public class PaimonWriteUtil {
 
   /**
    * True when cross-partition KEY_DYNAMIC inserts use the Spark-aligned distributed plan
-   * (trimmed-PK shuffle; bucket-assign and partition+bucket shuffle are phase 2).
+   * (trimmed-PK shuffle + global index assign; partition+bucket shuffle is phase 2).
    */
   public static boolean usesDistributedCrossPartitionInsert(FileStoreTable table,
       TPaimonCrossPartitionInsertMode mode) {

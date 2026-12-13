@@ -28,10 +28,12 @@ import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.NullLiteral;
+import org.apache.impala.analysis.NumericLiteral;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.analysis.TupleDescriptor;
 import org.apache.impala.analysis.TupleId;
+import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.ImpalaException;
@@ -45,6 +47,11 @@ import org.apache.paimon.table.FileStoreTable;
  * DISTRIBUTED}.
  */
 public final class PaimonCrossPartitionInsertPlanner {
+  /** Hidden TINYINT on the bootstrap union tuple: 0 = ROW, 1 = KEY_PART. */
+  public static final String RECORD_KIND_SLOT_LABEL = "__paimon_cp_record_kind";
+  private static final byte RECORD_KIND_ROW = 0;
+  private static final byte RECORD_KIND_KEY_PART = 1;
+
   private PaimonCrossPartitionInsertPlanner() {}
 
   public static boolean needsBootstrapUnion(InsertStmt insertStmt, TQueryOptions options) {
@@ -68,11 +75,17 @@ public final class PaimonCrossPartitionInsertPlanner {
     FileStoreTable paimonTable = PaimonWriteUtil.getFileStoreTable(feTable);
     PlanNode inputRoot = fragment.getPlanRoot();
     Preconditions.checkNotNull(inputRoot);
+    Preconditions.checkState(inputRoot.getTupleIds().size() == 1,
+        "distributed cross-partition insert expects one output tuple");
+    TupleId unionTupleId = inputRoot.getTupleIds().get(0);
+    TupleDescriptor unionTuple = analyzer.getDescTbl().getTupleDesc(unionTupleId);
+    addRecordKindSlot(analyzer, unionTuple);
+    unionTuple.computeMemLayout();
 
     TupleDescriptor bootstrapTuple = createBootstrapTuple(analyzer, insertStmt);
     TupleId bootstrapTupleId = bootstrapTuple.getId();
 
-    List<Expr> rowBranchExprs = buildRowBranchExprs(insertStmt);
+    List<Expr> rowBranchExprs = buildRowBranchExprs(insertStmt, analyzer);
     List<Expr> keyPartExprs = buildKeyPartBranchExprs(
         analyzer, bootstrapTuple, insertStmt, paimonTable);
 
@@ -80,14 +93,36 @@ public final class PaimonCrossPartitionInsertPlanner {
         ctx.getNextNodeId(), bootstrapTupleId, feTable);
     bootstrapNode.init(analyzer);
 
-    Preconditions.checkState(inputRoot.getTupleIds().size() == 1,
-        "distributed cross-partition insert expects one output tuple");
-    TupleId unionTupleId = inputRoot.getTupleIds().get(0);
     UnionNode unionNode = new UnionNode(ctx.getNextNodeId(), unionTupleId);
     unionNode.addChild(inputRoot, rowBranchExprs);
     unionNode.addChild(bootstrapNode, keyPartExprs);
     unionNode.init(analyzer);
     fragment.setPlanRoot(unionNode);
+  }
+
+  /**
+   * Wraps the trimmed-PK exchange consumer with {@link PaimonGlobalIndexAssignNode}.
+   */
+  public static void wrapGlobalIndexAssignIfNeeded(PlannerContext ctx, Analyzer analyzer,
+      PlanFragment fragment, InsertStmt insertStmt) throws ImpalaException {
+    if (!needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return;
+
+    PlanNode root = fragment.getPlanRoot();
+    Preconditions.checkNotNull(root);
+    Preconditions.checkState(root.getTupleIds().size() == 1,
+        "distributed cross-partition insert expects one output tuple");
+    TupleDescriptor tupleDesc =
+        analyzer.getDescTbl().getTupleDesc(root.getTupleIds().get(0));
+    SlotDescriptor recordKindSlot =
+        PaimonGlobalIndexAssignNode.findCrossPartitionRecordKindSlot(tupleDesc);
+    Preconditions.checkNotNull(recordKindSlot, "missing %s slot", RECORD_KIND_SLOT_LABEL);
+
+    FePaimonTable feTable =
+        (FePaimonTable) Preconditions.checkNotNull(insertStmt.getTargetTable());
+    PaimonGlobalIndexAssignNode assignNode = new PaimonGlobalIndexAssignNode(
+        ctx.getNextNodeId(), root, feTable, recordKindSlot.getId());
+    assignNode.init(analyzer);
+    fragment.setPlanRoot(assignNode);
   }
 
   private static TupleDescriptor createBootstrapTuple(
@@ -100,15 +135,25 @@ public final class PaimonCrossPartitionInsertPlanner {
       slot.setType(resultExpr.getType());
       slot.setIsMaterialized(true);
     }
+    addRecordKindSlot(analyzer, tupleDesc);
     tupleDesc.computeMemLayout();
     return tupleDesc;
   }
 
-  private static List<Expr> buildRowBranchExprs(InsertStmt insertStmt) {
+  private static void addRecordKindSlot(Analyzer analyzer, TupleDescriptor tupleDesc) {
+    SlotDescriptor slot = analyzer.addSlotDescriptor(tupleDesc);
+    slot.setLabel(RECORD_KIND_SLOT_LABEL);
+    slot.setType(Type.TINYINT);
+    slot.setIsMaterialized(true);
+  }
+
+  private static List<Expr> buildRowBranchExprs(InsertStmt insertStmt, Analyzer analyzer)
+      throws ImpalaException {
     List<Expr> result = new ArrayList<>();
     for (Expr expr : insertStmt.getResultExprs()) {
       result.add(expr.clone());
     }
+    result.add(recordKindLiteral(analyzer, RECORD_KIND_ROW));
     return result;
   }
 
@@ -141,7 +186,15 @@ public final class PaimonCrossPartitionInsertPlanner {
         result.add(NullLiteral.create(resultExpr.getType()));
       }
     }
+    result.add(recordKindLiteral(analyzer, RECORD_KIND_KEY_PART));
     return result;
+  }
+
+  private static Expr recordKindLiteral(Analyzer analyzer, byte kind)
+      throws ImpalaException {
+    Expr literal = new NumericLiteral(Byte.toString(kind), Type.TINYINT);
+    literal.analyze(analyzer);
+    return literal;
   }
 
   private static boolean isKeyPartColumn(Expr resultExpr, Set<String> keyCols) {

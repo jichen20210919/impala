@@ -70,6 +70,8 @@ enum TPlanNodeType {
   // Direct NATIVE_HDFS merge-on-read. Not a fifth scan type: forced
   // NATIVE_HDFS selects this node for an eligible dedup merge.
   PAIMON_MOR_SCAN_NODE = 29
+  // Unary node after trimmed-PK exchange for cross-partition KEY_DYNAMIC inserts.
+  PAIMON_GLOBAL_INDEX_ASSIGN_NODE = 30
 }
 
 // phases of an execution node
@@ -534,6 +536,14 @@ struct TPaimonDeleteNode {
   1: optional bool clear_file_path_slot
 }
 
+// Per-fragment GlobalIndexAssigner for DISTRIBUTED cross-partition KEY_DYNAMIC inserts.
+struct TPaimonGlobalIndexAssignNode {
+  // Java-serialized FileStoreTable.
+  1: required binary jni_tbl_obj
+  // TINYINT: 0 = ROW, 1 = KEY_PART (bootstrap union branch).
+  2: required Types.TSlotId record_kind_slot_id
+}
+
 // Per-column aggregator for merge-engine=aggregation. Names are lowercase.
 // Scheduling ranges stay ordinary file splits; merge bytes are not stored in
 // TScanRange.file_metadata (that buffer is FbSplitFileMetadata).
@@ -993,6 +1003,7 @@ struct TPlanNode {
   37: optional TCTEConsumer cte_consumer
   38: optional TPaimonDeleteNode paimon_delete_node
   39: optional TPaimonMorScanNode paimon_mor_scan_node
+  40: optional TPaimonGlobalIndexAssignNode paimon_global_index_assign_node
 }
 
 // A flattened representation of a tree of PlanNodes, obtained by depth-first
