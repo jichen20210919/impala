@@ -117,6 +117,11 @@ public class PaimonAnalyzer {
    */
   public static void analyzeInsertStmt(FeTable table, Analyzer analyzer)
       throws AnalysisException {
+    analyzeInsertStmt(table, analyzer, false);
+  }
+
+  public static void analyzeInsertStmt(FeTable table, Analyzer analyzer,
+      boolean overwrite) throws AnalysisException {
     Preconditions.checkState(table instanceof FePaimonTable);
     FileStoreTable fileStoreTable =
         PaimonWriteUtil.getFileStoreTable((FePaimonTable) table);
@@ -147,6 +152,15 @@ public class PaimonAnalyzer {
         throw new AnalysisException(String.format(
             "Impala does not support INSERT into Paimon table %s: %s",
             table.getFullName(), reason));
+      }
+    }
+    if (overwrite) {
+      String owReason =
+          PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(fileStoreTable);
+      if (owReason != null) {
+        throw new AnalysisException(String.format(
+            "Impala does not support INSERT OVERWRITE into Paimon table %s: %s",
+            table.getFullName(), owReason));
       }
     }
   }

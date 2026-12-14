@@ -61,6 +61,14 @@ public class PaimonWriteUtilTest {
   }
 
   @Test
+  public void testCrossPartitionOverwriteRejected() throws Exception {
+    FileStoreTable table = createKeyDynamicTable();
+    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(table));
+    FileStoreTable pkPartTable = createPartitionInPkTable();
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(pkPartTable));
+  }
+
+  @Test
   public void testDistributedModeAllowedAtJniGate() throws Exception {
     FileStoreTable table = createKeyDynamicTable();
     assertNull(PaimonWriteUtil.getUnsupportedJniWriteReason(
@@ -87,5 +95,24 @@ public class PaimonWriteUtilTest {
     catalog.createDatabase(DB, true);
     catalog.createTable(Identifier.create(DB, "t"), schema, false);
     return (FileStoreTable) catalog.getTable(Identifier.create(DB, "t"));
+  }
+
+  private static FileStoreTable createPartitionInPkTable() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT().notNull())
+        .column("name", DataTypes.STRING())
+        .column("dt", DataTypes.STRING().notNull())
+        .primaryKey("id", "dt")
+        .partitionKeys("dt")
+        .option(CoreOptions.BUCKET.key(), "2")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .build();
+    File warehouse = Files.createTempDirectory("paimon-pk-part").toFile();
+    Options options = new Options();
+    options.set(CatalogOptions.WAREHOUSE, warehouse.getAbsolutePath());
+    Catalog catalog = CatalogFactory.createCatalog(CatalogContext.create(options));
+    catalog.createDatabase(DB + "_pk", true);
+    catalog.createTable(Identifier.create(DB + "_pk", "t"), schema, false);
+    return (FileStoreTable) catalog.getTable(Identifier.create(DB + "_pk", "t"));
   }
 }

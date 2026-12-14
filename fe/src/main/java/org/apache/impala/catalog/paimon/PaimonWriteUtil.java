@@ -136,6 +136,15 @@ public class PaimonWriteUtil {
   }
 
   /**
+   * Returns null when INSERT OVERWRITE is allowed on {@code table}, otherwise a short
+   * reason (plan 20 will lift this for scoped overwrite with out-of-scope key conflicts).
+   */
+  public static String getUnsupportedCrossPartitionOverwriteReason(FileStoreTable table) {
+    if (!isCrossPartitionUpsert(table)) return null;
+    return "cross-partition primary-key tables do not support INSERT OVERWRITE";
+  }
+
+  /**
    * Returns null when KEY_DYNAMIC inserts are allowed with
    * {@code PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE}, otherwise a short reason.
    */

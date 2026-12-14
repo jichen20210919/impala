@@ -151,6 +151,36 @@ INSERT INTO pin_key_dynamic PARTITION (dt) VALUES (1, 'a', '2024-01-01');
 bucket mode KEY_DYNAMIC is not supported by the JNI writer
 ====
 ---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-WHOLE
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE pin_ow_cross_part (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pin_ow_cross_part PARTITION (dt) VALUES (1, 'a', '2024-01-01');
+INSERT OVERWRITE pin_ow_cross_part VALUES (2, 'b', '2024-01-02');
+---- CATCH
+cross-partition primary-key tables do not support INSERT OVERWRITE
+====
+---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-STATIC
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE pin_ow_cross_part_static (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pin_ow_cross_part_static PARTITION (dt) VALUES (1, 'a', '2024-01-01');
+INSERT OVERWRITE pin_ow_cross_part_static PARTITION (dt='2024-01-01') VALUES (1, 'aa');
+---- CATCH
+cross-partition primary-key tables do not support INSERT OVERWRITE
+====
+---- QUERY
 # TEST-ID: PIN-NATIVE-DYNAMIC
 # PAIMON_WRITE_TYPE=NATIVE rejects tables gated to JNI (WM5 dynamic bucket).
 SET PAIMON_WRITE_TYPE=NATIVE;
