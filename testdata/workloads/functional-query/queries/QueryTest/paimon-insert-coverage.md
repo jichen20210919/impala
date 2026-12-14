@@ -192,6 +192,26 @@ QueryTest routing negatives: `PIN-NATIVE-DYNAMIC` (NATIVE → `bucket:dynamic`),
 | PI-OW-UNAWARE-* | Bucket-unaware append overwrite scopes |
 | PI-OW-MOD-BUCKET | Mod bucket-function replacement rows |
 
+### Merge-engine and changelog overwrite (plan 03, `test_paimon_insert_merge_overwrite.py`)
+
+Overwrite replaces in-scope files; merge engines apply only to ordered replacement input.
+Paimon 2.1.x overwrite commits do not carry changelog increments — tests use SDK final rows.
+
+| ID | mergeEngine | changelogProducer | Scope |
+|---|---|---|---|
+| PI-OW-MERGE-AGG-WHOLE | aggregation | none | whole |
+| PI-OW-MERGE-AGG-STATIC | aggregation | none | static partition |
+| PI-OW-MERGE-PARTIAL-WHOLE | partial-update | none | whole |
+| PI-OW-MERGE-PARTIAL-STATIC | partial-update | none | static partition |
+| PI-OW-MERGE-FIRST-ROW-WHOLE | first-row | none | whole |
+| PI-OW-MERGE-FIRST-ROW-STATIC | first-row | none | static partition |
+| PI-OW-CHANGELOG-LOOKUP | deduplicate | lookup | whole |
+| PI-OW-CHANGELOG-NONE | deduplicate | none | whole |
+| PI-OW-CHANGELOG-FULL-COMPACTION | deduplicate | full-compaction | whole |
+| PINAT-OW-MERGE-AGG | aggregation | none | whole (NATIVE) |
+
+Planner cross-check: `PIP-OW-CHANGELOG-LOOKUP` (lookup PK whole-table overwrite plan).
+
 ### Concurrent writers (`test_paimon_insert_concurrent.py`, `execute_serially`)
 
 | ID | Requirement |
@@ -211,7 +231,7 @@ Final-state-only asserts after all writers finish.
 | Impala automatic commit-conflict retry | SUPPORTED (partial) | Catalogd bounded IO retry in `PaimonCatalogOpExecutor`; Paimon core handles manifest CAS | PIC-* still tolerates some harness races |
 | full-compaction changelog emission on INSERT | Writable with `write-only=false`, but Impala commits stay APPEND without changelog manifests | Dedicated compact/procedure path or writer compact trigger |
 | Stale docs claim “Impala doesn't write changelog files” | Disproved for `changelog-producer=lookup` by `PI-CHANGELOG-LOOKUP*` | Update `docs/topics/impala_paimon.xml` incremental section |
-| first-row merge engine visibility | CREATE+INSERT under NATIVE/JNI with DV=false yields 0 readable rows | Diagnose first-row commit/read path; then PINAT-MERGE-FIRST-ROW |
+| first-row merge engine visibility | INSERT paths covered in `test_paimon.py`; OW in `PI-OW-MERGE-FIRST-ROW-*` | Extend PINAT first-row OW if NATIVE gap found |
 | NATIVE DV OVERWRITE after existing rows | SUPPORTED | `PINAT-DV-OW-AFTER-ROWS-WHOLE` + writer ignore-previous-files / overwrite builder | Single overwrite snapshot; no writer compact/deletion overlap |
 | TIME / exotic format NATIVE rejects via DDL | Impala CREATE rejects TIME and non-parquet/orc formats before router | Keep `PaimonWriteRouterTest` unit coverage |
 | Experimental WM13/WM14 AUTO cells | Explicitly gated out of AUTO (WR7) | Keep REJECT/JNI until experimental policy flips |
