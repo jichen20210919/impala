@@ -51,6 +51,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | Concurrent writers / commit conflicts | SUPPORTED* | `test_paimon_insert_concurrent` (PIC-*) | Commit/snapshot races without Impala-side retry | *Append/PK retry conflict+FNFE; same-target OW allows conflict losers |
 | Partial-update merge engine | SUPPORTED | `PINAT-MERGE-PARTIAL` under NATIVE | Null fields do not clobber existing values | Updated row merges non-null columns |
 | File-index bloom / bitmap write | SUPPORTED | `PINAT-FILE-INDEX-*`, `PIP-FILE-INDEX`, `PISDK-NATIVE-FILE-INDEX` | WM11 options → `.parquet.index` / `file_indexes` | Native writer emits index sidecars |
+| File-index bloom / bitmap overwrite | SUPPORTED | `PINAT-OW-FILE-INDEX-*` (`test_paimon_insert_file_index_overwrite`) | Stale index must not hide replacement rows | NATIVE-only; SDK + selective predicates |
 | first-row merge engine | UNKNOWN (gap) | CREATE needs `deletion-vectors.enabled=false`; INSERT succeeds but rows not visible | Exists in 2.1.0 | Follow-up once first-row visibility is understood |
 | Permission / ACL failures | UNKNOWN (gap) | Env may lack ACLs | N/A | Future env-specific coverage |
 
@@ -211,6 +212,18 @@ Paimon 2.1.x overwrite commits do not carry changelog increments — tests use S
 | PINAT-OW-MERGE-AGG | aggregation | none | whole (NATIVE) |
 
 Planner cross-check: `PIP-OW-CHANGELOG-LOOKUP` (lookup PK whole-table overwrite plan).
+
+### File-index overwrite (plan 21, `test_paimon_insert_file_index_overwrite.py`)
+
+Bloom/bitmap indexes must not return stale rows after NATIVE overwrite; selective predicates
+and `file_indexes` metadata are checked alongside SDK full-table rows.
+
+| ID | Requirement |
+|---|---|
+| PINAT-OW-FILE-INDEX-BLOOM-WHOLE | Whole-table overwrite; id=42 gone, id=99 found |
+| PINAT-OW-FILE-INDEX-BLOOM-STATIC | Static partition OW; other partitions untouched |
+| PINAT-OW-FILE-INDEX-BITMAP-WHOLE | Bitmap whole-table overwrite + predicate checks |
+| PINAT-OW-FILE-INDEX-BITMAP-DYNAMIC | Dynamic partition overwrite |
 
 ### Full-compaction changelog on INSERT (plan 08, `test_paimon_insert_full_compaction_changelog.py`)
 
