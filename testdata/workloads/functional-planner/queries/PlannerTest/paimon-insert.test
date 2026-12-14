@@ -425,32 +425,28 @@ select id, name, dt from functional_parquet.paimon_key_dynamic_cp
 PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
-|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=SINGLE
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
 |
 01:SORT
 |  order by: dt ASC NULLS LAST
-|  row-size=24B cardinality=unavailable
+|  row-size=28B cardinality=0
 |
-00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
-   merge units: 1
-   merge engine: deduplicate
-   row-size=24B cardinality=unavailable
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
-|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=SINGLE
-|
-03:EXCHANGE [UNPARTITIONED]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
 |
 02:SORT
 |  order by: dt ASC NULLS LAST
-|  row-size=24B cardinality=unavailable
+|  row-size=28B cardinality=0
 |
-01:EXCHANGE [HASH(dt)]
+01:EXCHANGE [UNPARTITIONED]
 |
-00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
-   merge units: 1
-   merge engine: deduplicate
-   row-size=24B cardinality=unavailable
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
 ====
 # TEST-ID: PIP-KEY-DYNAMIC-DISTRIBUTED
 # DISTRIBUTED cross-partition PK: bootstrap union, trimmed-PK shuffle, assign, bucket shuffle.
@@ -460,36 +456,29 @@ select id, name, dt from functional_parquet.paimon_key_dynamic_cp
 PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
-|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=DISTRIBUTED
-||
-01:SORT
-|  order by: dt ASC NULLS LAST
-|  row-size=24B cardinality=unavailable
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
 |
-00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
-   merge units: 1
-   merge engine: deduplicate
-   row-size=24B cardinality=unavailable
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
-|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=cross-partition cross-partition-insert-mode=DISTRIBUTED
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
 |
-05:SORT
-|  order by: dt ASC NULLS LAST
-|  row-size=24B cardinality=unavailable
+05:EXCHANGE [HASH(dt,functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
 |
-04:EXCHANGE [HASH(dt,__paimon_assigned_bucket)]
+04:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
+|  row-size=34B cardinality=0
 |
-03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
+03:EXCHANGE [HASH(id)]
 |
-02:EXCHANGE [HASH(id)]
+02:UNION
+|  row-size=34B cardinality=0
 |
-01:UNION
+|--01:PAIMON INDEX BOOTSTRAP [functional_parquet.paimon_key_dynamic_cp]
+|     row-size=0B cardinality=unavailable
 |
-|--00:PAIMON INDEX BOOTSTRAP [functional_parquet.paimon_key_dynamic_cp]
-|
-00:SCAN PAIMON MOR [functional_parquet.paimon_key_dynamic_cp]
-   merge units: 1
-   merge engine: deduplicate
-   row-size=24B cardinality=unavailable
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
 ====

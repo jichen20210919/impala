@@ -336,6 +336,10 @@ public class PaimonTableSink extends TableSink {
 
   @Override
   public void collectExprsForLineage(List<Expr> exprs) {
-    exprs.addAll(outputExprs_);
+    int numDataCols = targetTable_.getNonClusteringColumns().size()
+        + targetTable_.getNumClusteringCols();
+    Preconditions.checkState(outputExprs_.size() >= numDataCols);
+    // Omit DISTRIBUTED KEY_DYNAMIC metadata slots from lineage.
+    exprs.addAll(outputExprs_.subList(0, numDataCols));
   }
 }
