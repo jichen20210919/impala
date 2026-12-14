@@ -156,3 +156,13 @@ class TestPaimonInsertTimestampLtz(ImpalaTestSuite):
       micros_by_id[row_id] = self._ts_micros_from_sdk_line(line)
     assert micros_by_id[1] == self._local_to_utc_micros('2026-06-01 12:00:00', 'UTC')
     assert micros_by_id[2] == self._local_to_utc_micros('2026-01-02 00:00:00', 'UTC')
+
+  def test_pinat_timestamp_ltz_native(self, unique_database):
+    """PINAT-NATIVE-TIMESTAMP-LTZ: forced NATIVE shares the Arrow LTZ converter."""
+    tbl, loc = self._sdk_create_ltz_table(unique_database, 'ts_ltz_native')
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._insert_and_assert_sdk(
+          tbl, loc, 'UTC', [(1, '2026-01-01 12:00:00')])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
