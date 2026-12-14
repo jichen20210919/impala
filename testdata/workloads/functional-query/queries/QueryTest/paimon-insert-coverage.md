@@ -225,6 +225,20 @@ stay valid. QueryTest covers INSERT→SELECT length checks.
 | PI-TYPE-CHAR-BINARY | CHAR padding + BINARY NULL in one projection |
 | test_paimon_insert_char_binary | E2E SELECT smoke + SDK row count |
 
+### TIMESTAMP_LTZ INSERT (plan 10, `test_paimon_insert_timestamp_ltz.py`)
+
+Impala session `TIMEZONE` defines how `TIMESTAMP` literals are interpreted for Paimon
+`TIMESTAMP_LTZ` columns: the JNI/native converter calls `LocalToUtc(session zone)` before
+writing UTC instants. Tables are bootstrapped with `PaimonSdkCreateLtzTableMain` because
+`CREATE TABLE` cannot declare Paimon `TIMESTAMP_LTZ` today. SDK rows use
+`ts=utc_micros:<epoch>` from `PaimonSdkTableReaderMain`.
+
+| ID | Requirement |
+|---|---|
+| PI-TYPE-TIMESTAMP-LTZ | UTC + Asia/Shanghai constant INSERT; SDK micros oracle |
+| PI-OW-TYPE-TIMESTAMP-LTZ | INSERT OVERWRITE replaces one key's instant |
+| PISDK-TIMESTAMP-LTZ | Reader `utc_micros` format (JUnit LTZ01) |
+
 ### Native format overwrite (plan 22, `test_paimon_insert_format_overwrite.py`)
 
 NATIVE Parquet (default) and ORC `file.format` tables keep correct final rows after
@@ -288,7 +302,7 @@ Final-state-only asserts after all writers finish.
 | Full WR2 native catalogd committer | Impala keeps Java `TableCommitImpl` + versioned CommitMessage wire | Optional future if Java deserialize proves brittle |
 | ACL / permission-denied writes | Minicluster often lacks restrictive ACLs | Env-gated custom_cluster or Ranger cases |
 | Manifest / file-count / snapshot-id assertions | Brittle across writer versions | Prefer logical SELECT + SDK row checks |
-| TIMESTAMP_LTZ write path | Writable status depends on converter allowlist; not asserted as positive here | Add PI/PIN once creatable/writable behavior is frozen |
+| TIMESTAMP_LTZ write path | **Closed (plan 10, JNI):** SDK-backed LTZ tables + session-zone INSERT e2e | `test_paimon_insert_timestamp_ltz`; NATIVE still `type:timestamp-ltz` |
 | Native COUNT(*) empty-projection scan crash | `PaimonScannerBase::CollectProjection` SIGSEGV with empty projection; INSERT tests use `count(id)` instead | Fix CollectProjection / count-star path separately |
 | Impala-managed HASH_FIXED partitioned PK CREATE + across-partition upsert | CREATE rejects `PRIMARY KEY(..., part)` when `part` is only in `PARTITIONED BY` | External/preloaded fixtures or CREATE EXTERNAL after SDK schema write |
 | CHAR + BINARY projection mem estimate | **Closed (plan 09):** planner caps max-length BINARY in `PaimonScanNode` | `PI-TYPE-CHAR-BINARY` |

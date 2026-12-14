@@ -26,6 +26,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.data.InternalRow;
+import org.apache.paimon.data.Timestamp;
 import org.apache.paimon.options.Options;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.table.FileStoreTable;
@@ -34,6 +35,8 @@ import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.table.source.TableRead;
 import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.DataType;
+import org.apache.paimon.types.LocalZonedTimestampType;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.utils.InternalRowUtils;
 
@@ -78,13 +81,25 @@ public final class PaimonSdkTableReaderMain {
     for (int i = 0; i < fields.size(); i++) {
       if (i > 0) sb.append('|');
       sb.append(fields.get(i).name()).append('=');
-      if (row.isNullAt(i)) {
-        sb.append("NULL");
-      } else {
-        Object value = InternalRowUtils.get(row, i, fields.get(i).type());
-        sb.append(value == null ? "NULL" : value.toString());
-      }
+      sb.append(formatFieldValue(fields.get(i), row, i));
     }
     return sb.toString();
+  }
+
+  /**
+   * TIMESTAMP_LTZ values are rendered as {@code utc_micros:<epoch-micros>} so e2e tests
+   * can compare against java.time without depending on Paimon's default toString().
+   */
+  static String formatFieldValue(DataField field, InternalRow row, int index) {
+    if (row.isNullAt(index)) return "NULL";
+    DataType type = field.type();
+    if (type instanceof LocalZonedTimestampType) {
+      int precision = ((LocalZonedTimestampType) type).getPrecision();
+      Timestamp ts = row.getTimestamp(index, precision);
+      long micros = ts.getMillisecond() * 1000L + ts.getNanoOfMillisecond() / 1000;
+      return "utc_micros:" + micros;
+    }
+    Object value = InternalRowUtils.get(row, index, type);
+    return value == null ? "NULL" : value.toString();
   }
 }
