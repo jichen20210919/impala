@@ -73,7 +73,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PI-SETUP-PK / PI-PK-* / PI-OW-PK-WHOLE | PK upsert across statements / VALUES / SELECT; whole-table OW |
 | PI-KEY-DYNAMIC-* | Cross-partition PK (`KEY_DYNAMIC`) with `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; partition move deduplicate |
 | PISDK-KEY-DYNAMIC | Impala INSERT + Paimon 2.1.0 SDK read after partition move (`test_paimon_insert_sdk`) |
-| PIN-PK-PART-CREATE | Impala CREATE cannot include partition cols in PRIMARY KEY |
+| PI-PK-PART-CREATE / PI-PK-PART-INSERT-SMOKE | CREATE with PK including partition col; static-partition INSERT |
 | PIP-HASH-FIXED (preloaded `paimon_pk_mor`) | Plan coverage for HASH_FIXED partitioned PK writes |
 | PIP-OW-PK-PART-STATIC | Planner INSERT OVERWRITE=true on partitioned PK MOR |
 | PI-OW-PK-PART-* / PINAT-OW-PK-PART-* | Partitioned PK static/dynamic/empty OW on cloned `paimon_pk_mor` (`test_paimon_insert_pk_mor_overwrite.py`) |

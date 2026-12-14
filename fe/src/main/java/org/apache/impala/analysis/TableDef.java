@@ -389,6 +389,7 @@ class TableDef {
 
   boolean isKuduTable() { return options_.fileFormat == THdfsFileFormat.KUDU; }
   boolean isIcebergTable() { return options_.fileFormat == THdfsFileFormat.ICEBERG; }
+  boolean isPaimonTable() { return options_.fileFormat == THdfsFileFormat.PAIMON; }
   List<String> getPrimaryKeyColumnNames() { return primaryKeyColNames_; }
   List<ColumnDef> getPrimaryKeyColumnDefs() { return primaryKeyColDefs_; }
   boolean isPrimaryKeyUnique() { return isPrimaryKeyUnique_; }
@@ -604,6 +605,15 @@ class TableDef {
     }
 
     Map<String, ColumnDef> colDefsByColName = ColumnDef.mapByColumnNames(columnDefs_);
+    // Paimon PRIMARY KEY may reference PARTITIONED BY columns (Hive-style layout).
+    if (isPaimonTable()) {
+      for (ColumnDef partCol : getPartitionColumnDefs()) {
+        String partName = partCol.getColName().toLowerCase();
+        if (!colDefsByColName.containsKey(partName)) {
+          colDefsByColName.put(partName, partCol);
+        }
+      }
+    }
     int keySeq = 1;
     String constraintName = null;
     for (String colName: primaryKeyColNames_) {

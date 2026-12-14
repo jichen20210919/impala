@@ -3370,6 +3370,8 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     AnalyzesOk("CREATE TABLE foo (`USER_ID` BIGINT, `ITEM_ID` BIGINT, BEHAVIOR STRING, " +
         "PRIMARY KEY(`USER_ID`)) PARTITIONED BY (`DT` STRING, `HH` STRING) " +
         "STORED AS PAIMON");
+    AnalyzesOk("CREATE TABLE pin_pk_part (id INT, name STRING, PRIMARY KEY(id, dt)) "
+        + "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ('bucket'='2')");
     AnalyzesOk("CREATE EXTERNAL TABLE foo STORED AS PAIMON LOCATION " +
         "'hdfs:///test-warehouse/paimon_test/paimon_catalog/warehouse/functional.db/" +
         "paimon_non_partitioned'");

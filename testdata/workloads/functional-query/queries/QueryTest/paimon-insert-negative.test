@@ -151,21 +151,6 @@ INSERT INTO pin_key_dynamic PARTITION (dt) VALUES (1, 'a', '2024-01-01');
 bucket mode KEY_DYNAMIC is not supported by the JNI writer
 ====
 ---- QUERY
-# TEST-ID: PIN-PK-PART-CREATE
-# Impala CREATE cannot put PARTITIONED BY columns in PRIMARY KEY (needed for
-# HASH_FIXED partitioned PK writes). Preloaded fixtures use external catalogs.
-CREATE TABLE pin_pk_part (
-  id INT,
-  name STRING,
-  PRIMARY KEY(id, dt)
-)
-PARTITIONED BY (dt STRING)
-STORED AS PAIMON
-TBLPROPERTIES ('bucket'='2');
----- CATCH
-PRIMARY KEY column 'dt' does not exist in the table
-====
----- QUERY
 # TEST-ID: PIN-NATIVE-DYNAMIC
 # PAIMON_WRITE_TYPE=NATIVE rejects tables gated to JNI (WM5 dynamic bucket).
 SET PAIMON_WRITE_TYPE=NATIVE;
