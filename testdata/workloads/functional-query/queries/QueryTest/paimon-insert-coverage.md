@@ -126,7 +126,18 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 Notes: TIME / unsupported `file.format` cannot be CREATEd via Impala DDL (parse /
 `Unsupported fileformat`); covered by `PaimonWriteRouterTest` unit gates instead.
 
-### PlannerTest (`PlannerTest/paimon-insert.test` → `PlannerTest#testPaimonInsert`)
+### PlannerTest (`PlannerTest/paimon-insert.test` → `PlannerTest#testPaimonInsert`, plan 06)
+
+| ID | OVERWRITE planner proof |
+|---|---|
+| PIP-OW-APPEND-STATIC / PIP-OW-APPEND-DYNAMIC / PIP-OW-APPEND-UNPART | Append partitioned/unpartitioned overwrite flags and topology |
+| PIP-OW-PK-PART-STATIC / PIP-OW-PK-PART-DYNAMIC | HASH_FIXED PK MOR static (`PARTITION-KEYS=(0)`) vs dynamic (`PARTITION-KEYS=(part)`) |
+| PIP-OW-PK-WHOLE | DV PK whole-table overwrite (`PAIMON DELETE` + HDFS scan, `OVERWRITE=true`) |
+| PIP-OW-CHANGELOG-LOOKUP | lookup changelog PK whole-table overwrite (single-writer exchange) |
+
+Cross-check functional/SDK: `PI-OW-PK-PART-*`, `PISDK-OW-*`, `PINAT-OW-*`.
+
+### PlannerTest (`PlannerTest/paimon-insert.test` → `PlannerTest#testPaimonInsert`) detail
 
 | ID | Requirement |
 |---|---|

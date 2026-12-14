@@ -17,6 +17,7 @@ WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=false]
    HDFS partitions=1/1 files=5 size=7.18KB
    row-size=20B cardinality=452
 ====
+# TEST-ID: PIP-OW-APPEND-STATIC
 # Static partition overwrite.
 insert overwrite functional_parquet.paimon_partitioned partition (userid=1)
 select movieid, rating, `timestamp` from functional_parquet.paimon_non_partitioned
@@ -99,8 +100,32 @@ WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, PARTITION-KE
 # TEST-ID: PIP-OW-PK-PART-STATIC
 # Static partition INSERT OVERWRITE on HASH_FIXED PK MOR (plan 02 / plan 06).
 insert overwrite functional_parquet.paimon_pk_mor partition (part=0)
-select id, name, amount, part from functional_parquet.paimon_pk_mor
+select id, name, amount from functional_parquet.paimon_pk_mor
 where part = 0 and id = 1
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEYS=(0)]
+|  write-type=native bucket-mode=HASH_FIXED write-only=true
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+   merge units: 3
+   merge engine: deduplicate
+   predicates (after merge): id = 1, part = 0
+   row-size=37B cardinality=unavailable
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEYS=(0)]
+|  write-type=native bucket-mode=HASH_FIXED write-only=true
+|
+01:EXCHANGE [HASH(id)]
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+   merge units: 3
+   merge engine: deduplicate
+   predicates (after merge): id = 1, part = 0
+   row-size=37B cardinality=unavailable
+====
+# TEST-ID: PIP-OW-PK-PART-DYNAMIC
+insert overwrite functional_parquet.paimon_pk_mor partition (part)
+select id, name, amount, part from functional_parquet.paimon_pk_mor where part = 1
 ---- PLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEYS=(part)]
 |  write-type=native bucket-mode=HASH_FIXED write-only=true
@@ -112,6 +137,7 @@ WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEY
 00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
    merge units: 3
    merge engine: deduplicate
+   predicates (after merge): part = 1
    row-size=37B cardinality=unavailable
 ---- DISTRIBUTEDPLAN
 WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEYS=(part)]
@@ -126,7 +152,108 @@ WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEY
 00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
    merge units: 3
    merge engine: deduplicate
+   predicates (after merge): part = 1
    row-size=37B cardinality=unavailable
+====
+# TEST-ID: PIP-OW-PK-WHOLE
+insert overwrite functional_parquet.paimon_pk_dv
+select id, name, amount from functional_parquet.paimon_pk_dv where id = 1
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_dv, OVERWRITE=true]
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
+|
+01:PAIMON DELETE
+|  row-size=44B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_pk_dv]
+   HDFS partitions=1/1 files=2 size=2.56KB
+   predicates: id = 1
+   row-size=44B cardinality=0
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_dv, OVERWRITE=true]
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
+|
+02:EXCHANGE [UNPARTITIONED]
+|
+01:PAIMON DELETE
+|  row-size=44B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_pk_dv]
+   HDFS partitions=1/1 files=2 size=2.56KB
+   predicates: id = 1
+   row-size=44B cardinality=0
+====
+# TEST-ID: PIP-OW-CHANGELOG-LOOKUP
+insert overwrite functional_parquet.paimon_pk_changelog
+select id, name, amount from functional_parquet.paimon_pk_changelog where id = 1
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_changelog, OVERWRITE=true]
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_changelog]
+   merge units: 1
+   merge engine: deduplicate
+   predicates (after merge): id = 1
+   row-size=33B cardinality=unavailable
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_changelog, OVERWRITE=true]
+|  write-type=native bucket-mode=HASH_FIXED write-only=false
+|
+01:EXCHANGE [UNPARTITIONED]
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_changelog]
+   merge units: 1
+   merge engine: deduplicate
+   predicates (after merge): id = 1
+   row-size=33B cardinality=unavailable
+====
+# TEST-ID: PIP-OW-APPEND-DYNAMIC
+insert overwrite functional_parquet.paimon_partitioned partition (userid)
+select movieid, rating, `timestamp`, userid
+from functional_parquet.paimon_non_partitioned
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(userid)]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+01:SORT
+|  order by: userid ASC NULLS LAST
+|  row-size=20B cardinality=452
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_partitioned, OVERWRITE=true, PARTITION-KEYS=(userid)]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+02:SORT
+|  order by: userid ASC NULLS LAST
+|  row-size=20B cardinality=452
+|
+01:EXCHANGE [HASH(userid)]
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
+====
+# TEST-ID: PIP-OW-APPEND-UNPART
+insert overwrite functional_parquet.paimon_non_partitioned
+select userid, movieid, rating, `timestamp`
+from functional_parquet.paimon_non_partitioned
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=true]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_non_partitioned, OVERWRITE=true]
+|  write-type=native bucket-mode=BUCKET_UNAWARE write-only=true
+|
+00:SCAN HDFS [functional_parquet.paimon_non_partitioned]
+   HDFS partitions=1/1 files=5 size=7.18KB
+   row-size=20B cardinality=452
 ====
 # TEST-ID: PIP-DV-SINGLE-WRITER
 # Deletion-vector PK table requires a single writer (merge fragment).

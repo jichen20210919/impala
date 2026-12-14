@@ -33,6 +33,14 @@ public class PaimonOverwriteSpecTest {
   }
 
   @Test
+  public void fromFinalizeParamsWholeTable() {
+    PaimonOverwriteSpec spec =
+        PaimonOverwriteSpec.fromFinalizeParams(true, Collections.emptyMap());
+    Assert.assertEquals(PaimonOverwriteSpec.Scope.WHOLE_TABLE, spec.getScope());
+    Assert.assertTrue(spec.getStaticPartition().isEmpty());
+  }
+
+  @Test
   public void fromFinalizeParamsStatic() {
     Map<String, String> part = Collections.singletonMap("dt", "2024-01-01");
     PaimonOverwriteSpec spec = PaimonOverwriteSpec.fromFinalizeParams(true, part);
