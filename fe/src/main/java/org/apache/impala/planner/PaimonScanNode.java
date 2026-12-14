@@ -685,9 +685,6 @@ public class PaimonScanNode extends ScanNode {
     if (root == DataTypeRoot.BINARY || root == DataTypeRoot.VARBINARY) {
       return BinaryType.DEFAULT_LENGTH;
     }
-    if (root == DataTypeRoot.STRING) {
-      return VarCharType.DEFAULT_LENGTH;
-    }
     if (root == DataTypeRoot.VARCHAR) {
       return Math.min(((VarCharType) type).getLength(), VarCharType.DEFAULT_LENGTH);
     }
