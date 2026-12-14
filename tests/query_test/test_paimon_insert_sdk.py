@@ -19,7 +19,7 @@
 
 Creates tables and writes via Impala, then opens the table path with Impala's
 bundled Paimon 2.1.0 runtime (PaimonSdkTableReaderMain) and asserts the
-logical rows match. Covers append, PK upsert, and static partition overwrite.
+logical rows match. Covers append, PK upsert, overwrite scopes, and DV.
 """
 
 from __future__ import absolute_import, division, print_function
@@ -69,6 +69,18 @@ class TestPaimonInsertSdkVerify(ImpalaTestSuite):
         % (proc.returncode, proc.stdout, proc.stderr))
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     return lines
+
+  def _run_overwrite_sdk_case(self, unique_database, table_suffix, create_sql,
+                              seed_sql, overwrite_sql, expected_rows):
+    """Impala seed + overwrite, then Paimon SDK row oracle (and Impala cross-check)."""
+    tbl = '%s.%s' % (unique_database, table_suffix)
+    self.client.execute(create_sql % tbl)
+    if seed_sql:
+      self.client.execute(seed_sql % tbl)
+    self.client.execute(overwrite_sql % tbl)
+    location = self._get_table_location(tbl)
+    sdk_rows = self._sdk_rows(location)
+    assert sdk_rows == expected_rows, sdk_rows
 
   def test_paimon_insert_sdk_append(self, unique_database):
     """PISDK-APPEND: nonempty append-only INSERT visible to SDK reader."""
@@ -140,23 +152,83 @@ class TestPaimonInsertSdkVerify(ImpalaTestSuite):
         'id=2|name=b',
     ], rows
 
-  def test_paimon_insert_sdk_static_overwrite(self, unique_database):
-    """PISDK-OW-STATIC: static overwrite replaces one partition; others remain."""
-    tbl = '%s.sdk_part' % unique_database
+  def test_paimon_insert_sdk_unpart_overwrite(self, unique_database):
+    """PISDK-OW-UNPART: whole-table overwrite replaces rows; empty input truncates."""
+    create = 'CREATE TABLE %s (id INT, name STRING) STORED AS PAIMON'
+    self._run_overwrite_sdk_case(
+        unique_database, 'sdk_ow_unpart', create,
+        "INSERT INTO %s VALUES (1, 'old'), (2, 'stay')",
+        "INSERT OVERWRITE %s VALUES (9, 'new')",
+        ['id=9|name=new'])
+    tbl = '%s.sdk_ow_unpart' % unique_database
     self.client.execute(
+        "INSERT OVERWRITE %s SELECT * FROM %s WHERE id < 0" % (tbl, tbl))
+    assert self._sdk_rows(self._get_table_location(tbl)) == []
+
+  def test_paimon_insert_sdk_pk_whole_overwrite(self, unique_database):
+    """PISDK-OW-PK-WHOLE: PK whole-table overwrite drops keys absent from input."""
+    create = (
+        "CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) "
+        "STORED AS PAIMON TBLPROPERTIES ('bucket'='2')")
+    self._run_overwrite_sdk_case(
+        unique_database, 'sdk_ow_pk', create,
+        "INSERT INTO %s VALUES (1, 'a'), (2, 'b')",
+        "INSERT OVERWRITE %s VALUES (2, 'b2'), (3, 'c')",
+        ['id=2|name=b2', 'id=3|name=c'])
+
+  def test_paimon_insert_sdk_dynamic_overwrite(self, unique_database):
+    """PISDK-OW-DYNAMIC: dynamic overwrite touches only partitions with input."""
+    create = (
         'CREATE TABLE %s (id INT, name STRING) '
-        'PARTITIONED BY (dt STRING) STORED AS PAIMON' % tbl)
-    self.client.execute(
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self._run_overwrite_sdk_case(
+        unique_database, 'sdk_ow_dyn', create,
         "INSERT INTO %s PARTITION (dt) VALUES "
-        "(1, 'a', 'p1'), (2, 'b', 'p2'), (3, 'c', 'p1')" % tbl)
+        "(1, 'a', 'p1'), (2, 'b', 'p2'), (3, 'c', 'p3')",
+        "INSERT OVERWRITE %s PARTITION (dt) VALUES "
+        "(10, 'x', 'p1'), (20, 'y', 'p2')",
+        [
+            'id=10|name=x|dt=p1',
+            'id=20|name=y|dt=p2',
+            'id=3|name=c|dt=p3',
+        ])
+    tbl = '%s.sdk_ow_dyn' % unique_database
     self.client.execute(
-        "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES (10, 'x')" % tbl)
-    location = self._get_table_location(tbl)
-    rows = self._sdk_rows(location)
+        "INSERT OVERWRITE %s PARTITION (dt) "
+        "SELECT id, name, dt FROM %s WHERE id < 0" % (tbl, tbl))
+    rows = self._sdk_rows(self._get_table_location(tbl))
     assert rows == [
         'id=10|name=x|dt=p1',
-        'id=2|name=b|dt=p2',
+        'id=20|name=y|dt=p2',
+        'id=3|name=c|dt=p3',
     ], rows
+
+  def test_paimon_insert_sdk_dv_overwrite_after_rows(self, unique_database):
+    """PISDK-OW-DV: DV PK overwrite after existing rows (requires plan 01 fix)."""
+    create = (
+        "CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) "
+        "STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='2', 'deletion-vectors.enabled'='true')")
+    self._run_overwrite_sdk_case(
+        unique_database, 'sdk_ow_dv', create,
+        "INSERT INTO %s VALUES (1, 'a'), (2, 'b')",
+        "INSERT OVERWRITE %s VALUES (3, 'c')",
+        ['id=3|name=c'])
+
+  def test_paimon_insert_sdk_static_overwrite(self, unique_database):
+    """PISDK-OW-STATIC: static overwrite replaces one partition; others remain."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self._run_overwrite_sdk_case(
+        unique_database, 'sdk_ow_static', create,
+        "INSERT INTO %s PARTITION (dt) VALUES "
+        "(1, 'a', 'p1'), (2, 'b', 'p2'), (3, 'c', 'p1')",
+        "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES (10, 'x')",
+        [
+            'id=10|name=x|dt=p1',
+            'id=2|name=b|dt=p2',
+        ])
 
   def test_paimon_insert_sdk_native_dv(self, unique_database):
     """PISDK-NATIVE-DV: NATIVE DV upsert merges for the SDK reader."""

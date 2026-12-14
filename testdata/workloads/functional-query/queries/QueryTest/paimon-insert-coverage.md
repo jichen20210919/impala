@@ -146,6 +146,10 @@ Notes: TIME / unsupported `file.format` cannot be CREATEd via Impala DDL (parse 
 | PISDK-PK | Impala PK upsert → SDK read shows merged keys |
 | PISDK-CHANGELOG-LOOKUP | lookup producer upsert → SDK merged rows |
 | PISDK-OW-STATIC | Static partition overwrite; untouched partition still present |
+| PISDK-OW-UNPART | Whole-table replace + empty-input truncate (SDK oracle) |
+| PISDK-OW-PK-WHOLE | PK whole-table overwrite drops keys not in replacement set |
+| PISDK-OW-DYNAMIC | Dynamic overwrite subset; empty dynamic input is no-op |
+| PISDK-OW-DV | DV PK overwrite after existing rows (SDK oracle) |
 | PISDK-NATIVE-DV | NATIVE DV upsert → SDK merged rows |
 | PISDK-NATIVE-FILE-INDEX | NATIVE bloom-index append → SDK rows |
 
