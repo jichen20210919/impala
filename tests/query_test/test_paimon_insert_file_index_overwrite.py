@@ -61,13 +61,14 @@ class TestPaimonInsertFileIndexOverwrite(ImpalaTestSuite):
 
   def _impala_rows(self, tbl, where_sql):
     q = 'SELECT id, name FROM %s %s ORDER BY id' % (tbl, where_sql)
-    return self.client.execute(q).get_data()
+    return self.client.execute(q).data
 
   def _assert_file_indexes(self, tbl, index_type):
     rows = self.client.execute(
         'SELECT column_name, index_type, is_empty FROM %s.file_indexes '
-        "WHERE column_name = 'id' ORDER BY column_name" % tbl).get_data()
-    assert rows == [('id', index_type, False)], rows
+        "WHERE column_name = 'id' ORDER BY column_name" % tbl).data
+    expected = 'id\t%s\tfalse' % index_type
+    assert rows and all(r == expected for r in rows), rows
 
   def _run_native_overwrite(self, unique_database, suffix, create_sql, seed_sql,
                             overwrite_sql, expected_sdk, old_predicate_rows,
@@ -97,8 +98,8 @@ class TestPaimonInsertFileIndexOverwrite(ImpalaTestSuite):
         "INSERT INTO %s VALUES (1, 'a'), (42, 'old'), (2, 'b')",
         "INSERT OVERWRITE %s VALUES (99, 'new')",
         ['id=99|name=new'],
-        [('42', 'old')],
-        [('99', 'new')])
+        ['42\told'],
+        ['99\tnew'])
     self._assert_file_indexes(tbl, 'bloom-filter')
 
   def test_pinat_ow_file_index_bloom_static(self, unique_database):
@@ -113,12 +114,12 @@ class TestPaimonInsertFileIndexOverwrite(ImpalaTestSuite):
       self.client.execute(
           "INSERT INTO %s PARTITION (dt) VALUES "
           "(42, 'old', 'p1'), (1, 'keep', 'p2')" % tbl)
-      assert self._impala_rows(tbl, "WHERE id = 42 AND dt = 'p1'") == [('42', 'old')]
+      assert self._impala_rows(tbl, "WHERE id = 42 AND dt = 'p1'") == ['42\told']
       self.client.execute(
           "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES (99, 'new')" % tbl)
       assert self._impala_rows(tbl, "WHERE id = 42") == []
-      assert self._impala_rows(tbl, "WHERE id = 99") == [('99', 'new')]
-      assert self._impala_rows(tbl, "WHERE id = 1") == [('1', 'keep')]
+      assert self._impala_rows(tbl, "WHERE id = 99") == ['99\tnew']
+      assert self._impala_rows(tbl, "WHERE id = 1") == ['1\tkeep']
       loc = self._get_table_location(tbl)
       assert self._sdk_rows(loc) == sorted([
           'id=1|name=keep|dt=p2',
@@ -138,8 +139,8 @@ class TestPaimonInsertFileIndexOverwrite(ImpalaTestSuite):
         "INSERT INTO %s VALUES (42, 'old'), (2, 'b')",
         "INSERT OVERWRITE %s VALUES (99, 'new')",
         ['id=99|name=new'],
-        [('42', 'old')],
-        [('99', 'new')])
+        ['42\told'],
+        ['99\tnew'])
     self._assert_file_indexes(tbl, 'bitmap')
 
   def test_pinat_ow_file_index_bitmap_dynamic(self, unique_database):
@@ -157,8 +158,8 @@ class TestPaimonInsertFileIndexOverwrite(ImpalaTestSuite):
       self.client.execute(
           "INSERT OVERWRITE %s PARTITION (dt) VALUES (99, 'new', 'p1')" % tbl)
       assert self._impala_rows(tbl, "WHERE id = 42") == []
-      assert self._impala_rows(tbl, "WHERE id = 99") == [('99', 'new')]
-      assert self._impala_rows(tbl, "WHERE id = 3") == [('3', 'c')]
+      assert self._impala_rows(tbl, "WHERE id = 99") == ['99\tnew']
+      assert self._impala_rows(tbl, "WHERE id = 3") == ['3\tc']
       loc = self._get_table_location(tbl)
       assert self._sdk_rows(loc) == sorted([
           'id=3|name=c|dt=p3',

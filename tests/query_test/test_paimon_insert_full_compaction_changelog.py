@@ -64,7 +64,7 @@ class TestPaimonInsertFullCompactionChangelog(ImpalaTestSuite):
         "SELECT count(*) FROM %s.snapshots "
         "WHERE changelog_record_count IS NOT NULL "
         "AND changelog_record_count > 0" % tbl)
-    return self.client.execute(q).get_data()[0][0]
+    return self.client.execute(q).data[0]
 
   def test_pi_changelog_full_compaction_auto(self, unique_database):
     """PI-CHANGELOG-FULL-COMPACTION-AUTO: delta-commits triggers JNI compact changelog."""
@@ -87,10 +87,11 @@ class TestPaimonInsertFullCompactionChangelog(ImpalaTestSuite):
     self.client.execute(
         "CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) "
         "STORED AS PAIMON TBLPROPERTIES ("
-        "'bucket'='2', 'changelog-producer'='full-compaction')" % tbl)
+        "'bucket'='2', 'changelog-producer'='full-compaction', "
+        "'deletion-vectors.enabled'='false')" % tbl)
     self.client.execute("INSERT INTO %s VALUES (1, 'a')" % tbl)
     q = "SELECT coalesce(sum(changelog_record_count), 0) FROM %s.snapshots" % tbl
-    assert self.client.execute(q).get_data()[0][0] == '0'
+    assert self.client.execute(q).data[0] == '0'
 
   def test_pi_changelog_full_compaction_empty(self, unique_database):
     """PI-CHANGELOG-FULL-COMPACTION-EMPTY: empty INSERT does not fabricate compact snaps."""
@@ -101,6 +102,7 @@ class TestPaimonInsertFullCompactionChangelog(ImpalaTestSuite):
         "'bucket'='2', 'changelog-producer'='full-compaction', "
         "'full-compaction.delta-commits'='1')" % tbl)
     self.client.execute(
-        "INSERT INTO %s SELECT CAST(1 AS INT), 'x' WHERE 1 = 0" % tbl)
+        "INSERT INTO %s SELECT id, name FROM "
+        "(SELECT 1 AS id, 'x' AS name) empty_src WHERE 1 = 0" % tbl)
     q = "SELECT coalesce(sum(changelog_record_count), 0) FROM %s.snapshots" % tbl
-    assert self.client.execute(q).get_data()[0][0] == '0'
+    assert self.client.execute(q).data[0] == '0'

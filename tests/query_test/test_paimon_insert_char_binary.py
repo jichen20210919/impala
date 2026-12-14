@@ -64,9 +64,8 @@ class TestPaimonInsertCharBinary(ImpalaTestSuite):
         'CREATE TABLE %s (id INT, b BINARY) STORED AS PAIMON' % tbl)
     self.client.execute(
         "INSERT INTO %s VALUES (1, CAST('bin' AS BINARY))" % tbl)
-    rows = self.client.execute(
-        'SELECT id, length(b) FROM %s ORDER BY id' % tbl).get_data()
-    assert rows == [('1', '3')]
+    assert self.client.execute(
+        'SELECT id, length(b) FROM %s ORDER BY id' % tbl).data == ['1\t3']
     sdk = self._sdk_rows(self._get_table_location(tbl))
     assert len(sdk) == 1 and sdk[0].startswith('id=1|')
 
@@ -77,6 +76,7 @@ class TestPaimonInsertCharBinary(ImpalaTestSuite):
     self.client.execute(
         "INSERT INTO %s VALUES (1, CAST('ab' AS CHAR(4)), CAST('xy' AS BINARY))"
         % tbl)
-    rows = self.client.execute(
-        'SELECT id, length(c), length(b) FROM %s' % tbl).get_data()
-    assert rows == [('1', '2', '2')]
+    assert self.client.execute(
+        'SELECT id, length(c), length(b) FROM %s' % tbl).data == ['1\t2\t2']
+    sdk = self._sdk_rows(self._get_table_location(tbl))
+    assert len(sdk) == 1 and sdk[0].startswith('id=1|')
