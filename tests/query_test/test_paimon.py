@@ -19,6 +19,7 @@ import pytest
 import re
 
 from tests.common.impala_test_suite import ImpalaTestSuite
+from tests.common.parametrize import UniqueDatabase
 from tests.common.skip import SkipIf
 from tests.common.test_dimensions import (
     add_exec_option_dimension,
@@ -61,6 +62,11 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
 
   def test_paimon_insert(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-insert', vector, unique_database)
+
+  @UniqueDatabase.parametrize(sync_ddl=True)
+  def test_paimon_insert_key_dynamic_distributed(self, vector, unique_database):
+    self.run_test_case(
+        'QueryTest/paimon-insert-key-dynamic-distributed', vector, unique_database)
 
   def test_paimon_insert_negative(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-insert-negative', vector, unique_database)

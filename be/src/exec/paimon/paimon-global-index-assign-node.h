@@ -52,6 +52,7 @@ class PaimonGlobalIndexAssignPlanNode : public PlanNode {
   TSlotId assigned_bucket_slot_id_ = TSlotId(-1);
   TSlotId value_kind_slot_id_ = TSlotId(-1);
   std::vector<TSlotId> data_column_slot_ids_;
+  std::vector<std::string> data_column_names_;
   int32_t num_assigners_ = 1;
   std::string jni_tbl_obj_;
   std::vector<ScalarExpr*> data_column_exprs_;
@@ -82,6 +83,7 @@ class PaimonGlobalIndexAssignNode : public ExecNode {
 
   std::vector<ScalarExprEvaluator*> input_expr_evals_;
   std::vector<int> input_field_idxs_;
+  std::vector<int> arrow_data_slot_indices_;
   std::unique_ptr<PaimonRowBatchConverter> input_converter_;
   std::unique_ptr<ArrowToTupleConverter> arrow_converter_;
 

@@ -81,6 +81,7 @@ class PaimonJniTableSink : public DataSink {
   inline static jmethodID paimon_jni_writer_ctor_ = nullptr;
   inline static jmethodID paimon_jni_writer_write_batch_ = nullptr;
   inline static jmethodID paimon_jni_writer_write_batch_buckets_ = nullptr;
+  inline static jmethodID paimon_jni_writer_write_batch_buckets_kinds_ = nullptr;
   inline static jmethodID paimon_jni_writer_prepare_commit_ = nullptr;
   inline static jmethodID paimon_jni_writer_close_ = nullptr;
 

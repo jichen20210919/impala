@@ -479,6 +479,7 @@ void ExecNode::CollectScanNodes(vector<ExecNode*>* nodes) {
   CollectNodes(TPlanNodeType::HBASE_SCAN_NODE, nodes);
   CollectNodes(TPlanNodeType::KUDU_SCAN_NODE, nodes);
   CollectNodes(TPlanNodeType::PAIMON_SCAN_NODE, nodes);
+  CollectNodes(TPlanNodeType::PAIMON_MOR_SCAN_NODE, nodes);
 }
 
 Status ExecNode::ExecDebugActionImpl(TExecNodePhase::type phase, RuntimeState* state) {

@@ -568,7 +568,7 @@ Status HdfsScanNodeBase::Prepare(RuntimeState* state) {
   // reservation calculation in HdfsScanNode.java should guarantee this.
   // Hitting this error indicates a misconfiguration or bug.
   int64_t min_buffer_size = ExecEnv::GetInstance()->disk_io_mgr()->min_buffer_size();
-  if (scan_range_params_->size() > 0
+  if (scan_range_params_ != nullptr && scan_range_params_->size() > 0
       && resource_profile_.min_reservation < min_buffer_size) {
     return Status(TErrorCode::INTERNAL_ERROR,
       Substitute("HDFS scan min reservation $0 must be >= min buffer size $1",
@@ -579,7 +579,7 @@ Status HdfsScanNodeBase::Prepare(RuntimeState* state) {
   iceberg_partition_filtering_pool_.reset(new MemPool(mem_tracker()));
   runtime_profile()->AddInfoString("Table Name", hdfs_table_->fully_qualified_name());
 
-  if (HasRowBatchQueue()) {
+  if (HasRowBatchQueue() && scan_range_params_ != nullptr) {
     // Add per volume stats to the runtime profile for Non MT scan node.
     PerVolumeStats per_volume_stats;
     stringstream str;

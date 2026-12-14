@@ -61,6 +61,27 @@ Status FromArrowStatus(const arrow::Status& st) {
   return Status("Paimon global index assign node: " + st.ToString());
 }
 
+Status BuildArrowDataSlotIndices(const TupleDescriptor* tuple_desc,
+    const std::vector<TSlotId>& data_column_slot_ids, vector<int>* arrow_slot_indices) {
+  arrow_slot_indices->clear();
+  arrow_slot_indices->reserve(data_column_slot_ids.size());
+  for (TSlotId sid : data_column_slot_ids) {
+    const vector<SlotDescriptor*>& slots = tuple_desc->slots();
+    int slot_idx = -1;
+    for (int i = 0; i < static_cast<int>(slots.size()); ++i) {
+      if (slots[i]->id() == SlotId(sid)) {
+        slot_idx = i;
+        break;
+      }
+    }
+    if (slot_idx < 0) {
+      return Status(Substitute("Invalid Paimon data column slot id $0", sid));
+    }
+    arrow_slot_indices->push_back(slot_idx);
+  }
+  return Status::OK();
+}
+
 } // namespace
 
 Status PaimonGlobalIndexAssignPlanNode::Init(
@@ -78,6 +99,9 @@ Status PaimonGlobalIndexAssignPlanNode::Init(
   if (assign_node.__isset.data_column_slot_ids) {
     data_column_slot_ids_ = assign_node.data_column_slot_ids;
   }
+  if (assign_node.__isset.data_column_names) {
+    data_column_names_ = assign_node.data_column_names;
+  }
   if (assign_node.__isset.num_assigners) {
     num_assigners_ = assign_node.num_assigners;
   }
@@ -90,12 +114,19 @@ Status PaimonGlobalIndexAssignPlanNode::Init(
     return Status("Paimon global index assign node missing jni_tbl_obj");
   }
 
-  for (TSlotId sid : data_column_slot_ids_) {
+  if (data_column_names_.size() != data_column_slot_ids_.size()) {
+    return Status(Substitute(
+        "Paimon global index assign node: expected $0 data column names, got $1",
+        data_column_slot_ids_.size(), data_column_names_.size()));
+  }
+  for (int col_idx = 0; col_idx < static_cast<int>(data_column_slot_ids_.size());
+       ++col_idx) {
+    TSlotId sid = data_column_slot_ids_[col_idx];
     const SlotDescriptor* slot = state->desc_tbl().GetSlotDescriptor(SlotId(sid));
     if (slot == nullptr) {
       return Status(Substitute("Invalid data column slot id $0", sid));
     }
-    if (slot->col_path().size() != 1) {
+    if (slot->col_path().size() > 1) {
       return Status(
           Substitute("Paimon assign node supports only top-level columns: slot $0",
               sid));
@@ -106,7 +137,14 @@ Status PaimonGlobalIndexAssignPlanNode::Init(
 
     PaimonRowBatchConverter::Field field;
     field.expr_idx = static_cast<int>(data_column_exprs_.size()) - 1;
-    field.name = slot->parent()->table_desc()->GetColumnDesc(slot).name();
+    if (!data_column_names_[col_idx].empty()) {
+      field.name = data_column_names_[col_idx];
+    } else if (slot->col_path().size() == 1) {
+      field.name = slot->parent()->table_desc()->GetColumnDesc(slot).name();
+    } else {
+      return Status(Substitute(
+          "Paimon assign node missing column name for slot $0 (empty col_path)", sid));
+    }
     field.type = slot->type();
     if (slot->type().IsTimestampType()) {
       // Planner does not pass timestamp precision in slot metadata; use microseconds.
@@ -202,7 +240,10 @@ Status PaimonGlobalIndexAssignNode::Prepare(RuntimeState* state) {
       new PaimonRowBatchConverter(std::move(fields), state->local_time_zone()));
   RETURN_IF_ERROR(input_converter_->Init());
 
-  arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc));
+  RETURN_IF_ERROR(BuildArrowDataSlotIndices(tuple_desc, pnode.data_column_slot_ids_,
+      &arrow_data_slot_indices_));
+  arrow_converter_.reset(
+      new ArrowToTupleConverter(tuple_desc, arrow_data_slot_indices_));
   RETURN_IF_ERROR(arrow_converter_->Init(state));
 
   ingest_timer_ = ADD_TIMER(runtime_profile_, "AssignIngestTime");
@@ -289,6 +330,7 @@ Status PaimonGlobalIndexAssignNode::IngestChildBatch(RowBatch* batch) {
       jkey_buckets);
   env->DeleteLocalRef(jkey_buckets);
   env->DeleteLocalRef(jkinds);
+  // Java import releases the C Data Interface structures.
   RETURN_ERROR_IF_EXC(env);
   return Status::OK();
 }
@@ -309,12 +351,23 @@ Status PaimonGlobalIndexAssignNode::FillOutputBatch(
       DCHECK_EQ(static_cast<int>(pending_buckets_.size()),
           pending_arrow_batch_->num_rows());
 
-      const int row_base = row_batch->num_rows();
-      for (int i = 0; i < to_copy; ++i) row_batch->AddRow();
-      TupleRow* first_row = row_batch->GetRow(row_base);
-      uint8_t* tuple_mem = reinterpret_cast<uint8_t*>(first_row->GetTuple(0));
-      RETURN_IF_ERROR(arrow_converter_->Convert(*pending_arrow_batch_, pending_output_idx_,
-          pending_output_idx_ + to_copy, tuple_mem, expr_results_pool()));
+      int64_t tuple_buffer_size;
+      uint8_t* tuple_buffer;
+      RETURN_IF_ERROR(row_batch->ResizeAndAllocateTupleBuffer(
+          state, &tuple_buffer_size, &tuple_buffer));
+      const TupleDescriptor* out_tuple_desc =
+          row_desc()->tuple_descriptors()[0];
+      const int tuple_size = out_tuple_desc->byte_size();
+      const int row_base = row_batch->AddRows(to_copy);
+      for (int i = 0; i < to_copy; ++i) {
+        TupleRow* out_row = row_batch->GetRow(row_base + i);
+        out_row->SetTuple(0, reinterpret_cast<Tuple*>(
+            tuple_buffer + i * tuple_size));
+      }
+      uint8_t* tuple_mem = tuple_buffer;
+      RETURN_IF_ERROR(arrow_converter_->ConvertSlots(*pending_arrow_batch_,
+          pending_output_idx_, pending_output_idx_ + to_copy, tuple_mem,
+          expr_results_pool(), arrow_data_slot_indices_, /*clear_tuples=*/true));
 
       const auto& kind_array =
           static_cast<const arrow::Int8Array&>(*pending_value_kind_column_);
@@ -324,6 +377,10 @@ Status PaimonGlobalIndexAssignNode::FillOutputBatch(
         Tuple* tuple = out_row->GetTuple(0);
         RawValue::Write(&kind, tuple, value_kind_slot_, nullptr);
         tuple->SetNotNull(value_kind_slot_->null_indicator_offset());
+
+        const int8_t record_kind = RECORD_KIND_ROW;
+        RawValue::Write(&record_kind, tuple, record_kind_slot_, nullptr);
+        tuple->SetNotNull(record_kind_slot_->null_indicator_offset());
 
         const int32_t bucket = pending_buckets_[pending_output_idx_ + i];
         Tuple* bucket_tuple = out_row->GetTuple(0);
@@ -366,6 +423,9 @@ Status PaimonGlobalIndexAssignNode::FillOutputBatch(
       env->GetIntArrayRegion(jbuckets, 0, drained, reinterpret_cast<jint*>(buckets.data()));
       env->DeleteLocalRef(jaddrs);
       env->DeleteLocalRef(jbuckets);
+      if (addr_buf[0] == 0 || addr_buf[1] == 0) {
+        return Status("Paimon assigner drain returned null Arrow export addresses");
+      }
 
       auto import_result = arrow::ImportRecordBatch(
           reinterpret_cast<struct ArrowArray*>(addr_buf[1]),
@@ -415,9 +475,6 @@ Status PaimonGlobalIndexAssignNode::GetNext(
         RETURN_IF_ERROR(
             child(0)->GetNext(state, child_row_batch_.get(), &child_eos_));
         RETURN_IF_ERROR(IngestChildBatch(child_row_batch_.get()));
-        if (child_row_batch_->num_rows() > 0) {
-          child_row_batch_->TransferResourceOwnership(row_batch);
-        }
       }
       if (child_eos_) {
         {
@@ -474,6 +531,7 @@ void PaimonGlobalIndexAssignNode::Close(RuntimeState* state) {
   child_row_batch_.reset();
   pending_arrow_batch_.reset();
   child(0)->Close(state);
+  ScalarExprEvaluator::Close(input_expr_evals_, state);
   ExecNode::Close(state);
 }
 

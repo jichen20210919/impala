@@ -66,6 +66,7 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
   private final int batchSize_;
   // buffer allocator.
   private final BufferAllocator allocator_;
+  private final boolean ownsAllocator_;
   // rowid for current batch.
   private int rowId_;
   // Row that could not fit in the current batch due to Arrow overflow. Survives
@@ -74,12 +75,19 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
 
   public PaimonArrowFormatWriter(
       RowType rowType, int writeBatchSize, boolean caseSensitive) {
-    this(rowType, writeBatchSize, caseSensitive, new RootAllocator());
+    this(rowType, writeBatchSize, caseSensitive, new RootAllocator(),
+        FIELD_WRITER_FACTORY, false, true);
   }
 
   public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
       boolean caseSensitive, BufferAllocator allocator) {
     this(rowType, writeBatchSize, caseSensitive, allocator, FIELD_WRITER_FACTORY);
+  }
+
+  public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
+      boolean caseSensitive, boolean writeRowKind) {
+    this(rowType, writeBatchSize, caseSensitive, new RootAllocator(),
+        FIELD_WRITER_FACTORY, writeRowKind, true);
   }
 
   public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
@@ -101,7 +109,16 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
   public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
       boolean caseSensitive, BufferAllocator allocator,
       ArrowFieldWriterFactoryVisitor fieldWriterFactory, boolean writeRowKind) {
+    this(rowType, writeBatchSize, caseSensitive, allocator, fieldWriterFactory,
+        writeRowKind, false);
+  }
+
+  public PaimonArrowFormatWriter(RowType rowType, int writeBatchSize,
+      boolean caseSensitive, BufferAllocator allocator,
+      ArrowFieldWriterFactoryVisitor fieldWriterFactory, boolean writeRowKind,
+      boolean ownsAllocator) {
     this.allocator_ = allocator;
+    this.ownsAllocator_ = ownsAllocator;
 
     RowType schemaType = rowType;
     if (writeRowKind) {
@@ -199,7 +216,7 @@ public class PaimonArrowFormatWriter implements AutoCloseable {
   public void close() {
     pendingRow_ = null;
     vectorSchemaRoot_.close();
-    allocator_.close();
+    if (ownsAllocator_) allocator_.close();
   }
 
   public VectorSchemaRoot getVectorSchemaRoot() { return vectorSchemaRoot_; }

@@ -109,7 +109,7 @@ public class PaimonIndexBootstrapScanNode extends PlanNode {
 
   private static List<Integer> buildDataColumnSlotIds(
       FePaimonTable feTable, TupleDescriptor tupleDesc) {
-    return PaimonCrossPartitionInsertPlanner.buildPaimonRowDataColumnSlotIds(
+    return PaimonCrossPartitionInsertPlanner.buildBootstrapScanDataColumnSlotIds(
         org.apache.impala.catalog.paimon.PaimonWriteUtil.getFileStoreTable(feTable),
         tupleDesc);
   }

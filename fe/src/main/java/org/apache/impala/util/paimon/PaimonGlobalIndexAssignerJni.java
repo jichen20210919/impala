@@ -24,12 +24,14 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.JniUtil;
 import org.apache.paimon.arrow.reader.ArrowBatchReader;
 import org.apache.paimon.arrow.vector.ArrowCStruct;
 import org.apache.paimon.crosspartition.GlobalIndexAssigner;
 import org.apache.paimon.crosspartition.IndexBootstrap;
+import org.apache.paimon.data.BinaryRow;
 import org.apache.paimon.data.GenericRow;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.disk.IOManager;
@@ -37,6 +39,7 @@ import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.RowType;
+import org.apache.paimon.utils.CloseableIterator;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -81,6 +84,8 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
   private final int batchSize_;
   private final Deque<EmittedRow> emitQueue_ = new ArrayDeque<>();
   private boolean ingestFinished_;
+  // True after a batch was exported and BE has since called drain again (imported it).
+  private boolean priorExportImportedByBe_;
 
   public PaimonGlobalIndexAssignerJni(byte[] jniTblObj, int batchSize) {
     batchSize_ = batchSize;
@@ -133,20 +138,23 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
     if (ingestFinished_) {
       throw new IllegalStateException("Paimon assigner ingest already finished");
     }
-    try (ArrowSchema schema = ArrowSchema.wrap(schemaAddr);
+    try (BufferAllocator ingestBatchAllocator = allocator_.newChildAllocator(
+             "assigner-ingest-batch", 0, Long.MAX_VALUE);
+         ArrowSchema schema = ArrowSchema.wrap(schemaAddr);
          ArrowArray array = ArrowArray.wrap(arrayAddr);
-         VectorSchemaRoot root =
-             Data.importVectorSchemaRoot(allocator_, array, schema, null)) {
+         VectorSchemaRoot root = Data.importVectorSchemaRoot(
+             ingestBatchAllocator, array, schema, null)) {
       int rowIdx = 0;
       for (InternalRow row : inputReader_.readBatch(root)) {
         if (recordKinds == null || rowIdx >= recordKinds.length) {
           throw new ImpalaRuntimeException("Missing record kind for assigner batch row");
         }
-        byte kind = recordKinds[rowIdx++];
+        int rowIndex = rowIdx++;
+        byte kind = recordKinds[rowIndex];
         if (kind == RECORD_KIND_KEY_PART) {
           int bucket = 0;
-          if (keyPartBuckets != null && rowIdx < keyPartBuckets.length) {
-            bucket = keyPartBuckets[rowIdx];
+          if (keyPartBuckets != null && rowIndex < keyPartBuckets.length) {
+            bucket = keyPartBuckets[rowIndex];
           }
           assigner_.bootstrapKey(toBootstrapKeyRow(row, bucket));
         } else if (kind == RECORD_KIND_ROW) {
@@ -161,7 +169,14 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
 
   public void finishIngest() throws Exception {
     if (ingestFinished_) return;
-    assigner_.endBoostrap(true);
+    // Match SINGLE-mode {@link PaimonKeyDynamicWriter#finishAssigner()}: drain bootstrap
+    // leftovers through processInput so the assigner callback emits changelog rows.
+    try (CloseableIterator<BinaryRow> bootstrapEmit =
+        assigner_.endBoostrapWithoutEmit(true)) {
+      while (bootstrapEmit.hasNext()) {
+        assigner_.processInput(bootstrapEmit.next());
+      }
+    }
     ingestFinished_ = true;
   }
 
@@ -175,6 +190,8 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
       throw new IllegalStateException("finishIngest() required before drainOutputBatch");
     }
     if (maxRows <= 0) return 0;
+    if (!outputWriter_.empty()) outputWriter_.reset();
+    if (priorExportImportedByBe_) outputWriter_.release();
     if (outputWriter_.empty() && emitQueue_.isEmpty() && !outputWriter_.hasPending()) {
       return 0;
     }
@@ -204,7 +221,8 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
     ArrowCStruct cStruct = outputWriter_.flush();
     addresses[0] = cStruct.schemaAddress();
     addresses[1] = cStruct.arrayAddress();
-    addresses[2] = allocator_.getAllocatedMemory();
+    addresses[2] = outputWriter_.getAllocator().getAllocatedMemory();
+    priorExportImportedByBe_ = true;
     return batchBuckets.size();
   }
 
@@ -217,7 +235,7 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
       }
       String name = bootstrapType_.getFields().get(i).name();
       int inputIdx = table_.rowType().getFieldIndex(name);
-      if (inputIdx >= 0) {
+      if (inputIdx >= 0 && !inputRow.isNullAt(inputIdx)) {
         out.setField(i, fieldGetters_[inputIdx].getFieldOrNull(inputRow));
       }
     }
@@ -228,7 +246,9 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
     GenericRow out = new GenericRow(fieldGetters_.length);
     out.setRowKind(row.getRowKind());
     for (int i = 0; i < fieldGetters_.length; i++) {
-      out.setField(i, fieldGetters_[i].getFieldOrNull(row));
+      if (!row.isNullAt(i)) {
+        out.setField(i, fieldGetters_[i].getFieldOrNull(row));
+      }
     }
     return out;
   }
@@ -245,7 +265,13 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
     } catch (Exception e) {
       LOG.warn("Failed to close Paimon assigner IOManager", e);
     }
-    outputWriter_.close();
-    allocator_.close();
+    if (!outputWriter_.empty()) outputWriter_.reset();
+    if (priorExportImportedByBe_) outputWriter_.release();
+    PaimonUtil.closeQuitely(outputWriter_);
+    if (allocator_.getAllocatedMemory() > 0) {
+      LOG.warn("Paimon assigner ingest allocator leaked {} bytes at close: {}",
+          allocator_.getAllocatedMemory(), allocator_.toVerboseString());
+    }
+    PaimonUtil.closeQuitely(allocator_);
   }
 }

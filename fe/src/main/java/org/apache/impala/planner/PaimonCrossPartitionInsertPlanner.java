@@ -20,6 +20,7 @@ package org.apache.impala.planner;
 import com.google.common.base.Preconditions;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -39,7 +40,15 @@ import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TQueryOptions;
+import org.apache.impala.catalog.paimon.PaimonImpalaTypeUtils;
+import org.apache.paimon.crosspartition.IndexBootstrap;
 import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.RowType;
+
+import com.google.common.base.Predicates;
+import com.google.common.collect.Iterables;
+import com.google.common.collect.Lists;
 
 /**
  * Spark-aligned union of {@code IndexBootstrap} KEY_PART rows with INSERT input rows
@@ -71,7 +80,8 @@ public final class PaimonCrossPartitionInsertPlanner {
    * Replaces the fragment root with UNION ALL(input ROW branch, index bootstrap KEY_PART).
    */
   public static void wrapBootstrapUnionIfNeeded(PlannerContext ctx, Analyzer analyzer,
-      PlanFragment fragment, InsertStmt insertStmt) throws ImpalaException {
+      PlanFragment fragment, InsertStmt insertStmt, List<PlanFragment> allFragments)
+      throws ImpalaException {
     if (!needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return;
 
     FePaimonTable feTable =
@@ -86,13 +96,19 @@ public final class PaimonCrossPartitionInsertPlanner {
     if (unionTuple.hasMemLayout()) unionTuple.resetHasMemoryLayout();
     addCrossPartitionMetadataSlots(analyzer, unionTuple);
     unionTuple.computeMemLayout();
+    List<Expr> rowMetadataSuffix = buildRowBranchMetadataSuffix(analyzer, unionTuple);
+    int unionNumSlots = unionTuple.getSlots().size();
+    padConstUnionExprListsForTuple(analyzer, allFragments, unionTupleId, unionNumSlots,
+        rowMetadataSuffix);
+    padConstUnionExprListsOnSubtree(
+        inputRoot, unionTupleId, unionNumSlots, rowMetadataSuffix, analyzer);
 
-    TupleDescriptor bootstrapTuple = createBootstrapTuple(analyzer, insertStmt);
+    TupleDescriptor bootstrapTuple = createBootstrapTuple(analyzer, paimonTable);
     TupleId bootstrapTupleId = bootstrapTuple.getId();
 
-    List<Expr> rowBranchExprs = buildRowBranchExprs(insertStmt, analyzer);
+    List<Expr> rowBranchExprs = buildRowBranchExprs(insertStmt, analyzer, unionTuple);
     List<Expr> keyPartExprs = buildKeyPartBranchExprs(
-        analyzer, bootstrapTuple, insertStmt, paimonTable);
+        analyzer, bootstrapTuple, unionTuple, insertStmt, paimonTable);
 
     SlotDescriptor bootstrapBucketSlot =
         findCrossPartitionAssignedBucketSlot(bootstrapTuple);
@@ -112,6 +128,7 @@ public final class PaimonCrossPartitionInsertPlanner {
     unionNode.addChild(inputRoot, rowBranchExprs);
     unionNode.addChild(bootstrapNode, keyPartExprs);
     unionNode.init(analyzer);
+    unionNode.setDisableCodegen(true);
     fragment.setPlanRoot(unionNode);
   }
 
@@ -149,6 +166,48 @@ public final class PaimonCrossPartitionInsertPlanner {
   /**
    * Adds Spark shuffle stage 2 ({@code hash(partition, assigned bucket)}) after assigner.
    */
+  /**
+   * Re-pads constant UNION operands after DML exchanges so VALUES rows match the final
+   * insert tuple (with cross-partition metadata slots).
+   */
+  public static void finalizeCrossPartitionConstUnions(Analyzer analyzer,
+      List<PlanFragment> fragments, PlanFragment rootFragment, InsertStmt insertStmt)
+      throws ImpalaException {
+    if (!needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return;
+    PlanNode root = rootFragment.getPlanRoot();
+    Preconditions.checkState(root.getTupleIds().size() == 1);
+    TupleDescriptor sinkRowTuple =
+        analyzer.getDescTbl().getTupleDesc(root.getTupleIds().get(0));
+    int sinkNumSlots = sinkRowTuple.getSlots().size();
+    List<Expr> sinkSuffix = buildRowBranchMetadataSuffix(analyzer, sinkRowTuple);
+
+    List<UnionNode> unions = new ArrayList<>();
+    for (PlanFragment fragment : fragments) {
+      fragment.collectPlanNodes(Predicates.instanceOf(UnionNode.class), unions);
+    }
+    for (UnionNode union : unions) {
+      if (union.getConstExprLists().isEmpty()) continue;
+      TupleDescriptor tuple =
+          analyzer.getDescTbl().getTupleDesc(union.getTupleIds().get(0));
+      if (PaimonGlobalIndexAssignNode.findCrossPartitionRecordKindSlot(tuple) == null) {
+        if (tuple.getSlots().size() + 3 != sinkNumSlots) continue;
+        if (tuple.hasMemLayout()) tuple.resetHasMemoryLayout();
+        addCrossPartitionMetadataSlots(analyzer, tuple);
+        tuple.computeMemLayout();
+      }
+      if (tuple.hasMemLayout()) tuple.resetHasMemoryLayout();
+      alignConstUnionDataSlotsToInsert(insertStmt, tuple);
+      tuple.computeMemLayout();
+      List<Expr> suffix = buildRowBranchMetadataSuffix(analyzer, tuple);
+      padMatchingConstUnions(Lists.newArrayList(union), union.getTupleIds().get(0),
+          tuple.getSlots().size(), suffix, analyzer);
+    }
+    padConstUnionExprListsForTuple(analyzer, fragments, root.getTupleIds().get(0),
+        sinkNumSlots, sinkSuffix);
+    padConstUnionExprListsOnSubtree(root, root.getTupleIds().get(0), sinkNumSlots,
+        sinkSuffix, analyzer);
+  }
+
   public static PlanFragment wrapPartitionBucketExchangeIfNeeded(PlannerContext ctx,
       DistributedPlanner distributedPlanner, Analyzer analyzer, PlanFragment fragment,
       InsertStmt insertStmt, List<PlanFragment> fragments) throws ImpalaException {
@@ -163,18 +222,16 @@ public final class PaimonCrossPartitionInsertPlanner {
   }
 
   private static TupleDescriptor createBootstrapTuple(
-      Analyzer analyzer, InsertStmt insertStmt) {
+      Analyzer analyzer, FileStoreTable paimonTable) {
     TupleDescriptor tupleDesc =
         analyzer.getDescTbl().createTupleDescriptor("paimon_cp_bootstrap");
     tupleDesc.setIsMaterialized(true);
-    List<org.apache.impala.catalog.Column> hiveColumns =
-        insertStmt.getTargetTable().getColumnsInHiveOrder();
-    List<Expr> resultExprs = insertStmt.getResultExprs();
-    Preconditions.checkState(hiveColumns.size() == resultExprs.size());
-    for (int i = 0; i < resultExprs.size(); ++i) {
+    RowType bootstrapType = IndexBootstrap.bootstrapType(paimonTable.schema());
+    for (DataField field : bootstrapType.getFields()) {
+      if (IndexBootstrap.BUCKET_FIELD.equals(field.name())) continue;
       SlotDescriptor slot = analyzer.addSlotDescriptor(tupleDesc);
-      slot.setType(resultExprs.get(i).getType());
-      slot.setLabel(hiveColumns.get(i).getName());
+      slot.setType(PaimonImpalaTypeUtils.toImpalaType(field.type()));
+      slot.setLabel(field.name());
       slot.setIsMaterialized(true);
     }
     addCrossPartitionMetadataSlots(analyzer, tupleDesc);
@@ -246,6 +303,35 @@ public final class PaimonCrossPartitionInsertPlanner {
     return slotIds;
   }
 
+  /**
+   * Maps {@link IndexBootstrap} row fields (except {@code _BUCKET}) to bootstrap tuple
+   * slots for {@link PaimonIndexBootstrapScanNode}.
+   */
+  public static List<Integer> buildBootstrapScanDataColumnSlotIds(
+      FileStoreTable paimonTable, TupleDescriptor tupleDesc) {
+    RowType bootstrapType = IndexBootstrap.bootstrapType(paimonTable.schema());
+    List<Integer> slotIds = new ArrayList<>();
+    for (DataField field : bootstrapType.getFields()) {
+      if (IndexBootstrap.BUCKET_FIELD.equals(field.name())) continue;
+      SlotDescriptor match = findDataSlotByName(tupleDesc, field.name());
+      Preconditions.checkNotNull(match, "missing bootstrap scan slot for %s",
+          field.name());
+      slotIds.add(match.getId().asInt());
+    }
+    return slotIds;
+  }
+
+  private static SlotDescriptor findDataSlotByName(
+      TupleDescriptor tupleDesc, String fieldName) {
+    for (SlotDescriptor slot : tupleDesc.getSlots()) {
+      if (isCrossPartitionMetadataSlot(slot)) continue;
+      if (slot.getLabel() != null && slot.getLabel().equalsIgnoreCase(fieldName)) {
+        return slot;
+      }
+    }
+    return null;
+  }
+
   private static boolean isCrossPartitionMetadataSlot(SlotDescriptor slot) {
     String label = slot.getLabel();
     return RECORD_KIND_SLOT_LABEL.equals(label)
@@ -253,15 +339,91 @@ public final class PaimonCrossPartitionInsertPlanner {
         || VALUE_KIND_SLOT_LABEL.equals(label);
   }
 
-  private static List<Expr> buildRowBranchExprs(InsertStmt insertStmt, Analyzer analyzer)
-      throws ImpalaException {
+  private static List<Expr> buildRowBranchMetadataSuffix(Analyzer analyzer,
+      TupleDescriptor rowTuple) throws ImpalaException {
+    SlotDescriptor recordKindSlot = PaimonGlobalIndexAssignNode
+        .findCrossPartitionRecordKindSlot(rowTuple);
+    Preconditions.checkNotNull(recordKindSlot);
+    SlotDescriptor bucketSlot = findCrossPartitionAssignedBucketSlot(rowTuple);
+    SlotDescriptor valueKindSlot = findCrossPartitionValueKindSlot(rowTuple);
+    Preconditions.checkNotNull(bucketSlot);
+    Preconditions.checkNotNull(valueKindSlot);
     List<Expr> result = new ArrayList<>();
-    for (Expr expr : insertStmt.getResultExprs()) {
-      result.add(expr.clone());
+    result.add(recordKindLiteral(analyzer, RECORD_KIND_ROW, recordKindSlot.getType()));
+    result.add(NullLiteral.create(bucketSlot.getType()));
+    result.add(NullLiteral.create(valueKindSlot.getType()));
+    return result;
+  }
+
+  /**
+   * VALUES unions materialize into tuples whose data slots may still reflect literal
+   * types; align them with {@link InsertStmt#getResultExprs()} before coercion.
+   */
+  private static void alignConstUnionDataSlotsToInsert(InsertStmt insertStmt,
+      TupleDescriptor tuple) {
+    List<Expr> resultExprs = insertStmt.getResultExprs();
+    List<SlotDescriptor> slots = tuple.getSlots();
+    for (int i = 0; i < resultExprs.size() && i < slots.size(); ++i) {
+      if (isCrossPartitionMetadataSlot(slots.get(i))) break;
+      slots.get(i).setType(resultExprs.get(i).getType());
     }
-    result.add(recordKindLiteral(analyzer, RECORD_KIND_ROW));
-    result.add(NullLiteral.create(Type.INT));
-    result.add(NullLiteral.create(Type.TINYINT));
+  }
+
+  private static void padConstUnionExprListsForTuple(Analyzer analyzer,
+      List<PlanFragment> fragments, TupleId tupleId, int expectedNumSlots,
+      List<Expr> suffix) throws ImpalaException {
+    List<UnionNode> unions = new ArrayList<>();
+    for (PlanFragment fragment : fragments) {
+      fragment.collectPlanNodes(Predicates.instanceOf(UnionNode.class), unions);
+    }
+    padMatchingConstUnions(unions, tupleId, expectedNumSlots, suffix, analyzer);
+  }
+
+  private static void padConstUnionExprListsOnSubtree(PlanNode root, TupleId tupleId,
+      int expectedNumSlots, List<Expr> suffix, Analyzer analyzer) throws ImpalaException {
+    List<UnionNode> unions = new ArrayList<>();
+    collectUnionNodesInSubtree(root, unions, new BitSet());
+    padMatchingConstUnions(unions, tupleId, expectedNumSlots, suffix, analyzer);
+  }
+
+  /**
+   * Padded constant-operand unions can disagree with codegen slot types after metadata
+   * slots are appended; use the interpreted union path for those nodes.
+   */
+  private static void padMatchingConstUnions(List<UnionNode> unions, TupleId tupleId,
+      int expectedNumSlots, List<Expr> suffix, Analyzer analyzer) throws ImpalaException {
+    for (UnionNode union : unions) {
+      if (!Iterables.contains(union.getTupleIds(), tupleId)) continue;
+      union.padConstExprLists(expectedNumSlots, suffix);
+      if (analyzer != null) {
+        union.alignConstExprsToSlotTypes(analyzer);
+        union.refreshMaterializedConstExprLists(analyzer);
+      }
+      union.setDisableCodegen(true);
+    }
+  }
+
+  private static void collectUnionNodesInSubtree(PlanNode root, List<UnionNode> unions,
+      BitSet visited) {
+    if (root == null) return;
+    if (visited.get(root.getId().asInt())) return;
+    visited.set(root.getId().asInt());
+    if (root instanceof UnionNode) unions.add((UnionNode) root);
+    for (PlanNode child : root.getChildren()) {
+      collectUnionNodesInSubtree(child, unions, visited);
+    }
+  }
+
+  private static List<Expr> buildRowBranchExprs(InsertStmt insertStmt, Analyzer analyzer,
+      TupleDescriptor rowTuple) throws ImpalaException {
+    List<Expr> result = new ArrayList<>();
+    List<SlotDescriptor> rowSlots = rowTuple.getSlots();
+    List<Expr> resultExprs = insertStmt.getResultExprs();
+    Preconditions.checkState(rowSlots.size() >= resultExprs.size() + 3);
+    for (int i = 0; i < resultExprs.size(); ++i) {
+      result.add(resultExprs.get(i).clone());
+    }
+    result.addAll(buildRowBranchMetadataSuffix(analyzer, rowTuple));
     return result;
   }
 
@@ -270,8 +432,8 @@ public final class PaimonCrossPartitionInsertPlanner {
    * partition columns come from the bootstrap scan; other positions are null.
    */
   private static List<Expr> buildKeyPartBranchExprs(Analyzer analyzer,
-      TupleDescriptor bootstrapTuple, InsertStmt insertStmt, FileStoreTable paimonTable)
-      throws ImpalaException {
+      TupleDescriptor bootstrapTuple, TupleDescriptor unionTuple, InsertStmt insertStmt,
+      FileStoreTable paimonTable) throws ImpalaException {
     Set<String> keyCols = new HashSet<>();
     for (String pk : paimonTable.schema().trimmedPrimaryKeys()) {
       keyCols.add(pk.toLowerCase());
@@ -281,41 +443,59 @@ public final class PaimonCrossPartitionInsertPlanner {
     }
 
     List<Expr> resultExprs = insertStmt.getResultExprs();
-    List<SlotDescriptor> bootstrapSlots = bootstrapTuple.getSlots();
-    Preconditions.checkState(bootstrapSlots.size() >= resultExprs.size());
+    List<org.apache.impala.catalog.Column> hiveColumns =
+        insertStmt.getTargetTable().getColumnsInHiveOrder();
+    Preconditions.checkState(hiveColumns.size() == resultExprs.size());
+    List<SlotDescriptor> unionDataSlots = listDataSlots(unionTuple);
+    Preconditions.checkState(unionDataSlots.size() >= resultExprs.size());
     List<Expr> result = new ArrayList<>();
     for (int i = 0; i < resultExprs.size(); ++i) {
       Expr resultExpr = resultExprs.get(i);
-      if (isKeyPartColumn(resultExpr, keyCols)) {
-        SlotRef slotRef = new SlotRef(bootstrapSlots.get(i));
+      String colName = hiveColumns.get(i).getName();
+      if (isKeyPartColumn(resultExpr, keyCols, colName)) {
+        SlotDescriptor bootSlot = findDataSlotByName(bootstrapTuple, colName);
+        Preconditions.checkNotNull(bootSlot, "bootstrap tuple missing %s", colName);
+        SlotRef slotRef = new SlotRef(bootSlot);
         slotRef.analyze(analyzer);
         result.add(slotRef);
       } else {
-        result.add(NullLiteral.create(resultExpr.getType()));
+        result.add(NullLiteral.create(unionDataSlots.get(i).getType()));
       }
     }
-    result.add(recordKindLiteral(analyzer, RECORD_KIND_KEY_PART));
+    SlotDescriptor recordKindSlot = PaimonGlobalIndexAssignNode
+        .findCrossPartitionRecordKindSlot(bootstrapTuple);
+    Preconditions.checkNotNull(recordKindSlot);
+    result.add(recordKindLiteral(analyzer, RECORD_KIND_KEY_PART,
+        recordKindSlot.getType()));
     SlotDescriptor bucketSlot = findCrossPartitionAssignedBucketSlot(bootstrapTuple);
     SlotRef bucketRef = new SlotRef(bucketSlot);
     bucketRef.analyze(analyzer);
     result.add(bucketRef);
-    result.add(NullLiteral.create(Type.TINYINT));
+    SlotDescriptor valueKindSlot = findCrossPartitionValueKindSlot(bootstrapTuple);
+    Preconditions.checkNotNull(valueKindSlot);
+    result.add(NullLiteral.create(valueKindSlot.getType()));
     return result;
   }
 
-  private static Expr recordKindLiteral(Analyzer analyzer, byte kind)
+  private static Expr recordKindLiteral(Analyzer analyzer, byte kind, Type type)
       throws ImpalaException {
-    Expr literal = new NumericLiteral(Byte.toString(kind), Type.TINYINT);
+    Expr literal = new NumericLiteral(Byte.toString(kind), type);
     literal.analyze(analyzer);
     return literal;
   }
 
-  private static boolean isKeyPartColumn(Expr resultExpr, Set<String> keyCols) {
-    if (!(resultExpr instanceof SlotRef)) return false;
-    SlotDescriptor desc = ((SlotRef) resultExpr).getDesc();
-    if (desc == null) return false;
-    String name = desc.getColumn() != null ? desc.getColumn().getName() : desc.getLabel();
-    if (name == null) return false;
-    return keyCols.contains(name.toLowerCase());
+  private static List<SlotDescriptor> listDataSlots(TupleDescriptor tupleDesc) {
+    List<SlotDescriptor> dataSlots = new ArrayList<>();
+    for (SlotDescriptor slot : tupleDesc.getSlots()) {
+      if (isCrossPartitionMetadataSlot(slot)) continue;
+      dataSlots.add(slot);
+    }
+    return dataSlots;
+  }
+
+  private static boolean isKeyPartColumn(
+      Expr resultExpr, Set<String> keyCols, String columnName) {
+    if (columnName == null) return false;
+    return keyCols.contains(columnName.toLowerCase());
   }
 }

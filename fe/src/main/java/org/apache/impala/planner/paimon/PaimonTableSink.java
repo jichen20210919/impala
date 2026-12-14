@@ -165,12 +165,22 @@ public class PaimonTableSink extends TableSink {
   private int getOutputExprIdx(DataField field) {
     Column col = targetTable_.getColumn(field.name().toLowerCase());
     Preconditions.checkNotNull(col, "Paimon field %s not found", field.name());
-    int numClusteringCols = targetTable_.getNumClusteringCols();
-    int numNonClusteringCols = targetTable_.getNonClusteringColumns().size();
-    if (col.getPosition() < numClusteringCols) {
-      return numNonClusteringCols + col.getPosition();
+    int numNonClustering = targetTable_.getNonClusteringColumns().size();
+    if (!targetTable_.isClusteringColumn(col)) {
+      List<Column> nonClustering = targetTable_.getNonClusteringColumns();
+      for (int i = 0; i < nonClustering.size(); ++i) {
+        if (nonClustering.get(i).getName().equalsIgnoreCase(col.getName())) return i;
+      }
+    } else {
+      List<Column> clustering = targetTable_.getClusteringColumns();
+      for (int i = 0; i < clustering.size(); ++i) {
+        if (clustering.get(i).getName().equalsIgnoreCase(col.getName())) {
+          return numNonClustering + i;
+        }
+      }
     }
-    return col.getPosition() - numClusteringCols;
+    throw new IllegalStateException(String.format(
+        "No sink output expr for Paimon field %s", field.name()));
   }
 
   @Override

@@ -50,6 +50,7 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
   private final SlotId assignedBucketSlotId_;
   private final SlotId valueKindSlotId_;
   private final List<Integer> dataColumnSlotIds_;
+  private final List<String> dataColumnNames_;
   private final byte[] jniTblObj_;
 
   public PaimonGlobalIndexAssignNode(PlanNodeId id, PlanNode child, FePaimonTable table,
@@ -62,6 +63,7 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
     assignedBucketSlotId_ = Preconditions.checkNotNull(assignedBucketSlotId);
     valueKindSlotId_ = Preconditions.checkNotNull(valueKindSlotId);
     dataColumnSlotIds_ = buildDataColumnSlotIds(table, tupleDesc);
+    dataColumnNames_ = buildDataColumnNames(table);
     addChild(child);
     Table apiTable = table.getPaimonApiTable();
     Preconditions.checkState(apiTable instanceof FileStoreTable);
@@ -110,6 +112,7 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
     assignNode.setAssigned_bucket_slot_id(assignedBucketSlotId_.asInt());
     assignNode.setValue_kind_slot_id(valueKindSlotId_.asInt());
     assignNode.setData_column_slot_ids(dataColumnSlotIds_);
+    assignNode.setData_column_names(dataColumnNames_);
     assignNode.setNum_assigners(Math.max(1, numInstances_));
     msg.setPaimon_global_index_assign_node(assignNode);
   }
@@ -136,6 +139,16 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
     return PaimonCrossPartitionInsertPlanner.buildPaimonRowDataColumnSlotIds(
         org.apache.impala.catalog.paimon.PaimonWriteUtil.getFileStoreTable(feTable),
         tupleDesc);
+  }
+
+  private static List<String> buildDataColumnNames(FePaimonTable feTable) {
+    FileStoreTable fileStoreTable =
+        org.apache.impala.catalog.paimon.PaimonWriteUtil.getFileStoreTable(feTable);
+    List<String> names = new ArrayList<>();
+    for (DataField field : fileStoreTable.rowType().getFields()) {
+      names.add(field.name());
+    }
+    return names;
   }
 
   private static boolean isCrossPartitionMetadataSlot(SlotDescriptor slot) {

@@ -557,6 +557,8 @@ struct TPaimonGlobalIndexAssignNode {
   5: optional i32 num_assigners
   // TINYINT Paimon RowKind for DISTRIBUTED sink (_VALUE_KIND); filled by assign output.
   6: optional Types.TSlotId value_kind_slot_id
+  // Paimon rowType field names parallel to data_column_slot_ids.
+  7: optional list<string> data_column_names
 }
 
 // Per-column aggregator for merge-engine=aggregation. Names are lowercase.

@@ -51,6 +51,9 @@ FILE_FORMAT_TO_STORED_AS_MAP = {
   'kudu': "KUDU",
   'iceberg': "ICEBERG",
   'json': "JSONFILE",
+  'paimon': "PAIMON",
+  'paimon_orc': "PAIMON",
+  'paimon_avro': "PAIMON",
 }
 
 
@@ -59,7 +62,8 @@ FILE_FORMAT_TO_STORED_AS_MAP = {
 # to use when running the query.
 class TableFormatInfo(object):
   KNOWN_FILE_FORMATS = ['text', 'seq', 'rc', 'parquet', 'orc', 'avro', 'hbase',
-                        'kudu', 'iceberg', 'json']
+                        'kudu', 'iceberg', 'json', 'paimon', 'paimon_orc',
+                        'paimon_avro']
   KNOWN_COMPRESSION_CODECS = ['none', 'snap', 'gzip', 'bzip', 'def', 'zstd', 'lz4']
   KNOWN_COMPRESSION_TYPES = ['none', 'block', 'record']
   DEFAULT_COMPRESSIONS_IN_TESTS = {

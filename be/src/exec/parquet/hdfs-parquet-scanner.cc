@@ -728,11 +728,14 @@ Status HdfsParquetScanner::EvaluateOverlapForRowGroup(
   if (!state_->query_options().parquet_read_statistics) return Status::OK();
 
   const TupleDescriptor* stats_tuple_desc = scan_node_->stats_tuple_desc();
-  if (GetOverlapPredicateDescs().size() > 0 && !stats_tuple_desc) {
-    stringstream err;
-    err << "stats_tuple_desc is null.";
-    DCHECK(false) << err.str();
-    return Status(err.str());
+  if (!stats_tuple_desc) {
+    if (GetOverlapPredicateDescs().size() > 0) {
+      stringstream err;
+      err << "stats_tuple_desc is null.";
+      DCHECK(false) << err.str();
+      return Status(err.str());
+    }
+    return Status::OK();
   }
 
   DCHECK(min_max_tuple_ != nullptr);

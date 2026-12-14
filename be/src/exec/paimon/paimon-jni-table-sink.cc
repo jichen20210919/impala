@@ -73,6 +73,8 @@ Status PaimonJniTableSink::InitJNI() {
       &paimon_jni_writer_write_batch_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_writer_cl_, "WriteBatch", "(JJ[I)V",
       &paimon_jni_writer_write_batch_buckets_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_writer_cl_, "WriteBatch",
+      "(JJ[I[B)V", &paimon_jni_writer_write_batch_buckets_kinds_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, paimon_jni_writer_cl_, "PrepareCommit",
       "()[B", &paimon_jni_writer_prepare_commit_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(
@@ -165,7 +167,11 @@ Status PaimonJniTableSink::WriteRows(const vector<TupleRow*>& rows) {
     RETURN_IF_ERROR(converter_->Convert(output_expr_evals_, rows, all_field_idxs_,
         arrow::default_memory_pool(), &data));
   }
-  if (value_kind_output_expr_idx_ >= 0) {
+  const bool distributed_cross_partition =
+      paimon_sink_.__isset.cross_partition_insert_mode
+      && paimon_sink_.cross_partition_insert_mode
+          == TPaimonCrossPartitionInsertMode::DISTRIBUTED;
+  if (value_kind_output_expr_idx_ >= 0 && !distributed_cross_partition) {
     arrow::Int8Builder kind_builder(arrow::default_memory_pool());
     arrow::Status st = kind_builder.Reserve(rows.size());
     if (!st.ok()) return FromArrowStatus(st);
@@ -217,9 +223,30 @@ Status PaimonJniTableSink::WriteRows(const vector<TupleRow*>& rows) {
       }
       env->SetIntArrayRegion(j_buckets, 0, num_rows, buckets.data());
       RETURN_ERROR_IF_EXC(env);
-      env->CallVoidMethod(j_jni_writer_, paimon_jni_writer_write_batch_buckets_,
-          reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array),
-          j_buckets);
+      if (distributed_cross_partition && value_kind_output_expr_idx_ >= 0) {
+        jbyteArray j_kinds = env->NewByteArray(num_rows);
+        RETURN_ERROR_IF_EXC(env);
+        vector<jbyte> kinds(num_rows);
+        for (int i = 0; i < num_rows; ++i) {
+          void* val =
+              output_expr_evals_[value_kind_output_expr_idx_]->GetValue(rows[i]);
+          if (val == nullptr) {
+            return Status(
+                "NULL Paimon value kind for DISTRIBUTED KEY_DYNAMIC insert row");
+          }
+          kinds[i] = static_cast<jbyte>(*reinterpret_cast<int8_t*>(val));
+        }
+        env->SetByteArrayRegion(j_kinds, 0, num_rows, kinds.data());
+        RETURN_ERROR_IF_EXC(env);
+        env->CallVoidMethod(j_jni_writer_, paimon_jni_writer_write_batch_buckets_kinds_,
+            reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array),
+            j_buckets, j_kinds);
+        env->DeleteLocalRef(j_kinds);
+      } else {
+        env->CallVoidMethod(j_jni_writer_, paimon_jni_writer_write_batch_buckets_,
+            reinterpret_cast<jlong>(&c_schema), reinterpret_cast<jlong>(&c_array),
+            j_buckets);
+      }
       env->DeleteLocalRef(j_buckets);
     } else {
       env->CallVoidMethod(j_jni_writer_, paimon_jni_writer_write_batch_,

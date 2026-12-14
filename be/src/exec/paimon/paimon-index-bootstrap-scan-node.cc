@@ -42,6 +42,27 @@ Status FromArrowStatus(const arrow::Status& st) {
   return Status("Paimon index bootstrap scan: " + st.ToString());
 }
 
+Status BuildArrowDataSlotIndices(const TupleDescriptor* tuple_desc,
+    const std::vector<TSlotId>& data_column_slot_ids, vector<int>* arrow_slot_indices) {
+  arrow_slot_indices->clear();
+  arrow_slot_indices->reserve(data_column_slot_ids.size());
+  for (TSlotId sid : data_column_slot_ids) {
+    const vector<SlotDescriptor*>& slots = tuple_desc->slots();
+    int slot_idx = -1;
+    for (int i = 0; i < static_cast<int>(slots.size()); ++i) {
+      if (slots[i]->id() == SlotId(sid)) {
+        slot_idx = i;
+        break;
+      }
+    }
+    if (slot_idx < 0) {
+      return Status(Substitute("Invalid Paimon data column slot id $0", sid));
+    }
+    arrow_slot_indices->push_back(slot_idx);
+  }
+  return Status::OK();
+}
+
 } // namespace
 
 Status PaimonIndexBootstrapScanPlanNode::Init(
@@ -109,7 +130,13 @@ Status PaimonIndexBootstrapScanNode::Prepare(RuntimeState* state) {
     return Status("Paimon index bootstrap scan missing assigned-bucket slot");
   }
 
-  arrow_converter_.reset(new ArrowToTupleConverter(tuple_desc));
+  RETURN_IF_ERROR(BuildArrowDataSlotIndices(tuple_desc, pnode.data_column_slot_ids_,
+      &arrow_data_slot_indices_));
+  if (arrow_data_slot_indices_.empty()) {
+    return Status("Paimon index bootstrap scan missing data column slot ids");
+  }
+  arrow_converter_.reset(
+      new ArrowToTupleConverter(tuple_desc, arrow_data_slot_indices_));
   RETURN_IF_ERROR(arrow_converter_->Init(state));
 
   scan_timer_ = ADD_TIMER(runtime_profile_, "BootstrapScanTime");
@@ -155,12 +182,23 @@ Status PaimonIndexBootstrapScanNode::FillBatch(
     if (pending_arrow_batch_ != nullptr) {
       const int pending_rows = pending_arrow_batch_->num_rows() - pending_row_idx_;
       const int to_copy = std::min(capacity - *added, pending_rows);
-      const int row_base = row_batch->num_rows();
-      for (int i = 0; i < to_copy; ++i) row_batch->AddRow();
-      TupleRow* first_row = row_batch->GetRow(row_base);
-      uint8_t* tuple_mem = reinterpret_cast<uint8_t*>(first_row->GetTuple(0));
-      RETURN_IF_ERROR(arrow_converter_->Convert(*pending_arrow_batch_, pending_row_idx_,
-          pending_row_idx_ + to_copy, tuple_mem, expr_results_pool()));
+      int64_t tuple_buffer_size;
+      uint8_t* tuple_buffer;
+      RETURN_IF_ERROR(row_batch->ResizeAndAllocateTupleBuffer(
+          state, &tuple_buffer_size, &tuple_buffer));
+      const TupleDescriptor* out_tuple_desc =
+          row_desc()->tuple_descriptors()[0];
+      const int tuple_size = out_tuple_desc->byte_size();
+      const int row_base = row_batch->AddRows(to_copy);
+      for (int i = 0; i < to_copy; ++i) {
+        TupleRow* out_row = row_batch->GetRow(row_base + i);
+        out_row->SetTuple(0, reinterpret_cast<Tuple*>(
+            tuple_buffer + i * tuple_size));
+      }
+      uint8_t* tuple_mem = tuple_buffer;
+      RETURN_IF_ERROR(arrow_converter_->ConvertSlots(*pending_arrow_batch_,
+          pending_row_idx_, pending_row_idx_ + to_copy, tuple_mem, expr_results_pool(),
+          arrow_data_slot_indices_, /*clear_tuples=*/true));
 
       for (int i = 0; i < to_copy; ++i) {
         TupleRow* out_row = row_batch->GetRow(row_base + i);

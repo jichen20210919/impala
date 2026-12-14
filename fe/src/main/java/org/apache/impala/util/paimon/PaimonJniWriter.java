@@ -32,6 +32,7 @@ import org.apache.impala.thrift.TPaimonTableSink;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.arrow.reader.ArrowBatchReader;
 import org.apache.paimon.data.BinaryRow;
+import org.apache.paimon.data.GenericRow;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.disk.IOManager;
 import org.apache.paimon.index.BucketAssigner;
@@ -41,6 +42,7 @@ import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.types.DataField;
+import org.apache.paimon.types.RowKind;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.table.sink.BatchTableWrite;
 import org.apache.paimon.table.sink.BatchWriteBuilder;
@@ -78,6 +80,7 @@ public class PaimonJniWriter implements AutoCloseable {
   private final PaimonKeyDynamicWriter keyDynamicWriter_;
   // DISTRIBUTED cross-partition: parallel sinks use write(row, assignedBucket).
   private final boolean distributedKeyDynamicCrossPartition_;
+  private final InternalRow.FieldGetter[] rowFieldGetters_;
   private final CommitMessageSerializer serializer_ = new CommitMessageSerializer();
   private long totalRows_ = 0;
 
@@ -98,7 +101,9 @@ public class PaimonJniWriter implements AutoCloseable {
     FileStoreTable writeTable =
         ((FileStoreTable) table).copy(sink.getWrite_options());
     allocator_ = new RootAllocator(Long.MAX_VALUE);
-    if (distributedKeyDynamicCrossPartition_ && sink.isSetValue_kind_output_expr_idx()) {
+    // DISTRIBUTED cross-partition passes assigned buckets out-of-band; row kinds are not
+    // prefixed as an Arrow _VALUE_KIND column (that misaligns PK projections in TableWrite).
+    if (!distributedKeyDynamicCrossPartition_ && sink.isSetValue_kind_output_expr_idx()) {
       List<DataField> readFields = new ArrayList<>();
       readFields.add(SpecialFields.VALUE_KIND);
       readFields.addAll(writeTable.rowType().getFields());
@@ -119,6 +124,7 @@ public class PaimonJniWriter implements AutoCloseable {
           /*numAssigners=*/1, /*assignId=*/0, options.dynamicBucketTargetRowNum(),
           options.dynamicBucketMaxBuckets());
       keyDynamicWriter_ = null;
+      rowFieldGetters_ = null;
     } else if (writeTable.bucketMode() == BucketMode.KEY_DYNAMIC) {
       partitionKeyExtractor_ = null;
       bucketAssigner_ = null;
@@ -132,7 +138,14 @@ public class PaimonJniWriter implements AutoCloseable {
               "DISTRIBUTED KEY_DYNAMIC sink missing value_kind_output_expr_idx");
         }
         keyDynamicWriter_ = null;
+        RowType rowType = writeTable.rowType();
+        rowFieldGetters_ = new InternalRow.FieldGetter[rowType.getFieldCount()];
+        for (int i = 0; i < rowFieldGetters_.length; i++) {
+          rowFieldGetters_[i] = InternalRow.createFieldGetter(
+              rowType.getFields().get(i).type(), i);
+        }
       } else {
+        rowFieldGetters_ = null;
         try {
           keyDynamicWriter_ =
               new PaimonKeyDynamicWriter(writeTable, tableWrite_, ioManager_);
@@ -144,6 +157,7 @@ public class PaimonJniWriter implements AutoCloseable {
       partitionKeyExtractor_ = null;
       bucketAssigner_ = null;
       keyDynamicWriter_ = null;
+      rowFieldGetters_ = null;
     }
     LOG.info("Opened Paimon JNI writer for {} (bucketMode={})", writeTable.name(),
         writeTable.bucketMode());
@@ -161,6 +175,15 @@ public class PaimonJniWriter implements AutoCloseable {
    * @param buckets parallel to Arrow batch rows; required for DISTRIBUTED KEY_DYNAMIC.
    */
   public void WriteBatch(long schemaAddr, long arrayAddr, int[] buckets) throws Exception {
+    WriteBatch(schemaAddr, arrayAddr, buckets, null);
+  }
+
+  /**
+   * @param valueKinds Paimon {@link RowKind} bytes ({@code toByteValue()}), parallel to
+   *     rows; required for DISTRIBUTED KEY_DYNAMIC cross-partition writes.
+   */
+  public void WriteBatch(long schemaAddr, long arrayAddr, int[] buckets, byte[] valueKinds)
+      throws Exception {
     try (ArrowSchema schema = ArrowSchema.wrap(schemaAddr);
          ArrowArray array = ArrowArray.wrap(arrayAddr);
          VectorSchemaRoot root =
@@ -178,7 +201,12 @@ public class PaimonJniWriter implements AutoCloseable {
             throw new ImpalaRuntimeException(
                 "DISTRIBUTED KEY_DYNAMIC WriteBatch requires per-row buckets");
           }
-          tableWrite_.write(row, buckets[rowIdx]);
+          if (valueKinds == null || rowIdx >= valueKinds.length) {
+            throw new ImpalaRuntimeException(
+                "DISTRIBUTED KEY_DYNAMIC WriteBatch requires per-row value kinds");
+          }
+          byte kindByte = valueKinds[rowIdx];
+          tableWrite_.write(rowWithKind(row, kindByte), buckets[rowIdx]);
         } else {
           tableWrite_.write(row);
         }
@@ -186,6 +214,16 @@ public class PaimonJniWriter implements AutoCloseable {
         ++totalRows_;
       }
     }
+  }
+
+  private InternalRow rowWithKind(InternalRow row, byte valueKindByte) {
+    GenericRow out = new GenericRow(rowFieldGetters_.length);
+    out.setRowKind(RowKind.fromByteValue(valueKindByte));
+    for (int i = 0; i < rowFieldGetters_.length; i++) {
+      if (row.isNullAt(i)) continue;
+      out.setField(i, rowFieldGetters_[i].getFieldOrNull(row));
+    }
+    return out;
   }
 
   /**

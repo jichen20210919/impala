@@ -20,6 +20,7 @@
 #include "exec/hdfs-scan-node-base.h"
 #include "exec/scanner-context.h"
 #include "exec/text-converter.inline.h"
+#include "runtime/date-value.h"
 #include "runtime/descriptors.h"
 #include "runtime/tuple.h"
 #include "util/flat_buffer.h"
@@ -28,6 +29,36 @@
 #include "common/names.h"
 
 namespace impala {
+
+namespace {
+
+/// Paimon partition folder names use {@code InternalRowPartitionComputer} string forms
+/// (e.g. DATE as epoch-day integers), not Hive-style ISO date text.
+bool WritePaimonPartitionSlot(TextConverter* text_converter,
+    const SlotDescriptor* slot_desc, Tuple* tuple, const char* data, int len,
+    bool copy_string, MemPool* mem_pool) {
+  if (text_converter->WriteSlot(slot_desc, tuple, data, len, copy_string,
+          /* need_escape */ false, mem_pool)) {
+    return true;
+  }
+  if (slot_desc->type().type == TYPE_DATE) {
+    StringParser::ParseResult parse_result;
+    int32_t days =
+        StringParser::StringToInt<int32_t>(data, len, &parse_result);
+    if (parse_result == StringParser::PARSE_SUCCESS) {
+      DateValue date_value(days);
+      if (date_value.IsValid()) {
+        void* slot = tuple->GetSlot(slot_desc->tuple_offset());
+        *reinterpret_cast<DateValue*>(slot) = date_value;
+        tuple->SetNotNull(slot_desc->null_indicator_offset());
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+} // namespace
 
 void FileMetadataUtils::SetFile(RuntimeState* state, const HdfsFileDesc* file_desc) {
   DCHECK(state != nullptr);
@@ -284,8 +315,8 @@ void FileMetadataUtils::AddPaimonPartitionColumns(MemPool* mem_pool,
       const char* data =
           reinterpret_cast<const char*>(part_val->value()->data());
       int len = static_cast<int>(part_val->value()->size());
-      if (!text_converter.WriteSlot(slot_desc, *template_tuple, data, len,
-              /* copy_string */ true, /* need_escape */ false, mem_pool)) {
+      if (!WritePaimonPartitionSlot(&text_converter, slot_desc, *template_tuple, data,
+              len, /* copy_string */ true, mem_pool)) {
         ErrorMsg error_msg(TErrorCode::GENERAL,
             Substitute("Could not parse Paimon partition value for column '$0' "
                        "in file '$1'",

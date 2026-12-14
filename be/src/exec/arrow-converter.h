@@ -79,6 +79,10 @@ public:
 class ArrowToTupleConverter {
 public:
   explicit ArrowToTupleConverter(const TupleDescriptor* tuple_desc);
+  /// Maps Arrow columns {@code 0..arrow_slot_indices.size()-1} onto the listed tuple
+  /// slot ordinals. Other slots are not read from the batch (callers materialize them).
+  ArrowToTupleConverter(const TupleDescriptor* tuple_desc,
+      const std::vector<int>& arrow_slot_indices);
   ~ArrowToTupleConverter();
 
   /// When true, long top-level string slots Assign into Arrow buffers instead of

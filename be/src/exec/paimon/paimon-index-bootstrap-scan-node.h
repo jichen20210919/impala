@@ -62,6 +62,7 @@ class PaimonIndexBootstrapScanNode : public ExecNode {
   Status FillBatch(RuntimeState* state, RowBatch* row_batch, int* added);
 
   const SlotDescriptor* assigned_bucket_slot_ = nullptr;
+  std::vector<int> arrow_data_slot_indices_;
   std::unique_ptr<ArrowToTupleConverter> arrow_converter_;
 
   bool scan_eos_ = false;

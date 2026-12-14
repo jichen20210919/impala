@@ -978,6 +978,22 @@ ArrowToTupleConverter::ArrowToTupleConverter(const TupleDescriptor* tuple_desc) 
   }
 }
 
+ArrowToTupleConverter::ArrowToTupleConverter(const TupleDescriptor* tuple_desc,
+    const vector<int>& arrow_slot_indices)
+    : tuple_desc_(tuple_desc) {
+  DCHECK(tuple_desc != nullptr);
+  DCHECK(!arrow_slot_indices.empty());
+  const int num_slots = static_cast<int>(tuple_desc_->slots().size());
+  slot_columns_.assign(num_slots, -1);
+  num_columns_ = static_cast<int>(arrow_slot_indices.size());
+  for (int col = 0; col < num_columns_; ++col) {
+    const int slot_idx = arrow_slot_indices[col];
+    DCHECK_GE(slot_idx, 0);
+    DCHECK_LT(slot_idx, num_slots);
+    slot_columns_[slot_idx] = col;
+  }
+}
+
 ArrowToTupleConverter::~ArrowToTupleConverter() = default;
 
 Status ArrowToTupleConverter::Init(RuntimeState* state) {
