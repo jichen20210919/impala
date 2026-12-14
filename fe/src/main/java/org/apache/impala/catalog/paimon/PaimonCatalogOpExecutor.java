@@ -256,6 +256,10 @@ public class PaimonCatalogOpExecutor {
     }
     if (overwritePartition == null && messages.isEmpty()) return 0;
 
+    if (param.isIs_overwrite()) {
+      PaimonCommitMessageUtil.validateOverwriteCommitMessages(messages);
+    }
+
     TableCommitImpl commit = commitTable.newCommit(param.getCommit_user());
     try {
       commit.withOverwrite(overwritePartition);

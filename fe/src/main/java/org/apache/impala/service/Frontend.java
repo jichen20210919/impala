@@ -162,6 +162,7 @@ import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
 import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.UnsupportedFeatureException;
@@ -230,6 +231,7 @@ import org.apache.impala.thrift.TIcebergDmlFinalizeRequest;
 import org.apache.impala.thrift.TIcebergOperation;
 import org.apache.impala.thrift.TPaimonDmlFinalizeParams;
 import org.apache.impala.thrift.TPaimonOperation;
+import org.apache.impala.thrift.TPaimonTableSink;
 import org.apache.impala.thrift.TIcebergOptimizationMode;
 import org.apache.impala.thrift.TIcebergOptimizeParams;
 import org.apache.impala.thrift.TImpalaQueryOptions;
@@ -3624,7 +3626,16 @@ public class Frontend {
             continue;
           }
           if (!fragment.output_sink.table_sink.isSetPaimon_table_sink()) continue;
-          fragment.output_sink.table_sink.paimon_table_sink.setCommit_user(commitUser);
+          TPaimonTableSink paimonSink =
+              fragment.output_sink.table_sink.paimon_table_sink;
+          paimonSink.setCommit_user(commitUser);
+          if (insertStmt.isOverwrite()) {
+            PaimonOverwriteSpec.fromFinalizeParams(true,
+                paimonParams.isSetStatic_overwrite_partition()
+                    ? paimonParams.getStatic_overwrite_partition()
+                    : null)
+                .applyToTableSink(paimonSink);
+          }
         }
       }
     }

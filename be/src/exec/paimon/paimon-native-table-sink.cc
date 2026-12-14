@@ -260,6 +260,9 @@ Status PaimonNativeTableSink::Open(RuntimeState* state) {
   if (!paimon_sink_.write_options.empty()) {
     builder.SetOptions(paimon_sink_.write_options);
   }
+  if (paimon_sink_.__isset.is_overwrite && paimon_sink_.is_overwrite) {
+    builder.WithIgnorePreviousFiles(true);
+  }
   TmpFileMgr* tmp_mgr = ExecEnv::GetInstance()->tmp_file_mgr();
   if (tmp_mgr != nullptr && tmp_mgr->NumActiveTmpDevices() > 0) {
     vector<TmpFileMgr::DeviceId> devices = tmp_mgr->ActiveTmpDevices();

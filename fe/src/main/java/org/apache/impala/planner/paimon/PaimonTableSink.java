@@ -30,6 +30,7 @@ import org.apache.impala.planner.PaimonCrossPartitionInsertPlanner;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.planner.PlanNode;
 import org.apache.impala.planner.ResourceProfile;
@@ -270,7 +271,12 @@ public class PaimonTableSink extends TableSink {
     if (writeType_ == null) resolveWriteRouting(null);
     TPaimonTableSink paimonSink = new TPaimonTableSink();
     paimonSink.setTable_location(paimonTable_.location().toString());
-    paimonSink.setWrite_options(PaimonWriteUtil.getWriteOptions(paimonTable_));
+    if (overwrite_) {
+      paimonSink.setIs_overwrite(true);
+    }
+    PaimonOverwriteSpec overwriteSpec = PaimonOverwriteSpec.fromTableSink(paimonSink);
+    paimonSink.setWrite_options(
+        PaimonWriteUtil.getWriteOptions(paimonTable_, overwriteSpec));
     List<String> fieldNames = new ArrayList<>();
     List<Integer> fieldToOutputExpr = new ArrayList<>();
     List<Integer> timestampPrecisions = new ArrayList<>();

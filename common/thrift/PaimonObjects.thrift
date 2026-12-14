@@ -307,6 +307,10 @@ struct TPaimonTableSink {
   17: optional i32 assigned_bucket_output_expr_idx
   // Output expr for __paimon_value_kind (Arrow _VALUE_KIND) on DISTRIBUTED writes.
   18: optional i32 value_kind_output_expr_idx
+  // INSERT OVERWRITE writer initialization (aligned with catalogd finalize scope).
+  19: optional bool is_overwrite
+  20: optional bool dynamic_partition_overwrite
+  21: optional map<string, string> writer_static_overwrite_partition
 }
 
 enum TPaimonOperation {

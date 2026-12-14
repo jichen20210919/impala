@@ -172,7 +172,7 @@ Final-state-only asserts after all writers finish.
 | full-compaction changelog emission on INSERT | Writable with `write-only=false`, but Impala commits stay APPEND without changelog manifests | Dedicated compact/procedure path or writer compact trigger |
 | Stale docs claim “Impala doesn't write changelog files” | Disproved for `changelog-producer=lookup` by `PI-CHANGELOG-LOOKUP*` | Update `docs/topics/impala_paimon.xml` incremental section |
 | first-row merge engine visibility | CREATE+INSERT under NATIVE/JNI with DV=false yields 0 readable rows | Diagnose first-row commit/read path; then PINAT-MERGE-FIRST-ROW |
-| NATIVE DV OVERWRITE after existing rows | File deletion conflicts on commit after a prior INSERT | Fix native/DV overwrite conflict handling; then strengthen PINAT-DV-OW |
+| NATIVE DV OVERWRITE after existing rows | SUPPORTED | `PINAT-DV-OW-AFTER-ROWS-WHOLE` + writer ignore-previous-files / overwrite builder | Single overwrite snapshot; no writer compact/deletion overlap |
 | TIME / exotic format NATIVE rejects via DDL | Impala CREATE rejects TIME and non-parquet/orc formats before router | Keep `PaimonWriteRouterTest` unit coverage |
 | Experimental WM13/WM14 AUTO cells | Explicitly gated out of AUTO (WR7) | Keep REJECT/JNI until experimental policy flips |
 | Full WR2 native catalogd committer | Impala keeps Java `TableCommitImpl` + versioned CommitMessage wire | Optional future if Java deserialize proves brittle |

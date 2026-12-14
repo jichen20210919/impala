@@ -24,6 +24,7 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.JniUtil;
@@ -49,13 +50,16 @@ import org.apache.paimon.table.sink.BatchWriteBuilder;
 import org.apache.paimon.table.sink.CommitMessage;
 import org.apache.paimon.table.sink.CommitMessageSerializer;
 import org.apache.paimon.table.sink.RowPartitionKeyExtractor;
+import org.apache.paimon.table.sink.TableWriteImpl;
 import org.apache.thrift.protocol.TBinaryProtocol;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -113,7 +117,29 @@ public class PaimonJniWriter implements AutoCloseable {
     }
     // Lookup/compaction spill may need a temp directory even for write-only tables.
     ioManager_ = IOManager.create(System.getProperty("java.io.tmpdir"));
-    tableWrite_ = writeTable.newBatchWriteBuilder().newWrite().withIOManager(ioManager_);
+    PaimonOverwriteSpec overwriteSpec = PaimonOverwriteSpec.fromTableSink(sink);
+    BatchWriteBuilder writeBuilder = writeTable.newBatchWriteBuilder();
+    if (overwriteSpec.isOverwrite()) {
+      Map<String, String> staticPartition = overwriteSpec.getStaticPartition();
+      switch (overwriteSpec.getScope()) {
+        case WHOLE_TABLE:
+          writeBuilder = writeBuilder.withOverwrite();
+          break;
+        case STATIC_PARTITION:
+          writeBuilder = writeBuilder.withOverwrite(staticPartition);
+          break;
+        case DYNAMIC_PARTITION:
+          writeBuilder = writeBuilder.withOverwrite(Collections.emptyMap());
+          break;
+        default:
+          break;
+      }
+    }
+    BatchTableWrite tableWrite = writeBuilder.newWrite().withIOManager(ioManager_);
+    if (overwriteSpec.isOverwrite() && tableWrite instanceof TableWriteImpl) {
+      tableWrite = ((TableWriteImpl<?>) tableWrite).withIgnorePreviousFiles(true);
+    }
+    tableWrite_ = tableWrite;
     if (writeTable.bucketMode() == BucketMode.HASH_DYNAMIC) {
       // Dynamic-bucket tables require an explicit bucket; Impala runs a single assigner.
       CoreOptions options = writeTable.coreOptions();

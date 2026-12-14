@@ -288,8 +288,22 @@ public class PaimonWriteUtil {
    * Returns the options passed to the writers.
    */
   public static Map<String, String> getWriteOptions(FileStoreTable table) {
+    return getWriteOptions(table, PaimonOverwriteSpec.insert());
+  }
+
+  public static Map<String, String> getWriteOptions(FileStoreTable table,
+      PaimonOverwriteSpec overwriteSpec) {
     Map<String, String> options = new HashMap<>(table.options());
-    options.put(CoreOptions.WRITE_ONLY.key(), Boolean.toString(useWriteOnly(table)));
+    if (overwriteSpec.isOverwrite()) {
+      options.put(CoreOptions.WRITE_ONLY.key(), "true");
+      if (overwriteSpec.getScope() == PaimonOverwriteSpec.Scope.DYNAMIC_PARTITION) {
+        options.put(CoreOptions.DYNAMIC_PARTITION_OVERWRITE.key(), "true");
+      } else {
+        options.put(CoreOptions.DYNAMIC_PARTITION_OVERWRITE.key(), "false");
+      }
+    } else {
+      options.put(CoreOptions.WRITE_ONLY.key(), Boolean.toString(useWriteOnly(table)));
+    }
     return options;
   }
 }

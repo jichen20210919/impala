@@ -238,8 +238,7 @@ INT, STRING
 ====
 ---- QUERY
 # TEST-ID: PINAT-DV-OW
-# OVERWRITE into an empty DV table (overwrite-after-rows currently hits native
-# commit file-deletion conflicts; covered as a gap in coverage.md).
+# OVERWRITE into an empty DV table.
 CREATE TABLE pinat_dv_ow (
   id INT,
   name STRING,
@@ -251,6 +250,24 @@ INSERT OVERWRITE pinat_dv_ow VALUES (7, 'z');
 SELECT * FROM pinat_dv_ow;
 ---- RESULTS
 7,'z'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-DV-OW-AFTER-ROWS-WHOLE
+CREATE TABLE pinat_dv_ow_after (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO pinat_dv_ow_after VALUES (1, 'a'), (2, 'b');
+INSERT OVERWRITE pinat_dv_ow_after VALUES (3, 'c'), (4, 'd');
+SELECT * FROM pinat_dv_ow_after ORDER BY id;
+---- RESULTS
+3,'c'
+4,'d'
 ---- TYPES
 INT, STRING
 ====
