@@ -316,6 +316,16 @@ SELECT id, name, dt FROM pk_part_tbl ORDER BY id;
 INT, STRING, STRING
 ====
 ---- QUERY
+# TEST-ID: PI-PK-PART-OW-STATIC
+INSERT OVERWRITE pk_part_tbl PARTITION (dt='2024-01-01') VALUES (1, 'aa');
+SELECT id, name, dt FROM pk_part_tbl ORDER BY id;
+---- RESULTS
+1,'aa','2024-01-01'
+2,'b','2024-01-02'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
 # TEST-ID: PI-PK-UPSERT-MULTI-STMT
 INSERT INTO pk_tbl VALUES (1, 'a', 1.10), (2, 'b', 2.20), (3, 'c', 3.30);
 INSERT INTO pk_tbl VALUES (2, 'bb', 22.20), (4, 'd', 4.40);

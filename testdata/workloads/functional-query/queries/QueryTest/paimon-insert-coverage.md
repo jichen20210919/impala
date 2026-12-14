@@ -73,7 +73,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PI-SETUP-PK / PI-PK-* / PI-OW-PK-WHOLE | PK upsert across statements / VALUES / SELECT; whole-table OW |
 | PI-KEY-DYNAMIC-* | Cross-partition PK (`KEY_DYNAMIC`) with `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; partition move deduplicate |
 | PISDK-KEY-DYNAMIC | Impala INSERT + Paimon 2.1.0 SDK read after partition move (`test_paimon_insert_sdk`) |
-| PI-PK-PART-CREATE / PI-PK-PART-INSERT-SMOKE | CREATE with PK including partition col; static-partition INSERT |
+| PI-PK-PART-CREATE / PI-PK-PART-INSERT-SMOKE / PI-PK-PART-OW-STATIC | Impala-created partitioned PK: CREATE, INSERT, static OW |
 | PIP-HASH-FIXED (preloaded `paimon_pk_mor`) | Plan coverage for HASH_FIXED partitioned PK writes |
 | PIP-OW-PK-PART-STATIC | Planner INSERT OVERWRITE=true on partitioned PK MOR |
 | PI-OW-PK-PART-* / PINAT-OW-PK-PART-* | Partitioned PK static/dynamic/empty OW on cloned `paimon_pk_mor` (`test_paimon_insert_pk_mor_overwrite.py`) |
@@ -305,7 +305,7 @@ Final-state-only asserts after all writers finish.
 | Manifest / file-count / snapshot-id assertions | Brittle across writer versions | Prefer logical SELECT + SDK row checks |
 | TIMESTAMP_LTZ write path | **Closed (plan 10):** JNI + forced NATIVE INSERT e2e via shared converter | `test_paimon_insert_timestamp_ltz`; scans still `type:timestamp-ltz` |
 | Native COUNT(*) empty-projection scan crash | `PaimonScannerBase::CollectProjection` SIGSEGV with empty projection; INSERT tests use `count(id)` instead | Fix CollectProjection / count-star path separately |
-| Impala-managed HASH_FIXED partitioned PK CREATE + across-partition upsert | CREATE rejects `PRIMARY KEY(..., part)` when `part` is only in `PARTITIONED BY` | External/preloaded fixtures or CREATE EXTERNAL after SDK schema write |
+| Impala-managed HASH_FIXED partitioned PK CREATE | **Closed (plan 11):** `PRIMARY KEY(..., part)` resolves `PARTITIONED BY` cols | `PI-PK-PART-CREATE` / `PI-PK-PART-INSERT-SMOKE`; cross-partition upsert remains separate gates |
 | CHAR + BINARY projection mem estimate | **Closed (plan 09):** planner caps max-length BINARY in `PaimonScanNode` | `PI-TYPE-CHAR-BINARY` |
 | BINARY SELECT processing cost | **Closed (plan 09):** same caps fix negative mem/CPC cost | `PI-TYPE-BINARY` + `test_paimon_insert_char_binary` |
 | Cross-engine INSERT regression | Intentionally untouched | Existing non-Paimon INSERT suites remain the guard |
