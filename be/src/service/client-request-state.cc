@@ -1822,6 +1822,8 @@ Status ClientRequestState::UpdateCatalog() {
         cat_paimon_op.__set_commit_message_version(
             dml_exec_state->GetPaimonCommitMessageVersion());
         cat_paimon_op.__set_commit_messages(dml_exec_state->GetPaimonCommitMessages());
+        cat_paimon_op.__set_query_id(PrintId(query_id()));
+        cat_paimon_op.__set_commit_identifier(std::numeric_limits<int64_t>::max());
         // Paimon has no HMS partitions to create.
         catalog_update.updated_partitions.clear();
       }

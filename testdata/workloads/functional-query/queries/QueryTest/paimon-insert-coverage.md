@@ -168,7 +168,7 @@ Final-state-only asserts after all writers finish.
 
 | Gap | Why not covered here | Suggested follow-up |
 |---|---|---|
-| Impala automatic commit-conflict retry | PIC harness retries commit/FNFE races; production path has no retry loop | Optional catalogd/commit retry policy |
+| Impala automatic commit-conflict retry | SUPPORTED (partial) | Catalogd bounded IO retry in `PaimonCatalogOpExecutor`; Paimon core handles manifest CAS | PIC-* still tolerates some harness races |
 | full-compaction changelog emission on INSERT | Writable with `write-only=false`, but Impala commits stay APPEND without changelog manifests | Dedicated compact/procedure path or writer compact trigger |
 | Stale docs claim “Impala doesn't write changelog files” | Disproved for `changelog-producer=lookup` by `PI-CHANGELOG-LOOKUP*` | Update `docs/topics/impala_paimon.xml` incremental section |
 | first-row merge engine visibility | CREATE+INSERT under NATIVE/JNI with DV=false yields 0 readable rows | Diagnose first-row commit/read path; then PINAT-MERGE-FIRST-ROW |

@@ -238,6 +238,48 @@ public class PaimonCatalogOpExecutor {
   public static int commitInsert(FileStoreTable table, TPaimonOperationParam param,
       @Nullable String debugAction, EventSequence catalogTimeline)
       throws ImpalaRuntimeException {
+    int attempt = 0;
+    while (true) {
+      attempt++;
+      try {
+        return commitInsertOnce(table, param, debugAction, catalogTimeline, attempt);
+      } catch (ImpalaRuntimeException ex) {
+        if (attempt >= PaimonCommitRetryPolicy.MAX_OUTER_ATTEMPTS
+            || !PaimonCommitRetryPolicy.isRetryable(ex)) {
+          throw ex;
+        }
+        LOG.warn("Transient Paimon commit failure for table {} (attempt {}/{}): {}",
+            table.name(), attempt, PaimonCommitRetryPolicy.MAX_OUTER_ATTEMPTS,
+            ex.getMessage());
+        try {
+          PaimonCommitRetryPolicy.sleepBeforeRetry(attempt);
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          throw new ImpalaRuntimeException("Paimon commit retry interrupted", ie);
+        }
+      }
+    }
+  }
+
+  private static int commitInsertOnce(FileStoreTable table, TPaimonOperationParam param,
+      @Nullable String debugAction, EventSequence catalogTimeline, int attempt)
+      throws ImpalaRuntimeException {
+    String digest = param.isSetCommit_messages_digest()
+        ? param.getCommit_messages_digest()
+        : PaimonCommitMessageUtil.digestCommitMessages(param);
+    if (param.isSetCommit_messages_digest()
+        && !param.getCommit_messages_digest().equals(digest)) {
+      throw new ImpalaRuntimeException(
+          "Paimon commit message digest mismatch on catalogd retry");
+    }
+    if (param.isSetQuery_id()) {
+      LOG.info(
+          "Paimon catalog commit table={} overwrite={} queryId={} attempt={} messages={}"
+              + " digest={}",
+          table.name(), param.isIs_overwrite(), param.getQuery_id(), attempt,
+          param.getCommit_messagesSize(),
+          param.isSetCommit_messages_digest() ? param.getCommit_messages_digest() : digest);
+    }
     List<CommitMessage> messages = deserializeCommitMessages(param);
     catalogTimeline.markEvent(
         "Deserialized " + messages.size() + " Paimon commit messages");
@@ -267,7 +309,10 @@ public class PaimonCatalogOpExecutor {
         DebugUtils.executeDebugAction(debugAction, DebugUtils.PAIMON_COMMIT);
       }
       Map<Long, List<CommitMessage>> committables = new HashMap<>();
-      committables.put(BatchWriteBuilder.COMMIT_IDENTIFIER, messages);
+      long commitId = param.isSetCommit_identifier()
+          ? param.getCommit_identifier()
+          : BatchWriteBuilder.COMMIT_IDENTIFIER;
+      committables.put(commitId, messages);
       int numCommitted = commit.filterAndCommit(committables);
       catalogTimeline.markEvent("Committed Paimon " +
           (param.isIs_overwrite() ? "INSERT OVERWRITE" : "INSERT"));

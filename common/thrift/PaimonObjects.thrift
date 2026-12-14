@@ -339,4 +339,10 @@ struct TPaimonOperationParam {
   5: required i32 commit_message_version
   // Commit messages produced by the JNI writer's CommitMessageSerializer.
   6: required list<binary> commit_messages
+  // Coordinator query id for commit diagnostics and idempotency correlation.
+  7: optional string query_id
+  // Stable Paimon batch commit identifier (BatchWriteBuilder.COMMIT_IDENTIFIER).
+  8: optional i64 commit_identifier
+  // Hex digest of serialized commit_messages for duplicate-retry validation.
+  9: optional string commit_messages_digest
 }

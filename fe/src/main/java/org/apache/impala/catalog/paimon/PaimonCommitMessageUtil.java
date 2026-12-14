@@ -23,11 +23,24 @@ import org.apache.paimon.io.DataIncrement;
 import org.apache.paimon.table.sink.CommitMessage;
 import org.apache.paimon.table.sink.CommitMessageImpl;
 
+import com.google.common.hash.Hashing;
+
+import org.apache.impala.thrift.TPaimonOperationParam;
+
 import java.util.List;
 
 /** Validates Paimon writer commit messages before catalog finalization. */
 public final class PaimonCommitMessageUtil {
   private PaimonCommitMessageUtil() {}
+
+  public static String digestCommitMessages(TPaimonOperationParam param) {
+    if (param.getCommit_messagesSize() == 0) return "";
+    com.google.common.hash.Hasher hasher = Hashing.sha256().newHasher();
+    for (byte[] bytes : param.getCommit_messages()) {
+      hasher.putBytes(bytes);
+    }
+    return hasher.hash().toString();
+  }
 
   public static void validateOverwriteCommitMessages(List<CommitMessage> messages)
       throws ImpalaRuntimeException {
