@@ -96,6 +96,38 @@ WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, PARTITION-KE
    merge engine: deduplicate
    row-size=37B cardinality=unavailable
 ====
+# TEST-ID: PIP-OW-PK-PART-STATIC
+# Static partition INSERT OVERWRITE on HASH_FIXED PK MOR (plan 02 / plan 06).
+insert overwrite functional_parquet.paimon_pk_mor partition (part=0)
+select id, name, amount, part from functional_parquet.paimon_pk_mor
+where part = 0 and id = 1
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEYS=(part)]
+|  write-type=native bucket-mode=HASH_FIXED write-only=true
+|
+01:SORT
+|  order by: part ASC NULLS LAST
+|  row-size=28B cardinality=unavailable
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+   merge units: 3
+   merge engine: deduplicate
+   row-size=37B cardinality=unavailable
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=true, PARTITION-KEYS=(part)]
+|  write-type=native bucket-mode=HASH_FIXED write-only=true
+|
+02:SORT
+|  order by: part ASC NULLS LAST
+|  row-size=28B cardinality=unavailable
+|
+01:EXCHANGE [HASH(part,id)]
+|
+00:SCAN PAIMON MOR [functional_parquet.paimon_pk_mor]
+   merge units: 3
+   merge engine: deduplicate
+   row-size=37B cardinality=unavailable
+====
 # TEST-ID: PIP-DV-SINGLE-WRITER
 # Deletion-vector PK table requires a single writer (merge fragment).
 insert into functional_parquet.paimon_pk_dv
