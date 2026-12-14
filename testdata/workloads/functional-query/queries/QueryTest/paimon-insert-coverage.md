@@ -52,6 +52,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | Partial-update merge engine | SUPPORTED | `PINAT-MERGE-PARTIAL` under NATIVE | Null fields do not clobber existing values | Updated row merges non-null columns |
 | File-index bloom / bitmap write | SUPPORTED | `PINAT-FILE-INDEX-*`, `PIP-FILE-INDEX`, `PISDK-NATIVE-FILE-INDEX` | WM11 options → `.parquet.index` / `file_indexes` | Native writer emits index sidecars |
 | File-index bloom / bitmap overwrite | SUPPORTED | `PINAT-OW-FILE-INDEX-*` (`test_paimon_insert_file_index_overwrite`) | Stale index must not hide replacement rows | NATIVE-only; SDK + selective predicates |
+| NATIVE parquet/ORC overwrite | SUPPORTED | `PINAT-OW-FORMAT-*` (`test_paimon_insert_format_overwrite`) | SDK final rows after whole/static OW | Avro negative/routing remains plan 22 follow-up |
 | first-row merge engine | UNKNOWN (gap) | CREATE needs `deletion-vectors.enabled=false`; INSERT succeeds but rows not visible | Exists in 2.1.0 | Follow-up once first-row visibility is understood |
 | Permission / ACL failures | UNKNOWN (gap) | Env may lack ACLs | N/A | Future env-specific coverage |
 
@@ -212,6 +213,17 @@ Paimon 2.1.x overwrite commits do not carry changelog increments — tests use S
 | PINAT-OW-MERGE-AGG | aggregation | none | whole (NATIVE) |
 
 Planner cross-check: `PIP-OW-CHANGELOG-LOOKUP` (lookup PK whole-table overwrite plan).
+
+### Native format overwrite (plan 22, `test_paimon_insert_format_overwrite.py`)
+
+NATIVE Parquet (default) and ORC `file.format` tables keep correct final rows after
+whole-table and static-partition INSERT OVERWRITE (SDK oracle).
+
+| ID | Requirement |
+|---|---|
+| PINAT-OW-FORMAT-PARQUET-WHOLE | Default parquet append whole-table OW |
+| PINAT-OW-FORMAT-ORC-WHOLE | ORC property whole-table OW |
+| PINAT-OW-FORMAT-ORC-STATIC | ORC static partition OW |
 
 ### File-index overwrite (plan 21, `test_paimon_insert_file_index_overwrite.py`)
 
