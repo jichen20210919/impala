@@ -169,6 +169,29 @@ Cross-check functional/SDK: `PI-OW-PK-PART-*`, `PISDK-OW-*`, `PINAT-OW-*`.
 Helper: `fe/src/test/java/org/apache/impala/util/paimon/PaimonSdkTableReaderMain.java`
 (bundled Impala `IMPALA_PAIMON_VERSION=2.1.0` jars only).
 
+### Bucket-mode overwrite (plan 04, `test_paimon_insert_bucket_overwrite.py`)
+
+| testId | tableType | bucketMode | bucketOption | partitioned | writer route (expected) |
+|---|---|---|---|---|---|
+| PI-OW-HASH-DYNAMIC-WHOLE | pk | HASH_DYNAMIC | `bucket=-1` | no | JNI (`PAIMON_WRITE_TYPE=JNI`) |
+| PI-OW-HASH-DYNAMIC-STATIC | pk | HASH_DYNAMIC | `bucket=-1` | yes | JNI |
+| PI-OW-HASH-DYNAMIC-DYNAMIC | pk | HASH_DYNAMIC | `bucket=-1` | yes | JNI; empty dynamic OW no-op |
+| PI-OW-HASH-FIXED-PARTITIONED | pk | HASH_FIXED | `bucket=2` | yes | AUTO (NATIVE or JNI) |
+| PI-OW-UNAWARE-WHOLE | append | UNAWARE | default | no | AUTO |
+| PI-OW-UNAWARE-STATIC | append | UNAWARE | default | yes | AUTO |
+| PI-OW-MOD-BUCKET | append | HASH_FIXED | mod fn, `bucket=4` | no | AUTO |
+
+QueryTest routing negatives: `PIN-NATIVE-DYNAMIC` (NATIVE → `bucket:dynamic`), `PIN-POSTPONE-BUCKET`,
+`PIN-KEY-DYNAMIC` (cross-partition OW deferred to plan 20). INSERT-only bucket probes: `PI-HASH-DYNAMIC`,
+`PI-MOD-BUCKET`.
+
+| ID | Requirement |
+|---|---|
+| PI-OW-HASH-DYNAMIC-* | WM5 dynamic-bucket PK overwrite scopes + SDK row oracle |
+| PI-OW-HASH-FIXED-PARTITIONED | Fixed-bucket PK static + dynamic partition OW |
+| PI-OW-UNAWARE-* | Bucket-unaware append overwrite scopes |
+| PI-OW-MOD-BUCKET | Mod bucket-function replacement rows |
+
 ### Concurrent writers (`test_paimon_insert_concurrent.py`, `execute_serially`)
 
 | ID | Requirement |
