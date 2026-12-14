@@ -648,7 +648,7 @@ public class InsertStmt extends DmlStatementBase {
     }
 
     if (table_ instanceof FePaimonTable) {
-      PaimonAnalyzer.analyzeInsertStmt(table_, analyzer, overwrite_);
+      PaimonAnalyzer.analyzeInsertStmt(table_, analyzer, this);
       paimonCrossPartitionInsertMode_ =
           PaimonWriteUtil.getCrossPartitionInsertMode(analyzer.getQueryOptions());
       setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());

@@ -3608,12 +3608,13 @@ public class Frontend {
     paimonParams.setOperation(TPaimonOperation.INSERT);
     String commitUser = PrintId(queryCtx.getQuery_id());
     paimonParams.setCommit_user(commitUser);
-    if (insertStmt.isOverwrite()) {
-      Map<String, String> staticPartition =
-          getPaimonStaticOverwritePartition(insertStmt, paimonTable);
-      if (staticPartition != null) {
-        paimonParams.setStatic_overwrite_partition(staticPartition);
-      }
+    PaimonOverwriteSpec overwriteSpec =
+        org.apache.impala.analysis.paimon.PaimonInsertOverwriteSpecs.resolve(
+            insertStmt, paimonTable);
+    if (overwriteSpec.isOverwrite()
+        && overwriteSpec.getScope() != PaimonOverwriteSpec.Scope.DYNAMIC_PARTITION) {
+      paimonParams.setStatic_overwrite_partition(
+          new HashMap<>(overwriteSpec.getStaticPartition()));
     }
     finalizeParams.setPaimon_params(paimonParams);
     queryExecRequest.setFinalize_params(finalizeParams);
@@ -3629,40 +3630,12 @@ public class Frontend {
           TPaimonTableSink paimonSink =
               fragment.output_sink.table_sink.paimon_table_sink;
           paimonSink.setCommit_user(commitUser);
-          if (insertStmt.isOverwrite()) {
-            PaimonOverwriteSpec.fromFinalizeParams(true,
-                paimonParams.isSetStatic_overwrite_partition()
-                    ? paimonParams.getStatic_overwrite_partition()
-                    : null)
-                .applyToTableSink(paimonSink);
+          if (overwriteSpec.isOverwrite()) {
+            overwriteSpec.applyToTableSink(paimonSink);
           }
         }
       }
     }
-  }
-
-  /**
-   * Returns the partition replaced by an INSERT OVERWRITE into a Paimon table: an
-   * empty map for an unpartitioned table, the partition spec if all partition keys are
-   * static, or null for a dynamic partition overwrite, which only replaces the
-   * partitions that receive data.
-   */
-  private static Map<String, String> getPaimonStaticOverwritePartition(
-      InsertStmt insertStmt, FileStoreTable paimonTable) {
-    if (paimonTable.partitionKeys().isEmpty()) return new HashMap<>();
-    if (!insertStmt.isStaticPartitionTarget()) return null;
-    String defaultName = paimonTable.coreOptions().partitionDefaultName();
-    Map<String, String> result = new HashMap<>();
-    for (PartitionKeyValue pkv : insertStmt.getPartitionKeyValues()) {
-      String key = null;
-      for (String partitionKey : paimonTable.partitionKeys()) {
-        if (partitionKey.equalsIgnoreCase(pkv.getColName())) key = partitionKey;
-      }
-      Preconditions.checkNotNull(key);
-      result.put(key, PartitionKeyValue.getPartitionKeyValueString(
-          pkv.getLiteralValue(), defaultName));
-    }
-    return result;
   }
 
   /**

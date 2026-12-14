@@ -24,6 +24,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
@@ -63,9 +64,17 @@ public class PaimonWriteUtilTest {
   @Test
   public void testCrossPartitionOverwriteRejected() throws Exception {
     FileStoreTable table = createKeyDynamicTable();
-    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(table));
+    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true,
+            java.util.Collections.singletonMap("dt", "2024-01-01")),
+        TPaimonCrossPartitionInsertMode.SINGLE));
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true, new java.util.HashMap<>()),
+        TPaimonCrossPartitionInsertMode.SINGLE));
     FileStoreTable pkPartTable = createPartitionInPkTable();
-    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(pkPartTable));
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        pkPartTable, PaimonOverwriteSpec.fromFinalizeParams(true, new java.util.HashMap<>()),
+        TPaimonCrossPartitionInsertMode.SINGLE));
   }
 
   @Test

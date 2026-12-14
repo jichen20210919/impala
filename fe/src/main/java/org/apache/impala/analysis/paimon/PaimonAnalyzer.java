@@ -25,6 +25,7 @@ import org.apache.impala.analysis.AnalysisUtils;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.ColumnDef;
 import org.apache.impala.analysis.CreateTableStmt;
+import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.ShowStatsStmt;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.HdfsFileFormat;
@@ -32,6 +33,7 @@ import org.apache.impala.catalog.Table;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonImpalaTypeUtils;
 import org.apache.impala.catalog.paimon.PaimonUtil;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.planner.paimon.PaimonWriteRouter;
@@ -117,11 +119,11 @@ public class PaimonAnalyzer {
    */
   public static void analyzeInsertStmt(FeTable table, Analyzer analyzer)
       throws AnalysisException {
-    analyzeInsertStmt(table, analyzer, false);
+    analyzeInsertStmt(table, analyzer, null);
   }
 
   public static void analyzeInsertStmt(FeTable table, Analyzer analyzer,
-      boolean overwrite) throws AnalysisException {
+      InsertStmt insertStmt) throws AnalysisException {
     Preconditions.checkState(table instanceof FePaimonTable);
     FileStoreTable fileStoreTable =
         PaimonWriteUtil.getFileStoreTable((FePaimonTable) table);
@@ -154,9 +156,11 @@ public class PaimonAnalyzer {
             table.getFullName(), reason));
       }
     }
-    if (overwrite) {
-      String owReason =
-          PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(fileStoreTable);
+    if (insertStmt != null && insertStmt.isOverwrite()) {
+      PaimonOverwriteSpec owSpec =
+          PaimonInsertOverwriteSpecs.resolve(insertStmt, fileStoreTable);
+      String owReason = PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+          fileStoreTable, owSpec, crossPartitionMode);
       if (owReason != null) {
         throw new AnalysisException(String.format(
             "Impala does not support INSERT OVERWRITE into Paimon table %s: %s",

@@ -17,6 +17,8 @@
 
 package org.apache.impala.util.paimon;
 
+import org.apache.impala.catalog.paimon.PaimonCrossPartitionStatementMode;
+
 import org.apache.paimon.crosspartition.GlobalIndexAssigner;
 import org.apache.paimon.crosspartition.IndexBootstrap;
 import org.apache.paimon.data.InternalRow;
@@ -50,7 +52,8 @@ public class PaimonKeyDynamicWriter implements AutoCloseable {
   public PaimonKeyDynamicWriter(
       FileStoreTable table, BatchTableWrite tableWrite, IOManager ioManager)
       throws Exception {
-    this(table, tableWrite, ioManager, null);
+    this(table, tableWrite, ioManager, null,
+        PaimonCrossPartitionStatementMode.UPSERT_INSERT);
   }
 
   /**
@@ -60,6 +63,13 @@ public class PaimonKeyDynamicWriter implements AutoCloseable {
   public PaimonKeyDynamicWriter(FileStoreTable table, BatchTableWrite tableWrite,
       IOManager ioManager, BiConsumer<InternalRow, Integer> rowBucketWriter)
       throws Exception {
+    this(table, tableWrite, ioManager, rowBucketWriter,
+        PaimonCrossPartitionStatementMode.UPSERT_INSERT);
+  }
+
+  public PaimonKeyDynamicWriter(FileStoreTable table, BatchTableWrite tableWrite,
+      IOManager ioManager, BiConsumer<InternalRow, Integer> rowBucketWriter,
+      PaimonCrossPartitionStatementMode statementMode) throws Exception {
     tableWrite_ = tableWrite;
     BiConsumer<InternalRow, Integer> writeFn = rowBucketWriter != null
         ? rowBucketWriter
@@ -84,17 +94,19 @@ public class PaimonKeyDynamicWriter implements AutoCloseable {
             throw new RuntimeException(e);
           }
         });
-    IndexBootstrap indexBootstrap = new IndexBootstrap(table);
-    try (RecordReader<InternalRow> reader = indexBootstrap.bootstrap(1, 0)) {
-      reader.forEachRemaining(row -> {
-        try {
-          assigner_.bootstrapKey(row);
-        } catch (Exception e) {
-          throw new RuntimeException(e);
-        }
-      });
+    if (statementMode != PaimonCrossPartitionStatementMode.OVERWRITE_WHOLE_TABLE) {
+      IndexBootstrap indexBootstrap = new IndexBootstrap(table);
+      try (RecordReader<InternalRow> reader = indexBootstrap.bootstrap(1, 0)) {
+        reader.forEachRemaining(row -> {
+          try {
+            assigner_.bootstrapKey(row);
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+        });
+      }
     }
-    LOG.info("Opened Paimon KEY_DYNAMIC writer for {}", table.name());
+    LOG.info("Opened Paimon KEY_DYNAMIC writer for {} ({})", table.name(), statementMode);
   }
 
   public void write(InternalRow row) throws Exception {

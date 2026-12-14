@@ -96,7 +96,8 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PIN-PART-ON-UNPART / PIN-MISSING-PARTITION-CLAUSE | Partition clause validation; follow-up SELECT proves unchanged |
 | PIN-NO-SUCH-* / PIN-COL-COUNT-MISMATCH / PIN-UNKNOWN-COLUMN | Analysis failures; unchanged data after column fails |
 | PIN-CHANGELOG-INPUT / PIN-POSTPONE-BUCKET / PIN-KEY-DYNAMIC | Unsupported write modes |
-| PIN-OW-CROSS-PART-WHOLE / PIN-OW-CROSS-PART-STATIC | Cross-partition PK INSERT OVERWRITE (plan 20; analysis-gated) |
+| PI-OW-CROSS-PART-WHOLE | Cross-partition PK whole-table INSERT OVERWRITE (SINGLE gather) |
+| PIN-OW-CROSS-PART-STATIC | Scoped cross-partition PK INSERT OVERWRITE rejected until plan 20 |
 | PIN-NATIVE-DYNAMIC | `PAIMON_WRITE_TYPE=NATIVE` rejects WM5 dynamic-bucket |
 | PIN-DELETE-UNSUPPORTED / PIN-MERGE-UNSUPPORTED | DML not yet supported |
 
@@ -308,7 +309,7 @@ Final-state-only asserts after all writers finish.
 | TIMESTAMP_LTZ write path | **Closed (plan 10):** JNI + forced NATIVE INSERT e2e via shared converter | `test_paimon_insert_timestamp_ltz`; scans still `type:timestamp-ltz` |
 | Native COUNT(*) empty-projection scan crash | `PaimonScannerBase::CollectProjection` SIGSEGV with empty projection; INSERT tests use `count(id)` instead | Fix CollectProjection / count-star path separately |
 | Impala-managed HASH_FIXED partitioned PK CREATE | **Closed (plan 11):** `PRIMARY KEY(..., part)` resolves `PARTITIONED BY` cols | `PI-PK-PART-CREATE` / `PI-PK-PART-INSERT-SMOKE`; cross-partition upsert remains separate gates |
-| Cross-partition PK INSERT OVERWRITE | Analysis-gated (`PIN-OW-CROSS-PART-*`); scoped semantics in plan 20 | Implement CPO02–CPO06 then flip to `PI-OW-CROSS-PART-*` positives |
+| Cross-partition PK INSERT OVERWRITE | Whole-table: `PI-OW-CROSS-PART-WHOLE`; scoped static/dynamic still gated | Plan 20 CPO03–CPO06 for `PIN-OW-CROSS-PART-STATIC` / dynamic |
 | CHAR + BINARY projection mem estimate | **Closed (plan 09):** planner caps max-length BINARY in `PaimonScanNode` | `PI-TYPE-CHAR-BINARY` |
 | BINARY SELECT processing cost | **Closed (plan 09):** same caps fix negative mem/CPC cost | `PI-TYPE-BINARY` + `test_paimon_insert_char_binary` |
 | Cross-engine INSERT regression | Intentionally untouched | Existing non-Paimon INSERT suites remain the guard |

@@ -24,6 +24,7 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.catalog.paimon.PaimonCrossPartitionStatementMode;
 import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ImpalaRuntimeException;
@@ -227,8 +228,10 @@ public class PaimonJniWriter implements AutoCloseable {
       } else {
         rowFieldGetters_ = null;
         try {
+          PaimonCrossPartitionStatementMode cpMode =
+              PaimonCrossPartitionStatementMode.fromOverwriteSpec(overwriteSpec);
           keyDynamicWriter_ = new PaimonKeyDynamicWriter(
-              writeTable, tableWrite_, ioManager_, rowBucketWriter);
+              writeTable, tableWrite_, ioManager_, rowBucketWriter, cpMode);
         } catch (Exception e) {
           throw new ImpalaRuntimeException("Failed to open Paimon KEY_DYNAMIC writer", e);
         }

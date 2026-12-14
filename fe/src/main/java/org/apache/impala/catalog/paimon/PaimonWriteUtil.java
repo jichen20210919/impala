@@ -140,8 +140,26 @@ public class PaimonWriteUtil {
    * reason (plan 20 will lift this for scoped overwrite with out-of-scope key conflicts).
    */
   public static String getUnsupportedCrossPartitionOverwriteReason(FileStoreTable table) {
+    return getUnsupportedCrossPartitionOverwriteReason(
+        table, null, TPaimonCrossPartitionInsertMode.OFF);
+  }
+
+  /**
+   * @param overwriteSpec non-null when checking an INSERT OVERWRITE statement
+   */
+  public static String getUnsupportedCrossPartitionOverwriteReason(FileStoreTable table,
+      PaimonOverwriteSpec overwriteSpec,
+      TPaimonCrossPartitionInsertMode crossPartitionInsertMode) {
     if (!isCrossPartitionUpsert(table)) return null;
-    return "cross-partition primary-key tables do not support INSERT OVERWRITE";
+    if (overwriteSpec == null || !overwriteSpec.isOverwrite()) return null;
+    if (overwriteSpec.getScope() == Scope.WHOLE_TABLE) {
+      if (crossPartitionInsertMode == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
+        return "cross-partition whole-table INSERT OVERWRITE requires "
+            + "PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE";
+      }
+      return null;
+    }
+    return "cross-partition primary-key tables do not support scoped INSERT OVERWRITE";
   }
 
   /**
