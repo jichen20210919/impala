@@ -36,7 +36,10 @@ public final class PaimonCommitMessageUtil {
   public static String digestCommitMessages(TPaimonOperationParam param) {
     if (param.getCommit_messagesSize() == 0) return "";
     com.google.common.hash.Hasher hasher = Hashing.sha256().newHasher();
-    for (byte[] bytes : param.getCommit_messages()) {
+    for (java.nio.ByteBuffer buf : param.getCommit_messages()) {
+      java.nio.ByteBuffer dup = buf.duplicate();
+      byte[] bytes = new byte[dup.remaining()];
+      dup.get(bytes);
       hasher.putBytes(bytes);
     }
     return hasher.hash().toString();
