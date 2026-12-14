@@ -559,8 +559,7 @@ BIGINT
 ====
 ---- QUERY
 # TEST-ID: PI-CHANGELOG-FULL-COMPACTION
-# full-compaction producer is writable (merged PK state). Changelog emission on
-# Impala INSERT is not observed (no COMPACT changelog snapshots yet).
+# full-compaction producer with positive delta-commits: JNI pre-commit compact.
 CREATE TABLE cl_fc (
   id INT,
   name STRING,
@@ -594,12 +593,26 @@ ORDER BY key;
 STRING, STRING
 ====
 ---- QUERY
-# TEST-ID: PI-CHANGELOG-FULL-COMPACTION-SNAPS
-INVALIDATE METADATA $DATABASE.cl_fc;
-SELECT coalesce(sum(changelog_record_count), 0)
-FROM $DATABASE.cl_fc.snapshots;
+# TEST-ID: PI-CHANGELOG-FULL-COMPACTION-INCR
+SELECT row__kind, id, name
+FROM cl_fc FOR SYSTEM_VERSION BETWEEN 0 AND 4
+ORDER BY id, row__kind, name;
 ---- RESULTS
-0
+'+I',1,'a'
+'+U',1,'a2'
+'-U',1,'a'
+'+I',2,'b'
+---- TYPES
+STRING, INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-FULL-COMPACTION-SNAPS
+# Compact snapshots carry non-null changelog_record_count.
+INVALIDATE METADATA $DATABASE.cl_fc;
+SELECT count(*) FROM $DATABASE.cl_fc.snapshots
+WHERE changelog_record_count IS NOT NULL AND changelog_record_count > 0;
+---- RESULTS
+2
 ---- TYPES
 BIGINT
 ====

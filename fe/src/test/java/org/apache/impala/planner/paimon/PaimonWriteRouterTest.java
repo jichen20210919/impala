@@ -93,6 +93,35 @@ public class PaimonWriteRouterTest {
   }
 
   @Test
+  public void testChangelogFullCompactionAutoJni() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT().notNull())
+        .column("name", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.BUCKET.key(), "2")
+        .option(CoreOptions.CHANGELOG_PRODUCER.key(),
+            CoreOptions.ChangelogProducer.FULL_COMPACTION.toString())
+        .option(CoreOptions.FULL_COMPACTION_DELTA_COMMITS.key(), "1")
+        .build();
+    assertEquals("changelog:full-compaction", route(schema));
+  }
+
+  @Test
+  public void testChangelogFullCompactionWithoutDeltaStillNative() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT().notNull())
+        .column("name", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.BUCKET.key(), "2")
+        .option(CoreOptions.CHANGELOG_PRODUCER.key(),
+            CoreOptions.ChangelogProducer.FULL_COMPACTION.toString())
+        .build();
+    assertNull(route(schema));
+  }
+
+  @Test
   public void testChangelogInputJni() throws Exception {
     Schema schema = Schema.newBuilder()
         .column("id", DataTypes.INT().notNull())
@@ -178,6 +207,8 @@ public class PaimonWriteRouterTest {
         TPaimonWriteTypeMode.NATIVE, null));
     assertFalse(PaimonWriteRouter.mustRejectNative(
         TPaimonWriteTypeMode.NATIVE, PaimonWriteRouter.JNI_OVERRIDE_REASON));
+    assertTrue(PaimonWriteRouter.mustRejectNative(
+        TPaimonWriteTypeMode.NATIVE, "changelog:full-compaction"));
   }
 
   private static String route(Schema schema) throws Exception {

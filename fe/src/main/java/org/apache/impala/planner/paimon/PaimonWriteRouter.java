@@ -103,6 +103,11 @@ public final class PaimonWriteRouter {
     if (coreOptions.changelogProducer() == ChangelogProducer.INPUT) {
       return "changelog:input";
     }
+    Integer fullCompactionDeltaCommits = coreOptions.fullCompactionDeltaCommits();
+    if (coreOptions.changelogProducer() == ChangelogProducer.FULL_COMPACTION
+        && fullCompactionDeltaCommits != null && fullCompactionDeltaCommits > 0) {
+      return "changelog:full-compaction";
+    }
     // WM6 / TG2: cross-partition upsert requires dynamic bucket.
     if (primaryKey && PaimonWriteUtil.isCrossPartitionUpsert(table)) {
       return "cross-partition";

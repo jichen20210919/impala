@@ -43,7 +43,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | Column lists / WITH / joins / agg sources | SUPPORTED | `PI-COL-*`, `PI-SRC-*` | N/A | Shared `InsertStmt` path |
 | changelog-producer=lookup | SUPPORTED | `PI-CHANGELOG-LOOKUP*`, `PIP-CHANGELOG-LOOKUP-SINGLE-WRITER`, `PISDK-CHANGELOG-LOOKUP` | Compact commits emit changelog | Incremental shows `+I`/`-U`/`+U`; single writer |
 | changelog-producer=none | SUPPORTED | `PI-CHANGELOG-NONE*` | Default-ish PK producer | Upsert merges; no `changelog_record_count` |
-| changelog-producer=full-compaction | SUPPORTED* | `PI-CHANGELOG-FULL-COMPACTION*` | Writable; compact changelog not observed on Impala INSERT | *Merged rows + options ok; changelog gen gap |
+| changelog-producer=full-compaction | SUPPORTED | `PI-CHANGELOG-FULL-COMPACTION*`, `PIN-NATIVE-FULL-COMPACTION-REJECT`, `test_paimon_insert_full_compaction_changelog` | JNI pre-commit `compact(..., true)` when `full-compaction.delta-commits` > 0 | Without delta option, external compaction still required |
 | KEY_DYNAMIC cross-partition PK INSERT | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; `PI-KEY-DYNAMIC-*`; JNI `PaimonKeyDynamicWriter` | Spark `GlobalIndexAssigner` topology (single gather v1) | *Deduplicate merge-engine only; gathered single writer |
 | KEY_DYNAMIC cross-partition PK INSERT (distributed) | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED`; `PIP-KEY-DYNAMIC-DISTRIBUTED`; `PI-KEY-DYNAMIC-DISTRIBUTED-*` | Spark double-shuffle + parallel writers | *Deduplicate only; JNI bootstrap + assign + parallel sinks; cluster e2e recommended |
 | POSTPONE / changelog=INPUT | UNSUPPORTED | Explicit analysis gates; `PIN-*` | Modes exist in SDK | Stable `AnalysisException` |
@@ -83,7 +83,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PI-MERGE-AGG / PI-DV-WRITE | Aggregation merge engine + DV writes |
 | PI-CHANGELOG-LOOKUP* | lookup producer: merge + incremental changelog + snap counts |
 | PI-CHANGELOG-NONE* | none producer: merge; zero changelog_record_count |
-| PI-CHANGELOG-FULL-COMPACTION* | FC producer writable; options kept; no changelog snaps yet |
+| PI-CHANGELOG-FULL-COMPACTION* / PIN-NATIVE-FULL-COMPACTION-REJECT | FC producer + delta: incremental changelog + snap counts; NATIVE rejects |
 | PI-OW-PRESERVE-SCHEMA / PI-SELF-OVERWRITE | Schema/properties preserved; self-overwrite |
 
 ### Negative QueryTest (`paimon-insert-negative.test` → `test_paimon_insert_negative`)
@@ -212,6 +212,20 @@ Paimon 2.1.x overwrite commits do not carry changelog increments — tests use S
 
 Planner cross-check: `PIP-OW-CHANGELOG-LOOKUP` (lookup PK whole-table overwrite plan).
 
+### Full-compaction changelog on INSERT (plan 08, `test_paimon_insert_full_compaction_changelog.py`)
+
+Positive `full-compaction.delta-commits` routes AUTO to JNI (`changelog:full-compaction`);
+`PaimonJniWriter` tracks `writeAndReturn` buckets and runs `compact(..., true)` before
+`prepareCommit()`. OVERWRITE does not use this path.
+
+| ID | Requirement |
+|---|---|
+| PI-CHANGELOG-FULL-COMPACTION* | QueryTest upsert + incremental + snap counts |
+| PI-CHANGELOG-FULL-COMPACTION-AUTO | SDK rows + changelog snap count |
+| PI-CHANGELOG-FULL-COMPACTION-NO-DELTA-OPTION | No positive delta → zero changelog snaps |
+| PI-CHANGELOG-FULL-COMPACTION-EMPTY | Empty INSERT invents no compact snapshots |
+| PIN-NATIVE-FULL-COMPACTION-REJECT | `PAIMON_WRITE_TYPE=NATIVE` analysis error |
+
 ### Concurrent writers (`test_paimon_insert_concurrent.py`, `execute_serially`)
 
 | ID | Requirement |
@@ -229,7 +243,7 @@ Final-state-only asserts after all writers finish.
 | Gap | Why not covered here | Suggested follow-up |
 |---|---|---|
 | Impala automatic commit-conflict retry | SUPPORTED (partial) | Catalogd bounded IO retry in `PaimonCatalogOpExecutor`; Paimon core handles manifest CAS | PIC-* still tolerates some harness races |
-| full-compaction changelog emission on INSERT | Writable with `write-only=false`, but Impala commits stay APPEND without changelog manifests | Dedicated compact/procedure path or writer compact trigger |
+| full-compaction changelog emission on INSERT | **Closed (plan 08):** JNI `writeAndReturn` + pre-commit `compact(..., true)` when delta-commits > 0 | `test_paimon_insert_full_compaction_changelog` |
 | Stale docs claim “Impala doesn't write changelog files” | Disproved for `changelog-producer=lookup` by `PI-CHANGELOG-LOOKUP*` | Update `docs/topics/impala_paimon.xml` incremental section |
 | first-row merge engine visibility | INSERT paths covered in `test_paimon.py`; OW in `PI-OW-MERGE-FIRST-ROW-*` | Extend PINAT first-row OW if NATIVE gap found |
 | NATIVE DV OVERWRITE after existing rows | SUPPORTED | `PINAT-DV-OW-AFTER-ROWS-WHOLE` + writer ignore-previous-files / overwrite builder | Single overwrite snapshot; no writer compact/deletion overlap |

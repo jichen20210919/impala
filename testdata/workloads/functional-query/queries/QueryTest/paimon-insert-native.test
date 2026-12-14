@@ -347,7 +347,28 @@ FROM $DATABASE.pinat_cl_none.snapshots;
 BIGINT
 ====
 ---- QUERY
+# TEST-ID: PIN-NATIVE-FULL-COMPACTION-REJECT
+# Positive delta-commits requires JNI; NATIVE mode must reject the insert.
+SET PAIMON_WRITE_TYPE=NATIVE;
+CREATE TABLE pinat_cl_fc_reject (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES (
+  'bucket'='2',
+  'changelog-producer'='full-compaction',
+  'full-compaction.delta-commits'='1'
+);
+INSERT INTO pinat_cl_fc_reject VALUES (1, 'a');
+---- CATCH
+Impala cannot use native INSERT into Paimon table
+changelog:full-compaction
+====
+---- QUERY
 # TEST-ID: PINAT-CHANGELOG-FULL-COMPACTION
+SET PAIMON_WRITE_TYPE=AUTO;
 CREATE TABLE pinat_cl_fc (
   id INT,
   name STRING,

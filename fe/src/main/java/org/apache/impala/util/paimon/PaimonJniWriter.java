@@ -31,6 +31,7 @@ import org.apache.impala.common.JniUtil;
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TPaimonTableSink;
 import org.apache.paimon.CoreOptions;
+import org.apache.paimon.CoreOptions.ChangelogProducer;
 import org.apache.paimon.arrow.reader.ArrowBatchReader;
 import org.apache.paimon.data.BinaryRow;
 import org.apache.paimon.data.GenericRow;
@@ -50,6 +51,7 @@ import org.apache.paimon.table.sink.BatchWriteBuilder;
 import org.apache.paimon.table.sink.CommitMessage;
 import org.apache.paimon.table.sink.CommitMessageSerializer;
 import org.apache.paimon.table.sink.RowPartitionKeyExtractor;
+import org.apache.paimon.table.sink.SinkRecord;
 import org.apache.paimon.table.sink.TableWriteImpl;
 import org.apache.thrift.protocol.TBinaryProtocol;
 
@@ -58,9 +60,12 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 /**
  * FE Paimon JNI writer used by backend {@code PaimonJniTableSink}. Accepts Arrow batches
@@ -86,7 +91,33 @@ public class PaimonJniWriter implements AutoCloseable {
   private final boolean distributedKeyDynamicCrossPartition_;
   private final InternalRow.FieldGetter[] rowFieldGetters_;
   private final CommitMessageSerializer serializer_ = new CommitMessageSerializer();
+  private final TableWriteImpl<?> tableWriteImpl_;
+  private final boolean needFullCompaction_;
+  private final Set<WrittenBucket> writtenBuckets_;
   private long totalRows_ = 0;
+
+  /** Partition value and bucket id for pre-commit full compaction (Spark-aligned). */
+  private static final class WrittenBucket {
+    private final BinaryRow partition_;
+    private final int bucket_;
+
+    WrittenBucket(BinaryRow partition, int bucket) {
+      partition_ = partition;
+      bucket_ = bucket;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (!(o instanceof WrittenBucket)) return false;
+      WrittenBucket other = (WrittenBucket) o;
+      return bucket_ == other.bucket_ && partition_.equals(other.partition_);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * partition_.hashCode() + bucket_;
+    }
+  }
 
   public PaimonJniWriter(byte[] sinkParamThrift) throws ImpalaException {
     TPaimonTableSink sink = new TPaimonTableSink();
@@ -140,6 +171,29 @@ public class PaimonJniWriter implements AutoCloseable {
       tableWrite = ((TableWriteImpl<?>) tableWrite).withIgnorePreviousFiles(true);
     }
     tableWrite_ = tableWrite;
+    tableWriteImpl_ = tableWrite instanceof TableWriteImpl
+        ? (TableWriteImpl<?>) tableWrite
+        : null;
+    CoreOptions coreOptions = writeTable.coreOptions();
+    Integer fullCompactionDeltaCommits = coreOptions.fullCompactionDeltaCommits();
+    needFullCompaction_ = !overwriteSpec.isOverwrite()
+        && coreOptions.changelogProducer() == ChangelogProducer.FULL_COMPACTION
+        && fullCompactionDeltaCommits != null && fullCompactionDeltaCommits > 0;
+    if (needFullCompaction_ && tableWriteImpl_ == null) {
+      throw new ImpalaRuntimeException(
+          "full-compaction INSERT requires Paimon TableWriteImpl");
+    }
+    writtenBuckets_ = needFullCompaction_ ? new HashSet<>() : null;
+    BiConsumer<InternalRow, Integer> rowBucketWriter = null;
+    if (needFullCompaction_) {
+      rowBucketWriter = (row, bucket) -> {
+        try {
+          writeRowWithBucket(row, bucket);
+        } catch (Exception e) {
+          throw new RuntimeException(e);
+        }
+      };
+    }
     if (writeTable.bucketMode() == BucketMode.HASH_DYNAMIC) {
       // Dynamic-bucket tables require an explicit bucket; Impala runs a single assigner.
       CoreOptions options = writeTable.coreOptions();
@@ -173,8 +227,8 @@ public class PaimonJniWriter implements AutoCloseable {
       } else {
         rowFieldGetters_ = null;
         try {
-          keyDynamicWriter_ =
-              new PaimonKeyDynamicWriter(writeTable, tableWrite_, ioManager_);
+          keyDynamicWriter_ = new PaimonKeyDynamicWriter(
+              writeTable, tableWrite_, ioManager_, rowBucketWriter);
         } catch (Exception e) {
           throw new ImpalaRuntimeException("Failed to open Paimon KEY_DYNAMIC writer", e);
         }
@@ -219,7 +273,7 @@ public class PaimonJniWriter implements AutoCloseable {
         if (bucketAssigner_ != null) {
           BinaryRow partition = partitionKeyExtractor_.partition(row);
           int hash = partitionKeyExtractor_.trimmedPrimaryKey(row).hashCode();
-          tableWrite_.write(row, bucketAssigner_.assign(partition, hash));
+          writeRowWithBucket(row, bucketAssigner_.assign(partition, hash));
         } else if (keyDynamicWriter_ != null) {
           keyDynamicWriter_.write(row);
         } else if (distributedKeyDynamicCrossPartition_) {
@@ -232,14 +286,35 @@ public class PaimonJniWriter implements AutoCloseable {
                 "DISTRIBUTED KEY_DYNAMIC WriteBatch requires per-row value kinds");
           }
           byte kindByte = valueKinds[rowIdx];
-          tableWrite_.write(rowWithKind(row, kindByte), buckets[rowIdx]);
+          writeRowWithBucket(rowWithKind(row, kindByte), buckets[rowIdx]);
         } else {
-          tableWrite_.write(row);
+          writeRow(row);
         }
         ++rowIdx;
         ++totalRows_;
       }
     }
+  }
+
+  private void writeRow(InternalRow row) throws Exception {
+    if (needFullCompaction_) {
+      trackSinkRecord(tableWriteImpl_.writeAndReturn(row));
+    } else {
+      tableWrite_.write(row);
+    }
+  }
+
+  private void writeRowWithBucket(InternalRow row, int bucket) throws Exception {
+    if (needFullCompaction_) {
+      trackSinkRecord(tableWriteImpl_.writeAndReturn(row, bucket));
+    } else {
+      tableWrite_.write(row, bucket);
+    }
+  }
+
+  private void trackSinkRecord(SinkRecord record) {
+    if (record == null) return;
+    writtenBuckets_.add(new WrittenBucket(record.partition().copy(), record.bucket()));
   }
 
   private InternalRow rowWithKind(InternalRow row, byte valueKindByte) {
@@ -262,6 +337,11 @@ public class PaimonJniWriter implements AutoCloseable {
     }
     if (bucketAssigner_ != null) {
       bucketAssigner_.prepareCommit(BatchWriteBuilder.COMMIT_IDENTIFIER);
+    }
+    if (needFullCompaction_) {
+      for (WrittenBucket key : writtenBuckets_) {
+        tableWrite_.compact(key.partition_, key.bucket_, true);
+      }
     }
     List<CommitMessage> messages = tableWrite_.prepareCommit();
     List<byte[]> serialized = CommitMessageSerializer.serializeAll(messages);

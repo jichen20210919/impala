@@ -30,6 +30,8 @@ import org.apache.paimon.utils.CloseableIterator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.function.BiConsumer;
+
 /**
  * KEY_DYNAMIC (cross-partition PK) write path using Paimon's {@link GlobalIndexAssigner}
  * on a single task. Mirrors Spark's {@code GlobalDynamicBucketProcessor} bootstrap +
@@ -48,7 +50,26 @@ public class PaimonKeyDynamicWriter implements AutoCloseable {
   public PaimonKeyDynamicWriter(
       FileStoreTable table, BatchTableWrite tableWrite, IOManager ioManager)
       throws Exception {
+    this(table, tableWrite, ioManager, null);
+  }
+
+  /**
+   * @param rowBucketWriter when non-null, invoked instead of {@link BatchTableWrite#write}
+   *     for assigned-bucket rows (e.g. full-compaction {@code writeAndReturn} tracking).
+   */
+  public PaimonKeyDynamicWriter(FileStoreTable table, BatchTableWrite tableWrite,
+      IOManager ioManager, BiConsumer<InternalRow, Integer> rowBucketWriter)
+      throws Exception {
     tableWrite_ = tableWrite;
+    BiConsumer<InternalRow, Integer> writeFn = rowBucketWriter != null
+        ? rowBucketWriter
+        : (row, bucket) -> {
+            try {
+              tableWrite_.write(row, bucket);
+            } catch (Exception e) {
+              throw new RuntimeException(e);
+            }
+          };
     assigner_ = new GlobalIndexAssigner(table);
     assigner_.open(
         /*offHeapMemory=*/0,
@@ -58,7 +79,7 @@ public class PaimonKeyDynamicWriter implements AutoCloseable {
         ASSIGN_ID,
         (InternalRow row, Integer bucket) -> {
           try {
-            tableWrite_.write(row, bucket);
+            writeFn.accept(row, bucket);
           } catch (Exception e) {
             throw new RuntimeException(e);
           }

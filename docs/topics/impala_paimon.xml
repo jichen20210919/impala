@@ -589,8 +589,12 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         <codeph>changelog-producer=lookup</codeph> can emit changelog files during
         compaction, so incremental reads return <codeph>+I</codeph> /
         <codeph>-U</codeph> / <codeph>+U</codeph> rows for those commits.
-        Other producers such as <codeph>full-compaction</codeph> may not emit
-        changelog manifests from Impala <codeph>INSERT</codeph> alone.
+        When <codeph>changelog-producer=full-compaction</codeph> and
+        <codeph>full-compaction.delta-commits</codeph> is a positive value, Impala
+        routes the write to the JNI writer and performs pre-commit full compaction so
+        incremental reads return changelog rows for each written bucket. Without a
+        positive <codeph>full-compaction.delta-commits</codeph> option, you must run
+        compaction separately to produce changelog manifests.
       </p>
 
       <p>
