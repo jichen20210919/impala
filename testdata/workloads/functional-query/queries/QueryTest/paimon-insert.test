@@ -376,12 +376,31 @@ BOOLEAN, TINYINT, SMALLINT, INT, BIGINT, FLOAT, DOUBLE, DECIMAL, CHAR, VARCHAR, 
 ====
 ---- QUERY
 # TEST-ID: PI-TYPE-BINARY
-# INSERT of BINARY succeeds; SELECT of BINARY currently fails planner cost
-# validation (negative processing cost). Verify write via NumModifiedRows.
 CREATE TABLE bin_tbl (id INT, b BINARY) STORED AS PAIMON;
 INSERT INTO bin_tbl VALUES (1, CAST('bin' AS BINARY));
----- RUNTIME_PROFILE
-NumModifiedRows: 1
+SELECT id, length(b) FROM bin_tbl ORDER BY id;
+---- RESULTS
+1,3
+---- TYPES
+INT, INT
+====
+---- QUERY
+# TEST-ID: PI-TYPE-CHAR-BINARY
+CREATE TABLE char_bin_tbl (
+  id INT,
+  c CHAR(4),
+  b BINARY
+)
+STORED AS PAIMON;
+INSERT INTO char_bin_tbl VALUES
+  (1, CAST('ab' AS CHAR(4)), CAST('xy' AS BINARY)),
+  (2, CAST('cd' AS CHAR(4)), NULL);
+SELECT id, c, length(c), length(b) FROM char_bin_tbl ORDER BY id;
+---- RESULTS
+1,'ab  ',2,2
+2,'cd  ',2,NULL
+---- TYPES
+INT, CHAR, INT, INT
 ====
 ---- QUERY
 # TEST-ID: PI-TYPE-DECIMAL-BOUNDARY

@@ -90,10 +90,14 @@ import org.apache.paimon.table.source.PushDownUtils;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 import org.apache.paimon.types.ArrayType;
+import org.apache.paimon.types.BinaryType;
+import org.apache.paimon.types.CharType;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataType;
+import org.apache.paimon.types.DataTypeRoot;
 import org.apache.paimon.types.MapType;
 import org.apache.paimon.types.RowType;
+import org.apache.paimon.types.VarCharType;
 import org.apache.paimon.utils.JsonSerdeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -671,11 +675,33 @@ public class PaimonScanNode extends ScanNode {
         .orElse(0L);
   }
 
+  /**
+   * Planner row-width estimate. Paimon {@link DataType#defaultSize()} uses the declared
+   * max length for BINARY/VARBINARY (often {@link BinaryType#MAX_LENGTH}), which
+   * overflows mem estimates and processing cost for narrow Impala BINARY columns.
+   */
+  static int estimatePaimonFieldPlannerSize(DataType type) {
+    DataTypeRoot root = type.getTypeRoot();
+    if (root == DataTypeRoot.BINARY || root == DataTypeRoot.VARBINARY) {
+      return BinaryType.DEFAULT_LENGTH;
+    }
+    if (root == DataTypeRoot.STRING) {
+      return VarCharType.DEFAULT_LENGTH;
+    }
+    if (root == DataTypeRoot.VARCHAR) {
+      return Math.min(((VarCharType) type).getLength(), VarCharType.DEFAULT_LENGTH);
+    }
+    if (root == DataTypeRoot.CHAR) {
+      return ((CharType) type).getLength();
+    }
+    return type.defaultSize();
+  }
+
   protected long estimateAvgRowSize() {
     List<DataField> dataColumns = paimonApiTable_.rowType().getFields();
     return dataColumns.stream()
                .filter(df -> fieldIdMap_.contains(df.id()))
-               .mapToInt(column -> column.type().defaultSize())
+               .mapToInt(column -> estimatePaimonFieldPlannerSize(column.type()))
                .sum()
         + numRowTrackingColumns_ * Long.BYTES
         + PAIMON_ROW_AVG_SIZE_OVERHEAD;
@@ -990,7 +1016,8 @@ public class PaimonScanNode extends ScanNode {
       // current batch size is from query options, so estimated bytes
       // is calculated as BATCH_SIZE * average row size * 2
       long batchSize = getRowBatchSize(queryOptions);
-      memSize = batchSize * (long) getAvgRowSize() * 2;
+      long avgRowBytes = Math.max(0L, (long) Math.ceil(getAvgRowSize()));
+      memSize = Math.max(0L, batchSize * avgRowBytes * 2);
     }
     nodeResourceProfile_ =
         new ResourceProfileBuilder().setMemEstimateBytes(memSize).build();

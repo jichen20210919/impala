@@ -214,6 +214,17 @@ Paimon 2.1.x overwrite commits do not carry changelog increments — tests use S
 
 Planner cross-check: `PIP-OW-CHANGELOG-LOOKUP` (lookup PK whole-table overwrite plan).
 
+### CHAR/BINARY read after INSERT (plan 09, `test_paimon_insert_char_binary.py`)
+
+Cap Paimon planner row-size estimates for max-length BINARY so SELECT and mem/CPC costs
+stay valid. QueryTest covers INSERT→SELECT length checks.
+
+| ID | Requirement |
+|---|---|
+| PI-TYPE-BINARY | INSERT + `length(b)` SELECT |
+| PI-TYPE-CHAR-BINARY | CHAR padding + BINARY NULL in one projection |
+| test_paimon_insert_char_binary | E2E SELECT smoke + SDK row count |
+
 ### Native format overwrite (plan 22, `test_paimon_insert_format_overwrite.py`)
 
 NATIVE Parquet (default) and ORC `file.format` tables keep correct final rows after
@@ -280,8 +291,8 @@ Final-state-only asserts after all writers finish.
 | TIMESTAMP_LTZ write path | Writable status depends on converter allowlist; not asserted as positive here | Add PI/PIN once creatable/writable behavior is frozen |
 | Native COUNT(*) empty-projection scan crash | `PaimonScannerBase::CollectProjection` SIGSEGV with empty projection; INSERT tests use `count(id)` instead | Fix CollectProjection / count-star path separately |
 | Impala-managed HASH_FIXED partitioned PK CREATE + across-partition upsert | CREATE rejects `PRIMARY KEY(..., part)` when `part` is only in `PARTITIONED BY` | External/preloaded fixtures or CREATE EXTERNAL after SDK schema write |
-| CHAR + BINARY projection mem estimate | Combined projection hits `Mem estimate must be set` | Fix slot size / mem estimate for CHAR+BINARY Paimon scans |
-| BINARY SELECT processing cost | `PI-TYPE-BINARY` verifies INSERT only; SELECT hits invalid negative cost | Fix Paimon BINARY slot/avg-size cost model |
+| CHAR + BINARY projection mem estimate | **Closed (plan 09):** planner caps max-length BINARY in `PaimonScanNode` | `PI-TYPE-CHAR-BINARY` |
+| BINARY SELECT processing cost | **Closed (plan 09):** same caps fix negative mem/CPC cost | `PI-TYPE-BINARY` + `test_paimon_insert_char_binary` |
 | Cross-engine INSERT regression | Intentionally untouched | Existing non-Paimon INSERT suites remain the guard |
 
 ## How to run
