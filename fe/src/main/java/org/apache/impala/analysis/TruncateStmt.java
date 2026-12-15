@@ -19,9 +19,11 @@ package org.apache.impala.analysis;
 
 import java.util.List;
 
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.FeFsTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TTruncateParams;
 
@@ -65,8 +67,9 @@ public class TruncateStmt extends StatementBase implements SingleTableStmt {
       if (ifExists_) return;
       throw e;
     }
-    // We only support truncating hdfs tables now
-    if (!(table_ instanceof FeFsTable)) {
+    if (table_ instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableTarget((FePaimonTable) table_);
+    } else if (!(table_ instanceof FeFsTable)) {
       throw new AnalysisException(String.format(
           "TRUNCATE TABLE not supported on non-HDFS table: %s", table_.getFullName()));
     }

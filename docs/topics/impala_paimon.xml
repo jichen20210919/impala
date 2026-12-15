@@ -641,6 +641,18 @@ ALTER TABLE paimon_tbl UNSET TBLPROPERTIES [IF EXISTS] ('key', ...);
     </conbody>
   </concept>
 
+  <concept id="paimon_truncate">
+    <title>Truncating Paimon tables</title>
+    <conbody>
+      <p>
+        <codeph>TRUNCATE [TABLE] [IF EXISTS] paimon_tbl</codeph> removes all rows of the
+        table by committing a new <codeph>OVERWRITE</codeph> snapshot. The data files
+        stay readable through time travel to older snapshots until those snapshots
+        expire.
+      </p>
+    </conbody>
+  </concept>
+
   <concept id="paimon_incremental">
     <title>Incremental reads of Paimon tables</title>
     <conbody>

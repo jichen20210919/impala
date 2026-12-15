@@ -46,6 +46,7 @@ import org.apache.paimon.schema.SchemaManager;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.table.sink.BatchTableCommit;
 import org.apache.paimon.table.sink.BatchWriteBuilder;
 import org.apache.paimon.table.sink.CommitMessage;
 import org.apache.paimon.table.sink.CommitMessageSerializer;
@@ -340,6 +341,32 @@ public class PaimonCatalogOpExecutor {
       } catch (Exception e) {
         LOG.warn("Failed to close Paimon commit for table {}", table.name(), e);
       }
+    }
+  }
+
+  /**
+   * Removes all rows of 'table', or only the rows of the partitions in 'partitions' if
+   * it is not null, by committing a new Paimon snapshot. Each partition spec maps
+   * Paimon partition field names to partition values, and may be partial.
+   */
+  public static void truncateTable(FileStoreTable table,
+      @Nullable List<Map<String, String>> partitions, @Nullable String debugAction,
+      EventSequence catalogTimeline) throws ImpalaRuntimeException {
+    try (BatchTableCommit commit = table.newBatchWriteBuilder().newCommit()) {
+      if (debugAction != null) {
+        DebugUtils.executeDebugAction(debugAction, DebugUtils.PAIMON_COMMIT);
+      }
+      if (partitions == null) {
+        commit.truncateTable();
+        catalogTimeline.markEvent("Truncated Paimon table");
+      } else {
+        commit.truncatePartitions(partitions);
+        catalogTimeline.markEvent("Dropped Paimon partitions");
+      }
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(String.format("Failed to %s Paimon table %s: %s",
+          partitions == null ? "truncate" : "drop partitions of", table.name(),
+          e.getMessage()), e);
     }
   }
 
