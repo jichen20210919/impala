@@ -607,4 +607,19 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
             + " with source expressions.\nExpression 's.`month`' (type: INT) is not "
             + "compatible with column 'date_string_col' (type: STRING)");
   }
+
+  @Test
+  public void TestPaimonUpdate() {
+    AnalyzesOk("update functional_parquet.paimon_pk_mor set name = 'x' where id = 1");
+    AnalysisError("update functional_parquet.paimon_pk_mor set id = 2 where id = 1",
+        "Cannot UPDATE primary key column 'id' of Paimon table "
+            + "functional_parquet.paimon_pk_mor");
+    AnalysisError("update functional_parquet.paimon_non_partitioned set movieid = 1 "
+            + "where userid = 1",
+        "Impala does not support UPDATE on Paimon table "
+            + "functional_parquet.paimon_non_partitioned: the table has no primary key");
+    AnalysisError("delete from functional_parquet.paimon_pk_mor where id = 1",
+        "Impala only supports UPDATE on Paimon tables, not DeleteStmt: "
+            + "functional_parquet.paimon_pk_mor");
+  }
 }

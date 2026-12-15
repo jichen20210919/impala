@@ -984,8 +984,7 @@ public class AnalyzerTest extends FrontendTestBase {
         "Not enough partition columns mentioned in query. Missing columns are: userid");
     AnalysisError("DELETE FROM functional_parquet.paimon_non_partitioned " +
         "WHERE userid = 101",
-        "Impala only supports modifying Kudu and Iceberg tables, " +
-            "but the following table is neither: " +
+        "Impala only supports UPDATE on Paimon tables, not DeleteStmt: " +
             "functional_parquet.paimon_non_partitioned");
     AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
         "functional_parquet.paimon_non_partitioned source ON " +

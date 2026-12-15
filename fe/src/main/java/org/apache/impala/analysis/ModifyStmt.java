@@ -26,6 +26,7 @@ import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.Pair;
@@ -150,15 +151,21 @@ public abstract class ModifyStmt extends DmlStatementBase {
 
     Preconditions.checkNotNull(targetTableRef_);
     FeTable dstTbl = targetTableRef_.getTable();
-    // Only Kudu and Iceberg tables can be updated.
-    if (!(dstTbl instanceof FeKuduTable) && !(dstTbl instanceof FeIcebergTable)) {
+    if (dstTbl instanceof FePaimonTable && !(this instanceof UpdateStmt)) {
+      throw new AnalysisException(
+          format("Impala only supports UPDATE on Paimon tables, not %s: %s",
+              getClass().getSimpleName(), dstTbl.getFullName()));
+    }
+    // Only Kudu, Iceberg and Paimon (UPDATE only) tables can be modified.
+    if (!(dstTbl instanceof FeKuduTable) && !(dstTbl instanceof FeIcebergTable)
+        && !(dstTbl instanceof FePaimonTable)) {
       throw new AnalysisException(
           format("Impala only supports modifying Kudu and Iceberg tables, " +
               "but the following table is neither: %s",
               dstTbl.getFullName()));
     }
     Analyzer.ensureTableWriteSupported(dstTbl, true);
-    if (dstTbl instanceof FeIcebergTable) {
+    if (dstTbl instanceof FeIcebergTable || dstTbl instanceof FePaimonTable) {
       setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
     }
     // Make sure that the user is allowed to modify the target table. Use ALL because no

@@ -46,12 +46,14 @@ import org.apache.impala.catalog.ScalarType;
 import org.apache.impala.catalog.Table;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonBranchTable;
 import org.apache.impala.catalog.paimon.PaimonImpalaTypeUtils;
 import org.apache.impala.catalog.paimon.PaimonIncrementalTable;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
+import org.apache.impala.catalog.paimon.PaimonSearchTable;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.planner.paimon.PaimonWriteRouter;
@@ -66,6 +68,7 @@ import org.apache.paimon.CoreOptions;
 import org.apache.paimon.catalog.CatalogUtils;
 import org.apache.paimon.options.OptionsUtils;
 import org.apache.paimon.partition.Partition;
+import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.utils.InternalRowPartitionComputer;
@@ -212,6 +215,57 @@ public class PaimonAnalyzer {
             "Impala does not support INSERT OVERWRITE into Paimon table %s: %s",
             table.getFullName(), owReason));
       }
+    }
+  }
+
+  /**
+   * Check that the target of an UPDATE statement is a primary-key Paimon table that the
+   * JNI writer can write with row kinds. UPDATE emits UPDATE_AFTER rows, which only the
+   * deduplicate merge engine on fixed bucket tables handles as a plain upsert.
+   */
+  public static void analyzeUpdateTarget(FePaimonTable table, Analyzer analyzer)
+      throws AnalysisException {
+    analyzeModifyTarget(table, analyzer, "UPDATE");
+  }
+
+  private static void analyzeModifyTarget(FePaimonTable table, Analyzer analyzer,
+      String operation) throws AnalysisException {
+    if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
+        || table instanceof PaimonIncrementalTable || table instanceof PaimonBranchTable
+        || table instanceof PaimonSearchTable) {
+      throw new AnalysisException(String.format(
+          "Impala does not support %s on Paimon system, time travel, branch or search "
+              + "table: %s", operation, table.getFullName()));
+    }
+    FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(table);
+    if (fileStoreTable == null) {
+      throw new AnalysisException(String.format(
+          "Impala does not support %s on Paimon table %s: not a file store table",
+          operation, table.getFullName()));
+    }
+    if (analyzer.getQueryOptions().getPaimon_write_type()
+        == TPaimonWriteTypeMode.NATIVE) {
+      throw new AnalysisException(String.format(
+          "Impala cannot use native %s on Paimon table %s: %s is written by the JNI "
+              + "writer", operation, table.getFullName(), operation));
+    }
+    String reason = null;
+    if (fileStoreTable.primaryKeys().isEmpty()) {
+      reason = "the table has no primary key";
+    } else if (fileStoreTable.bucketMode() != BucketMode.HASH_FIXED) {
+      reason = String.format("bucket mode %s is not supported",
+          fileStoreTable.bucketMode());
+    } else if (fileStoreTable.coreOptions().mergeEngine()
+        != CoreOptions.MergeEngine.DEDUPLICATE) {
+      reason = String.format("merge engine '%s' is not supported",
+          fileStoreTable.coreOptions().mergeEngine());
+    } else {
+      reason = PaimonWriteUtil.getUnsupportedJniWriteReason(fileStoreTable);
+    }
+    if (reason != null) {
+      throw new AnalysisException(String.format(
+          "Impala does not support %s on Paimon table %s: %s",
+          operation, table.getFullName(), reason));
     }
   }
 

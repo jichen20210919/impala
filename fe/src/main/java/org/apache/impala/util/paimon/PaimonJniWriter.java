@@ -90,6 +90,10 @@ public class PaimonJniWriter implements AutoCloseable {
   // DISTRIBUTED cross-partition: parallel sinks use write(row, assignedBucket).
   private final boolean distributedKeyDynamicCrossPartition_;
   private final InternalRow.FieldGetter[] rowFieldGetters_;
+  // Non-null if the Arrow batches start with a '_VALUE_KIND' column that must be turned
+  // into the row kind of plain (fixed bucket) writes, e.g. for UPDATE and DELETE. The
+  // getters read the table fields that follow the '_VALUE_KIND' column.
+  private final InternalRow.FieldGetter[] valueKindStrippedGetters_;
   private final CommitMessageSerializer serializer_ = new CommitMessageSerializer();
   private final TableWriteImpl<?> tableWriteImpl_;
   private final boolean needFullCompaction_;
@@ -143,8 +147,15 @@ public class PaimonJniWriter implements AutoCloseable {
       readFields.add(SpecialFields.VALUE_KIND);
       readFields.addAll(writeTable.rowType().getFields());
       arrowReader_ = new ArrowBatchReader(new RowType(readFields), true);
+      RowType rowType = writeTable.rowType();
+      valueKindStrippedGetters_ = new InternalRow.FieldGetter[rowType.getFieldCount()];
+      for (int i = 0; i < valueKindStrippedGetters_.length; i++) {
+        valueKindStrippedGetters_[i] = InternalRow.createFieldGetter(
+            rowType.getFields().get(i).type(), i + 1);
+      }
     } else {
       arrowReader_ = new ArrowBatchReader(writeTable.rowType(), true);
+      valueKindStrippedGetters_ = null;
     }
     // Lookup/compaction spill may need a temp directory even for write-only tables.
     ioManager_ = IOManager.create(System.getProperty("java.io.tmpdir"));
@@ -295,6 +306,8 @@ public class PaimonJniWriter implements AutoCloseable {
           }
           byte kindByte = valueKinds[rowIdx];
           writeRowWithBucket(rowWithKind(row, kindByte), buckets[rowIdx]);
+        } else if (valueKindStrippedGetters_ != null) {
+          writeRow(stripValueKind(row));
         } else {
           writeRow(row);
         }
@@ -323,6 +336,20 @@ public class PaimonJniWriter implements AutoCloseable {
   private void trackSinkRecord(SinkRecord record) {
     if (record == null) return;
     writtenBuckets_.add(new WrittenBucket(record.partition().copy(), record.bucket()));
+  }
+
+  /**
+   * Converts a row whose first field is the '_VALUE_KIND' column to a row of the table
+   * fields that has the row kind of that column.
+   */
+  private InternalRow stripValueKind(InternalRow row) {
+    GenericRow out = new GenericRow(valueKindStrippedGetters_.length);
+    out.setRowKind(RowKind.fromByteValue(row.getByte(0)));
+    for (int i = 0; i < valueKindStrippedGetters_.length; i++) {
+      if (row.isNullAt(i + 1)) continue;
+      out.setField(i, valueKindStrippedGetters_[i].getFieldOrNull(row));
+    }
+    return out;
   }
 
   private InternalRow rowWithKind(InternalRow row, byte valueKindByte) {

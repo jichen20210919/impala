@@ -96,6 +96,7 @@ import org.apache.impala.analysis.DropTableOrViewStmt;
 import org.apache.impala.analysis.GrantRevokePrivStmt;
 import org.apache.impala.analysis.GrantRevokeRoleStmt;
 import org.apache.impala.analysis.InsertStmt;
+import org.apache.impala.analysis.UpdateStmt;
 import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.ParsedStatement;
 import org.apache.impala.analysis.Parser;
@@ -3420,8 +3421,14 @@ public class Frontend {
           addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
               analysisResult.getDeleteStmt(), TIcebergOperation.DELETE);
         } else if (analysisResult.isUpdateStmt()) {
-          addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
-              analysisResult.getUpdateStmt(), TIcebergOperation.UPDATE);
+          UpdateStmt updateStmt = analysisResult.getUpdateStmt();
+          if (updateStmt.isTargetTablePaimonTable()) {
+            addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
+                (FePaimonTable) updateStmt.getTargetTable(), TPaimonOperation.UPDATE);
+          } else {
+            addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
+                updateStmt, TIcebergOperation.UPDATE);
+          }
         } else if (analysisResult.isOptimizeStmt()) {
           addFinalizationParamsForIcebergOptimize(queryCtx, queryExecRequest,
               analysisResult.getOptimizeStmt());
@@ -3585,6 +3592,49 @@ public class Frontend {
     }
     addFinalizationParamsForInsert(queryCtx, queryExecRequest,
         targetTable, insertStmt.getWriteId(), insertStmt.isOverwrite());
+  }
+
+  /**
+   * Add the finalize params for an UPDATE or DELETE of a Paimon table. Like for INSERT,
+   * the new data files are committed by catalogd from the Paimon commit messages of the
+   * table sinks.
+   */
+  private static void addFinalizationParamsForPaimonModify(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, FePaimonTable table,
+      TPaimonOperation operation) {
+    FileStoreTable paimonTable = PaimonWriteUtil.getFileStoreTable(table);
+    Preconditions.checkNotNull(paimonTable);
+    TFinalizeParams finalizeParams = new TFinalizeParams();
+    finalizeParams.setIs_overwrite(false);
+    finalizeParams.setHdfs_base_dir(paimonTable.location().toString());
+    finalizeParams.setTable_name(table.getTableName().getTbl());
+    finalizeParams.setTable_id(DescriptorTable.TABLE_SINK_ID);
+    String db = table.getTableName().getDb();
+    finalizeParams.setTable_db(db == null ? queryCtx.session.database : db);
+
+    TPaimonDmlFinalizeParams paimonParams = new TPaimonDmlFinalizeParams();
+    paimonParams.setOperation(operation);
+    String commitUser = PrintId(queryCtx.getQuery_id());
+    paimonParams.setCommit_user(commitUser);
+    finalizeParams.setPaimon_params(paimonParams);
+    queryExecRequest.setFinalize_params(finalizeParams);
+    setPaimonSinkCommitUser(queryExecRequest, commitUser);
+  }
+
+  /** Shares 'commitUser' with every Paimon table sink of the query. */
+  private static void setPaimonSinkCommitUser(
+      TQueryExecRequest queryExecRequest, String commitUser) {
+    if (!queryExecRequest.isSetPlan_exec_info()) return;
+    for (TPlanExecInfo planExecInfo : queryExecRequest.plan_exec_info) {
+      if (planExecInfo.fragments == null) continue;
+      for (TPlanFragment fragment : planExecInfo.fragments) {
+        if (fragment.output_sink == null || fragment.output_sink.table_sink == null) {
+          continue;
+        }
+        if (!fragment.output_sink.table_sink.isSetPaimon_table_sink()) continue;
+        fragment.output_sink.table_sink.paimon_table_sink.setCommit_user(commitUser);
+      }
+    }
   }
 
   /**

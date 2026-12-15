@@ -24,6 +24,7 @@ import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.DescriptorTable;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.LiteralExpr;
+import org.apache.impala.analysis.NumericLiteral;
 import org.apache.impala.analysis.PartitionKeyValue;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.SlotRef;
@@ -31,6 +32,7 @@ import org.apache.impala.common.ImpalaException;
 import org.apache.impala.planner.PaimonCrossPartitionInsertPlanner;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
@@ -53,6 +55,7 @@ import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataTypeRoot;
+import org.apache.paimon.types.RowKind;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -127,8 +130,8 @@ public class PaimonTableSink extends TableSink {
   }
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
-      List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered) {
-    super(targetTable, Op.INSERT, buildSinkOutputExprs(targetTable, partitionKeyExprs,
+      List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered, Op sinkOp) {
+    super(targetTable, sinkOp, buildSinkOutputExprs(targetTable, partitionKeyExprs,
         outputExprs));
     Preconditions.checkState(targetTable instanceof FePaimonTable);
     partitionKeyExprs_ = partitionKeyExprs;
@@ -136,6 +139,20 @@ public class PaimonTableSink extends TableSink {
     inputIsClustered_ = inputIsClustered;
     paimonTable_ = PaimonWriteUtil.getFileStoreTable((FePaimonTable) targetTable);
     Preconditions.checkNotNull(paimonTable_);
+    if (sinkOp != Op.INSERT) {
+      Preconditions.checkState(sinkOp == Op.UPDATE);
+      addConstantValueKindOutputExpr(RowKind.UPDATE_AFTER);
+    }
+  }
+
+  /**
+   * Appends a constant TINYINT output expr holding the Paimon {@link RowKind} of every
+   * row written by an UPDATE statement. The JNI writer reads it as the Arrow
+   * '_VALUE_KIND' column.
+   */
+  private void addConstantValueKindOutputExpr(RowKind rowKind) {
+    outputExprs_.add(NumericLiteral.create(rowKind.toByteValue(), Type.TINYINT));
+    valueKindOutputExprIdx_ = outputExprs_.size() - 1;
   }
 
   private static List<Expr> buildSinkOutputExprs(FeTable table,
@@ -157,6 +174,14 @@ public class PaimonTableSink extends TableSink {
     TPaimonWriteTypeMode mode = TPaimonWriteTypeMode.AUTO;
     if (queryOptions != null && queryOptions.isSetPaimon_write_type()) {
       mode = queryOptions.getPaimon_write_type();
+    }
+    if (sinkOp_ != Op.INSERT) {
+      // Only the JNI writer writes UPDATE_AFTER and DELETE rows, and only to fixed
+      // bucket tables, so cross-partition inserts do not apply.
+      crossPartitionInsertMode_ = TPaimonCrossPartitionInsertMode.OFF;
+      writeFallbackReason_ = "dml:" + sinkOp_.name().toLowerCase();
+      writeType_ = TPaimonWriteType.PAIMON_WRITE_JNI;
+      return;
     }
     writeFallbackReason_ = PaimonWriteRouter.nativeFallbackReason(mode, paimonTable_);
     if (writeFallbackReason_ == null) {
@@ -238,7 +263,9 @@ public class PaimonTableSink extends TableSink {
       for (Expr expr : partitionKeyExprs_) keys.add(expr.toSql());
       detail.append(", PARTITION-KEYS=(").append(String.join(",", keys)).append(")");
     }
-    output.append(String.format("%sWRITE TO PAIMON [%s%s]\n", prefix,
+    String opLabel = sinkOp_ == Op.INSERT ?
+        "WRITE TO" : sinkOp_.toExplainString();
+    output.append(String.format("%s%s PAIMON [%s%s]\n", prefix, opLabel,
         targetTable_.getFullName(), detail));
     if (explainLevel.ordinal() > TExplainLevel.MINIMAL.ordinal()) {
       String writeTypeStr =

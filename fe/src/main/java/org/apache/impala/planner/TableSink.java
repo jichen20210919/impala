@@ -132,10 +132,9 @@ public abstract class TableSink extends DataSink {
     Preconditions.checkNotNull(referencedColumns);
     Preconditions.checkNotNull(sortProperties.first);
     if (table instanceof FePaimonTable) {
-      // Paimon only supports inserts.
-      Preconditions.checkState(sinkAction == Op.INSERT);
-      return new PaimonTableSink(
-          table, partitionKeyExprs, outputExprs, overwrite, inputIsClustered);
+      Preconditions.checkState(sinkAction == Op.INSERT || sinkAction == Op.UPDATE);
+      return new PaimonTableSink(table, partitionKeyExprs, outputExprs, overwrite,
+          inputIsClustered, sinkAction);
     }
     if (table instanceof FeIcebergTable) {
       if (sinkAction == Op.INSERT) {
