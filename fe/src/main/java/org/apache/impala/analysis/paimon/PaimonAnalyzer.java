@@ -37,6 +37,8 @@ import org.apache.impala.analysis.ShowStatsStmt;
 import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.analysis.StringLiteral;
 import org.apache.impala.catalog.Column;
+import org.apache.impala.catalog.FeFsTable;
+import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.PrimitiveType;
@@ -54,6 +56,7 @@ import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.planner.paimon.PaimonWriteRouter;
 import org.apache.impala.thrift.TBucketType;
+import org.apache.impala.thrift.THdfsFileFormat;
 import org.apache.impala.thrift.TPaimonCatalog;
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
 import org.apache.impala.thrift.TPaimonWriteTypeMode;
@@ -210,6 +213,48 @@ public class PaimonAnalyzer {
       throw new AnalysisException(String.format(
           "ALTER TABLE not allowed on Paimon table %s: not a file store table",
           table.getFullName()));
+    }
+  }
+
+  /**
+   * Check a CREATE TABLE LIKE statement that creates or clones a Paimon table.
+   * 'fileFormat' is the format of the new table, or null if it is the format of
+   * 'srcTable'. Paimon tables can be created from Paimon tables and from HDFS tables.
+   */
+  public static void analyzeCreateTableLike(FeTable srcTable,
+      @Nullable THdfsFileFormat fileFormat, boolean isExternal, boolean hasSortColumns)
+      throws AnalysisException {
+    if (srcTable instanceof FePaimonTable) {
+      if (fileFormat != null && fileFormat != THdfsFileFormat.PAIMON) {
+        throw new AnalysisException(String.format("CREATE TABLE LIKE is not " +
+            "supported for creating %s table from Paimon table %s.", fileFormat,
+            srcTable.getFullName()));
+      }
+      if (PaimonWriteUtil.getFileStoreTable((FePaimonTable) srcTable) == null) {
+        throw new AnalysisException(String.format("CREATE TABLE LIKE is not " +
+            "supported for Paimon table %s: not a file store table",
+            srcTable.getFullName()));
+      }
+    } else {
+      if (!(srcTable instanceof FeFsTable) || srcTable instanceof FeIcebergTable) {
+        throw new AnalysisException(String.format("CREATE TABLE LIKE is not " +
+            "supported for creating PAIMON table from table %s. The source table " +
+            "must be a Paimon or HDFS table.", srcTable.getFullName()));
+      }
+      for (Column col : srcTable.getColumns()) {
+        if (!PaimonImpalaTypeUtils.isSupportedColumnType(col.getType())) {
+          throw new AnalysisException("Tables stored by Paimon do not support the " +
+              "column " + col.getName() + " type: " + col.getType().toSql());
+        }
+      }
+    }
+    if (isExternal) {
+      throw new AnalysisException(
+          "CREATE EXTERNAL TABLE LIKE is not supported for PAIMON tables.");
+    }
+    if (hasSortColumns) {
+      throw new AnalysisException(
+          "SORT BY is not supported by CREATE TABLE LIKE for PAIMON tables.");
     }
   }
 

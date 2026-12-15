@@ -1,0 +1,121 @@
+====
+---- QUERY
+CREATE TABLE pk_src (
+  id INT COMMENT 'the id',
+  name STRING,
+  amount DECIMAL(10,2)
+)
+PARTITIONED BY (dt STRING)
+COMMENT 'source table'
+STORED AS PAIMON
+TBLPROPERTIES ('primary-key'='id,dt', 'bucket'='2',
+  'snapshot.num-retained.max'='20');
+INSERT INTO pk_src PARTITION (dt='d1') VALUES (1, 'a', 1.10);
+---- RUNTIME_PROFILE
+NumModifiedRows: 1
+====
+---- QUERY
+CREATE TABLE pk_like LIKE pk_src;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# The new table is empty and has the schema of the source table.
+SELECT count(*) FROM pk_like;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+DESCRIBE pk_like;
+---- RESULTS
+'dt','string',''
+'id','int','the id'
+'name','string',''
+'amount','decimal(10,2)',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+SELECT schema_id, partition_keys, primary_keys, `comment`
+FROM $DATABASE.pk_like.`schemas`;
+---- RESULTS
+0,'["dt"]','["id","dt"]','source table'
+---- TYPES
+BIGINT, STRING, STRING, STRING
+====
+---- QUERY
+SELECT * FROM $DATABASE.pk_like.`options`
+WHERE key IN ('bucket', 'snapshot.num-retained.max', 'path');
+---- RESULTS
+'bucket','2'
+'snapshot.num-retained.max','20'
+---- TYPES
+STRING, STRING
+====
+---- QUERY
+# The new table is a primary key table with its own location.
+INSERT INTO pk_like PARTITION (dt='d1') VALUES (1, 'x', 1.00), (2, 'y', 2.00);
+INSERT INTO pk_like PARTITION (dt='d1') VALUES (2, 'yy', 22.00);
+SELECT id, name, amount, dt FROM pk_like ORDER BY id;
+---- RESULTS
+1,'x',1.00,'d1'
+2,'yy',22.00,'d1'
+---- TYPES
+INT, STRING, DECIMAL, STRING
+====
+---- QUERY
+SELECT id, name, amount, dt FROM pk_src;
+---- RESULTS
+1,'a',1.10,'d1'
+---- TYPES
+INT, STRING, DECIMAL, STRING
+====
+---- QUERY
+CREATE TABLE IF NOT EXISTS pk_like LIKE pk_src;
+---- RESULTS
+'Table already exists.'
+====
+---- QUERY
+# A Paimon table from an HDFS table.
+CREATE TABLE hdfs_like LIKE functional.alltypestiny STORED AS PAIMON;
+DESCRIBE hdfs_like;
+---- RESULTS
+'year','int',''
+'month','int',''
+'id','int',''
+'bool_col','boolean',''
+'tinyint_col','tinyint',''
+'smallint_col','smallint',''
+'int_col','int',''
+'bigint_col','bigint',''
+'float_col','float',''
+'double_col','double',''
+'date_string_col','string',''
+'string_col','string',''
+'timestamp_col','timestamp',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+INSERT INTO hdfs_like PARTITION (year, month)
+SELECT id, bool_col, tinyint_col, smallint_col, int_col, bigint_col, float_col,
+  double_col, date_string_col, string_col, timestamp_col, year, month
+FROM functional.alltypestiny;
+SELECT count(*), count(distinct month) FROM hdfs_like;
+---- RESULTS
+8,4
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SHOW PARTITIONS hdfs_like;
+---- RESULTS
+row_regex:'year=2009/month=\d',2,1,\d+,\d+
+row_regex:'year=2009/month=\d',2,1,\d+,\d+
+row_regex:'year=2009/month=\d',2,1,\d+,\d+
+row_regex:'year=2009/month=\d',2,1,\d+,\d+
+---- TYPES
+STRING, BIGINT, BIGINT, BIGINT, BIGINT
+====
