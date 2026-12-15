@@ -20,6 +20,7 @@ package org.apache.impala.analysis;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.DataSourceTable;
 import org.apache.impala.catalog.FeDataSourceTable;
@@ -29,6 +30,7 @@ import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.IcebergTable;
 import org.apache.impala.catalog.KuduColumn;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.util.IcebergSchemaConverter;
 import org.apache.impala.thrift.TAlterTableAlterColParams;
@@ -237,6 +239,10 @@ public class AlterTableAlterColStmt extends AlterTableStmt {
       if (alterColumnSetStmt && newColDef_.hasIcebergSchemaDefault()) {
         IcebergSchemaConverter.validateIcebergDdlDefaultType(newColDef_.getType());
       }
+    }
+
+    if (t instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableChangeColumn((FePaimonTable) t, column, newColDef_);
     }
 
     if (t instanceof FeDataSourceTable) {

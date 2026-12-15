@@ -20,6 +20,7 @@ package org.apache.impala.analysis;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.DataSourceTable;
 import org.apache.impala.catalog.FeDataSourceTable;
@@ -28,6 +29,7 @@ import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.IcebergTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TAlterTableAddColsParams;
 import org.apache.impala.thrift.TAlterTableParams;
@@ -152,6 +154,8 @@ public class AlterTableAddColsStmt extends AlterTableStmt {
       } else if (c.hasKuduOptions()) {
         throw new AnalysisException("The specified column options are only supported " +
             "in Kudu and Iceberg tables: " + c.toString());
+      } else if (t instanceof FePaimonTable) {
+        PaimonAnalyzer.analyzeAlterTableAddColumn(c);
       } else if (t instanceof FeDataSourceTable) {
         if (!DataSourceTable.isSupportedColumnType(c.getType())) {
           throw new AnalysisException("Tables stored by JDBC do not support the " +

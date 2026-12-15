@@ -24,10 +24,12 @@ import static org.apache.paimon.CoreOptions.PARTITION_GENERATE_LEGACY_NAME;
 import static org.apache.paimon.utils.HadoopUtils.HADOOP_LOAD_DEFAULT_CONFIG;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.flatbuffers.FlatBufferBuilder;
 
 import org.apache.commons.lang3.SerializationUtils;
+import org.apache.hadoop.hive.common.StatsSetupConst;
 import org.apache.hadoop.hive.conf.HiveConf;
 import org.apache.hadoop.hive.metastore.TableType;
 import org.apache.hadoop.hive.metastore.api.BinaryColumnStatsData;
@@ -165,6 +167,32 @@ public class PaimonUtil {
   public static final String PAIMON_REST_URI = "paimon.rest.uri";
   /** Optional warehouse for REST catalog. */
   public static final String PAIMON_REST_WAREHOUSE = "paimon.rest.warehouse";
+  public static final String TBL_PROP_COMMENT = "comment";
+
+  // Table properties that cannot be changed by ALTER TABLE SET/UNSET TBLPROPERTIES:
+  // they locate the table or define its partitioning and primary key.
+  public static final Set<String> ALTER_PROTECTED_PROPERTIES = ImmutableSet.of(
+      CoreOptions.PATH.key(), PAIMON_CATALOG, PAIMON_HADOOP_CATALOG_LOCATION,
+      PAIMON_TABLE_IDENTIFIER, PAIMON_TABLE_LOCATION, STORAGE_HANDLER,
+      CoreOptions.PRIMARY_KEY.key(), CoreOptions.PARTITION.key());
+
+  // Table properties that belong to HMS rather than to the Paimon table options.
+  private static final Set<String> HMS_ONLY_PROPERTIES = ImmutableSet.of(
+      org.apache.impala.catalog.Table.TBL_PROP_EXTERNAL_TABLE,
+      org.apache.impala.catalog.Table.TBL_PROP_EXTERNAL_TABLE_PURGE,
+      org.apache.impala.catalog.Table.TBL_PROP_LAST_DDL_TIME,
+      StatsSetupConst.ROW_COUNT, StatsSetupConst.TOTAL_SIZE,
+      StatsSetupConst.RAW_DATA_SIZE, StatsSetupConst.NUM_FILES,
+      StatsSetupConst.COLUMN_STATS_ACCURATE);
+  private static final String IMPALA_PROPERTY_PREFIX = "impala.";
+
+  /**
+   * Returns true if the table property 'key' is stored only in HMS and is not a Paimon
+   * table option. The table comment is stored in both places and is not included.
+   */
+  public static boolean isHmsOnlyProperty(String key) {
+    return HMS_ONLY_PROPERTIES.contains(key) || key.startsWith(IMPALA_PROPERTY_PREFIX);
+  }
 
   private static final HiveConf hiveConf_ = new HiveConf();
   public static Catalog catalog_ = null;

@@ -18,9 +18,11 @@
 package org.apache.impala.analysis;
 
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeHBaseTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TAlterTableDropColParams;
 import org.apache.impala.thrift.TAlterTableParams;
@@ -86,6 +88,9 @@ public class AlterTableDropColStmt extends AlterTableStmt {
     if (column.isHidden()) {
       throw new AnalysisException(String.format(
           "Hidden column '%s' of table '%s' cannot be dropped.", colName_, t.getName()));
+    }
+    if (t instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableDropColumn((FePaimonTable) t, colName_);
     }
   }
 }
