@@ -23,6 +23,8 @@ import org.apache.commons.lang3.SerializationUtils;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.DescriptorTable;
 import org.apache.impala.analysis.Expr;
+import org.apache.impala.analysis.LiteralExpr;
+import org.apache.impala.analysis.PartitionKeyValue;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.common.ImpalaException;
@@ -54,7 +56,9 @@ import org.apache.paimon.types.DataTypeRoot;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Sink that writes rows into a Paimon table through the JNI BatchTableWrite path or the
@@ -82,6 +86,45 @@ public class PaimonTableSink extends TableSink {
       TPaimonCrossPartitionInsertMode.OFF;
   private int assignedBucketOutputExprIdx_ = -1;
   private int valueKindOutputExprIdx_ = -1;
+  private PaimonOverwriteSpec overwriteSpec_ = PaimonOverwriteSpec.insert();
+  private boolean hasDynamicPartitionKey_ = false;
+
+  public void setOverwriteSpec(PaimonOverwriteSpec overwriteSpec) {
+    overwriteSpec_ = Preconditions.checkNotNull(overwriteSpec);
+  }
+
+  public void setHasDynamicPartitionKey(boolean hasDynamicPartitionKey) {
+    hasDynamicPartitionKey_ = hasDynamicPartitionKey;
+  }
+
+  /**
+   * Uses {@link #overwriteSpec_} when set in {@link org.apache.impala.analysis.InsertStmt
+   * #createDataSink()}; otherwise infers scope from analyzed partition key exprs.
+   */
+  private PaimonOverwriteSpec resolveOverwriteSpecForThrift() {
+    if (!overwrite_) return PaimonOverwriteSpec.insert();
+    if (hasDynamicPartitionKey_) {
+      return PaimonOverwriteSpec.fromFinalizeParams(true, null);
+    }
+    if (overwriteSpec_.isOverwrite()) return overwriteSpec_;
+    if (paimonTable_.partitionKeys().isEmpty()) {
+      return PaimonOverwriteSpec.fromFinalizeParams(true, new HashMap<>());
+    }
+    String defaultName = paimonTable_.coreOptions().partitionDefaultName();
+    Map<String, String> staticPart = new HashMap<>();
+    List<String> partitionKeys = paimonTable_.partitionKeys();
+    Preconditions.checkState(partitionKeyExprs_.size() == partitionKeys.size());
+    for (int i = 0; i < partitionKeyExprs_.size(); i++) {
+      Expr expr = partitionKeyExprs_.get(i);
+      if (!expr.isConstant()) {
+        return PaimonOverwriteSpec.fromFinalizeParams(true, null);
+      }
+      staticPart.put(partitionKeys.get(i),
+          PartitionKeyValue.getPartitionKeyValueString(
+              (LiteralExpr) expr, defaultName));
+    }
+    return PaimonOverwriteSpec.fromFinalizeParams(true, staticPart);
+  }
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
       List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered) {
@@ -271,10 +314,11 @@ public class PaimonTableSink extends TableSink {
     if (writeType_ == null) resolveWriteRouting(null);
     TPaimonTableSink paimonSink = new TPaimonTableSink();
     paimonSink.setTable_location(paimonTable_.location().toString());
+    PaimonOverwriteSpec overwriteSpec = resolveOverwriteSpecForThrift();
     if (overwrite_) {
       paimonSink.setIs_overwrite(true);
+      overwriteSpec.applyToTableSink(paimonSink);
     }
-    PaimonOverwriteSpec overwriteSpec = PaimonOverwriteSpec.fromTableSink(paimonSink);
     paimonSink.setWrite_options(
         PaimonWriteUtil.getWriteOptions(paimonTable_, overwriteSpec));
     List<String> fieldNames = new ArrayList<>();

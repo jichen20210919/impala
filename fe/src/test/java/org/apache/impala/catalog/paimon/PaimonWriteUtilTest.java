@@ -64,16 +64,96 @@ public class PaimonWriteUtilTest {
   @Test
   public void testCrossPartitionOverwriteRejected() throws Exception {
     FileStoreTable table = createKeyDynamicTable();
-    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
         table, PaimonOverwriteSpec.fromFinalizeParams(true,
             java.util.Collections.singletonMap("dt", "2024-01-01")),
         TPaimonCrossPartitionInsertMode.SINGLE));
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true, null),
+        TPaimonCrossPartitionInsertMode.SINGLE));
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true, null),
+        TPaimonCrossPartitionInsertMode.DISTRIBUTED));
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true,
+            java.util.Collections.singletonMap("dt", "p1")),
+        TPaimonCrossPartitionInsertMode.DISTRIBUTED));
+    assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true, new java.util.HashMap<>()),
+        TPaimonCrossPartitionInsertMode.DISTRIBUTED));
     assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
         table, PaimonOverwriteSpec.fromFinalizeParams(true, new java.util.HashMap<>()),
         TPaimonCrossPartitionInsertMode.SINGLE));
     FileStoreTable pkPartTable = createPartitionInPkTable();
     assertNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
         pkPartTable, PaimonOverwriteSpec.fromFinalizeParams(true, new java.util.HashMap<>()),
+        TPaimonCrossPartitionInsertMode.SINGLE));
+  }
+
+  @Test
+  public void testCrossPartitionInsertRejectsNonDeduplicateMerge() throws Exception {
+    FileStoreTable table = createKeyDynamicTableWithOptions(
+        Schema.newBuilder()
+            .column("id", DataTypes.INT().notNull())
+            .column("amount", DataTypes.BIGINT())
+            .column("dt", DataTypes.STRING())
+            .primaryKey("id")
+            .partitionKeys("dt")
+            .option(CoreOptions.MERGE_ENGINE.key(), "aggregation")
+            .option("fields.amount.aggregate-function", "sum")
+            .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+            .build());
+    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionInsertReason(table));
+  }
+
+  @Test
+  public void testCrossPartitionInsertRejectsIndexTtl() throws Exception {
+    FileStoreTable table = createKeyDynamicTableWithOptions(
+        Schema.newBuilder()
+            .column("id", DataTypes.INT().notNull())
+            .column("name", DataTypes.STRING())
+            .column("dt", DataTypes.STRING())
+            .primaryKey("id")
+            .partitionKeys("dt")
+            .option(CoreOptions.CROSS_PARTITION_UPSERT_INDEX_TTL.key(), "1h")
+            .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+            .build());
+    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionInsertReason(table));
+  }
+
+  @Test
+  public void testCrossPartitionOverwriteRejectsNonDeduplicateMerge() throws Exception {
+    FileStoreTable table = createKeyDynamicTableWithOptions(
+        Schema.newBuilder()
+            .column("id", DataTypes.INT().notNull())
+            .column("amount", DataTypes.BIGINT())
+            .column("dt", DataTypes.STRING())
+            .primaryKey("id")
+            .partitionKeys("dt")
+            .option(CoreOptions.MERGE_ENGINE.key(), "aggregation")
+            .option("fields.amount.aggregate-function", "sum")
+            .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+            .build());
+    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true, null),
+        TPaimonCrossPartitionInsertMode.SINGLE));
+  }
+
+  @Test
+  public void testCrossPartitionOverwriteRejectsIndexTtl() throws Exception {
+    FileStoreTable table = createKeyDynamicTableWithOptions(
+        Schema.newBuilder()
+            .column("id", DataTypes.INT().notNull())
+            .column("name", DataTypes.STRING())
+            .column("dt", DataTypes.STRING())
+            .primaryKey("id")
+            .partitionKeys("dt")
+            .option(CoreOptions.CROSS_PARTITION_UPSERT_INDEX_TTL.key(), "1h")
+            .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+            .build());
+    assertNotNull(PaimonWriteUtil.getUnsupportedCrossPartitionOverwriteReason(
+        table, PaimonOverwriteSpec.fromFinalizeParams(true,
+            java.util.Collections.singletonMap("dt", "p1")),
         TPaimonCrossPartitionInsertMode.SINGLE));
   }
 
@@ -89,14 +169,18 @@ public class PaimonWriteUtilTest {
   }
 
   private static FileStoreTable createKeyDynamicTable() throws Exception {
-    Schema schema = Schema.newBuilder()
+  return createKeyDynamicTableWithOptions(Schema.newBuilder()
         .column("id", DataTypes.INT().notNull())
         .column("name", DataTypes.STRING())
         .column("dt", DataTypes.STRING())
         .primaryKey("id")
         .partitionKeys("dt")
         .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
-        .build();
+        .build());
+  }
+
+  private static FileStoreTable createKeyDynamicTableWithOptions(Schema schema)
+      throws Exception {
     File warehouse = Files.createTempDirectory("paimon-key-dynamic").toFile();
     Options options = new Options();
     options.set(CatalogOptions.WAREHOUSE, warehouse.getAbsolutePath());

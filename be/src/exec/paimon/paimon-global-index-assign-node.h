@@ -54,6 +54,8 @@ class PaimonGlobalIndexAssignPlanNode : public PlanNode {
   std::vector<TSlotId> data_column_slot_ids_;
   std::vector<std::string> data_column_names_;
   int32_t num_assigners_ = 1;
+  int32_t cross_partition_statement_mode_ = 0;
+  std::string static_overwrite_partition_json_;
   std::string jni_tbl_obj_;
   std::vector<ScalarExpr*> data_column_exprs_;
   std::vector<PaimonRowBatchConverter::Field> data_column_fields_;

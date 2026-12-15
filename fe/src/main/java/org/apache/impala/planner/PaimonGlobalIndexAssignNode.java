@@ -28,11 +28,18 @@ import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.SlotId;
 import org.apache.impala.analysis.TupleDescriptor;
+import org.apache.impala.analysis.paimon.PaimonInsertOverwriteSpecs;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonCrossPartitionStatementMode;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
+import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.ImpalaException;
+import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.TPaimonGlobalIndexAssignNode;
+import org.apache.impala.util.JsonUtil;
+import org.apache.paimon.table.FileStoreTable;
 import org.apache.impala.thrift.TPlanNode;
 import org.apache.impala.thrift.TPlanNodeType;
 import org.apache.impala.thrift.TQueryOptions;
@@ -52,6 +59,8 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
   private final List<Integer> dataColumnSlotIds_;
   private final List<String> dataColumnNames_;
   private final byte[] jniTblObj_;
+  private final int crossPartitionStatementModeOrdinal_;
+  private final String staticOverwritePartitionJson_;
 
   public PaimonGlobalIndexAssignNode(PlanNodeId id, PlanNode child, FePaimonTable table,
       InsertStmt insertStmt, TupleDescriptor tupleDesc, SlotId recordKindSlotId,
@@ -68,6 +77,20 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
     Table apiTable = table.getPaimonApiTable();
     Preconditions.checkState(apiTable instanceof FileStoreTable);
     jniTblObj_ = SerializationUtils.serialize(apiTable);
+    FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(table);
+    PaimonOverwriteSpec overwriteSpec =
+        PaimonInsertOverwriteSpecs.resolve(insertStmt, fileStoreTable);
+    crossPartitionStatementModeOrdinal_ =
+        PaimonCrossPartitionStatementMode.fromOverwriteSpec(overwriteSpec).ordinal();
+    String staticJson = null;
+    if (overwriteSpec.getScope() == PaimonOverwriteSpec.Scope.STATIC_PARTITION) {
+      try {
+        staticJson = JsonUtil.convertPropertyMapToJSON(overwriteSpec.getStaticPartition());
+      } catch (ImpalaRuntimeException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+    staticOverwritePartitionJson_ = staticJson;
   }
 
   @Override
@@ -114,6 +137,10 @@ public class PaimonGlobalIndexAssignNode extends PlanNode {
     assignNode.setData_column_slot_ids(dataColumnSlotIds_);
     assignNode.setData_column_names(dataColumnNames_);
     assignNode.setNum_assigners(Math.max(1, numInstances_));
+    assignNode.setCross_partition_statement_mode(crossPartitionStatementModeOrdinal_);
+    if (staticOverwritePartitionJson_ != null && !staticOverwritePartitionJson_.isEmpty()) {
+      assignNode.setStatic_overwrite_partition_json(staticOverwritePartitionJson_);
+    }
     msg.setPaimon_global_index_assign_node(assignNode);
   }
 

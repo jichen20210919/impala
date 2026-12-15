@@ -151,19 +151,134 @@ INSERT INTO pin_key_dynamic PARTITION (dt) VALUES (1, 'a', '2024-01-01');
 bucket mode KEY_DYNAMIC is not supported by the JNI writer
 ====
 ---- QUERY
-# TEST-ID: PIN-OW-CROSS-PART-STATIC
+# TEST-ID: PIN-CROSS-PART-MERGE-AGG
 SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
-CREATE TABLE pin_ow_cross_part_static (
+CREATE TABLE pin_cp_merge_agg (
+  id INT,
+  amount BIGINT,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES (
+  'merge-engine'='aggregation',
+  'fields.amount.aggregate-function'='sum'
+);
+INSERT INTO pin_cp_merge_agg PARTITION (dt) VALUES (1, 10, 'p1');
+---- CATCH
+cross-partition insert requires 'merge-engine' = 'deduplicate'
+====
+---- QUERY
+# TEST-ID: PIN-CROSS-PART-INDEX-TTL
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE pin_cp_index_ttl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('cross-partition-upsert.index-ttl'='1h');
+INSERT INTO pin_cp_index_ttl PARTITION (dt) VALUES (1, 'a', 'p1');
+---- CATCH
+'cross-partition-upsert.index-ttl' is not supported
+====
+---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-MERGE-AGG
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE pin_ow_cp_merge_agg (
+  id INT,
+  amount BIGINT,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES (
+  'merge-engine'='aggregation',
+  'fields.amount.aggregate-function'='sum'
+);
+INSERT OVERWRITE pin_ow_cp_merge_agg PARTITION (dt) VALUES (2, 20, 'p1');
+---- CATCH
+cross-partition insert requires 'merge-engine' = 'deduplicate'
+====
+---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-INDEX-TTL
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE pin_ow_cp_index_ttl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('cross-partition-upsert.index-ttl'='1h');
+INSERT OVERWRITE pin_ow_cp_index_ttl VALUES (2, 'b', 'p2');
+---- CATCH
+'cross-partition-upsert.index-ttl' is not supported
+====
+---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-STATIC-OUTSIDE-KEY
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE pin_ow_cp_outside (
   id INT,
   name STRING,
   PRIMARY KEY(id)
 )
 PARTITIONED BY (dt STRING)
 STORED AS PAIMON;
-INSERT INTO pin_ow_cross_part_static PARTITION (dt) VALUES (1, 'a', '2024-01-01');
-INSERT OVERWRITE pin_ow_cross_part_static PARTITION (dt='2024-01-01') VALUES (1, 'aa');
+INSERT INTO pin_ow_cp_outside PARTITION (dt) VALUES (1, 'a', 'p1');
+INSERT INTO pin_ow_cp_outside PARTITION (dt) VALUES (1, 'b', 'p2');
+INSERT OVERWRITE pin_ow_cp_outside PARTITION (dt='p1') VALUES (1, 'aa');
 ---- CATCH
-cross-partition primary-key tables do not support scoped INSERT OVERWRITE
+cross-partition INSERT OVERWRITE conflicts with an existing key in another partition
+====
+---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-STATIC-OUTSIDE-DISTRIBUTED
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
+CREATE TABLE pin_ow_cp_outside_dist (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pin_ow_cp_outside_dist PARTITION (dt) VALUES (1, 'a', 'p1');
+INSERT INTO pin_ow_cp_outside_dist PARTITION (dt) VALUES (1, 'b', 'p2');
+INSERT OVERWRITE pin_ow_cp_outside_dist PARTITION (dt='p1') VALUES (1, 'aa');
+---- CATCH
+cross-partition INSERT OVERWRITE conflicts with an existing key in another partition
+====
+---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-DYNAMIC-UNTOUCHED-KEY
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE pin_ow_cp_dyn_outside (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pin_ow_cp_dyn_outside PARTITION (dt) VALUES (1, 'a', 'p1');
+INSERT INTO pin_ow_cp_dyn_outside PARTITION (dt) VALUES (1, 'b', 'p2');
+INSERT OVERWRITE pin_ow_cp_dyn_outside PARTITION (dt) VALUES (1, 'aa', 'p1');
+---- CATCH
+cross-partition INSERT OVERWRITE conflicts with an existing key in another partition
+====
+---- QUERY
+# TEST-ID: PIN-OW-CROSS-PART-DYNAMIC-UNTOUCHED-DISTRIBUTED
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
+CREATE TABLE pin_ow_cp_dyn_outside_dist (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO pin_ow_cp_dyn_outside_dist PARTITION (dt) VALUES (1, 'a', 'p1');
+INSERT INTO pin_ow_cp_dyn_outside_dist PARTITION (dt) VALUES (1, 'b', 'p2');
+INSERT OVERWRITE pin_ow_cp_dyn_outside_dist PARTITION (dt) VALUES (1, 'aa', 'p1');
+---- CATCH
+cross-partition INSERT OVERWRITE conflicts with an existing key in another partition
 ====
 ---- QUERY
 # TEST-ID: PIN-NATIVE-DYNAMIC

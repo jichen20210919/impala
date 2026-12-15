@@ -204,7 +204,7 @@ class TestPaimonInsertSdkVerify(ImpalaTestSuite):
     ], rows
 
   def test_paimon_insert_sdk_dv_overwrite_after_rows(self, unique_database):
-    """PISDK-OW-DV: DV PK overwrite after existing rows (requires plan 01 fix)."""
+    """PISDK-OW-DV: DV PK overwrite after existing rows (SDK oracle)."""
     create = (
         "CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) "
         "STORED AS PAIMON TBLPROPERTIES ("
@@ -214,6 +214,193 @@ class TestPaimonInsertSdkVerify(ImpalaTestSuite):
         "INSERT INTO %s VALUES (1, 'a'), (2, 'b')",
         "INSERT OVERWRITE %s VALUES (3, 'c')",
         ['id=3|name=c'])
+
+  def test_paimon_insert_sdk_cross_part_whole_overwrite(self, unique_database):
+    """PISDK-OW-CROSS-PART-WHOLE: KEY_DYNAMIC whole-table OW; SDK global PK rows."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE')
+    try:
+      self._run_overwrite_sdk_case(
+          unique_database, 'sdk_ow_cp_whole', create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'p1'), (2, 'b', 'p2')",
+          "INSERT OVERWRITE %s VALUES (3, 'c', 'p3')",
+          ['id=3|name=c|dt=p3'])
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_static_overwrite(self, unique_database):
+    """PISDK-OW-CROSS-PART-STATIC: scoped static OW; untouched partition in SDK."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE')
+    try:
+      self._run_overwrite_sdk_case(
+          unique_database, 'sdk_ow_cp_static', create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'p1'), (2, 'b', 'p2')",
+          "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES (1, 'aa')",
+          [
+              'id=1|name=aa|dt=p1',
+              'id=2|name=b|dt=p2',
+          ])
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_dup_partitions_overwrite(self, unique_database):
+    """PISDK-OW-CROSS-PART-DUP-PARTITIONS: same PK in two parts → one SDK row."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE')
+    try:
+      self._run_overwrite_sdk_case(
+          unique_database, 'sdk_ow_cp_dup_part', create,
+          None,
+          "INSERT OVERWRITE %s PARTITION (dt) "
+          "VALUES (1, 'first', 'p1'), (1, 'last', 'p2')",
+          ['id=1|name=last|dt=p2'])
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_empty_overwrite(self, unique_database):
+    """PISDK-OW-CROSS-PART-EMPTY: empty whole/static/dynamic OW; SDK oracle."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    seed = (
+        "INSERT INTO %s PARTITION (dt) VALUES "
+        "(1, 'a', 'p1'), (2, 'b', 'p2')")
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE')
+    try:
+      tbl = '%s.sdk_ow_cp_empty' % unique_database
+      self.client.execute(create % tbl)
+      self.client.execute(seed % tbl)
+      location = self._get_table_location(tbl)
+
+      self.client.execute(
+          "INSERT OVERWRITE %s "
+          "SELECT id, name, dt FROM %s WHERE id < 0" % (tbl, tbl))
+      assert self._sdk_rows(location) == []
+
+      self.client.execute(seed % tbl)
+      self.client.execute(
+          "INSERT OVERWRITE %s PARTITION (dt='p1') "
+          "SELECT id, name FROM %s WHERE id < 0" % (tbl, tbl))
+      assert self._sdk_rows(location) == [
+          'id=2|name=b|dt=p2',
+      ]
+
+      self.client.execute(seed % tbl)
+      self.client.execute(
+          "INSERT OVERWRITE %s PARTITION (dt) "
+          "SELECT id, name, dt FROM %s WHERE id < 0" % (tbl, tbl))
+      assert self._sdk_rows(location) == [
+          'id=1|name=a|dt=p1',
+          'id=2|name=b|dt=p2',
+      ]
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_dynamic_overwrite(self, unique_database):
+    """PISDK-OW-CROSS-PART-DYNAMIC: dynamic scoped OW; SDK partition scope."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE')
+    try:
+      self._run_overwrite_sdk_case(
+          unique_database, 'sdk_ow_cp_dyn', create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'p1'), (2, 'b', 'p2')",
+          "INSERT OVERWRITE %s PARTITION (dt) VALUES (2, 'bb', 'p2')",
+          [
+              'id=1|name=a|dt=p1',
+              'id=2|name=bb|dt=p2',
+          ])
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_whole_overwrite_distributed(
+      self, unique_database):
+    """PISDK-OW-CROSS-PART-WHOLE-DISTRIBUTED: DISTRIBUTED whole-table OW."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED')
+    try:
+      self._run_overwrite_sdk_case(
+          unique_database, 'sdk_ow_cp_whole_dist', create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'p1'), (2, 'b', 'p2')",
+          "INSERT OVERWRITE %s VALUES (3, 'c', 'p3')",
+          ['id=3|name=c|dt=p3'])
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_static_overwrite_distributed(
+      self, unique_database):
+    """PISDK-OW-CROSS-PART-STATIC-DISTRIBUTED: DISTRIBUTED static scoped OW."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED')
+    try:
+      self._run_overwrite_sdk_case(
+          unique_database, 'sdk_ow_cp_static_dist', create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'p1'), (2, 'b', 'p2')",
+          "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES (1, 'aa')",
+          [
+              'id=1|name=aa|dt=p1',
+              'id=2|name=b|dt=p2',
+          ])
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_static_select_overwrite_distributed(
+      self, unique_database):
+    """PISDK-OW-CROSS-PART-STATIC-SELECT-DISTRIBUTED: static OW SELECT omits dt."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED')
+    try:
+      tbl = '%s.sdk_ow_cp_static_sel_dist' % unique_database
+      self.client.execute(create % tbl)
+      self.client.execute(
+          "INSERT INTO %s PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p1')"
+          % tbl)
+      self.client.execute(
+          "INSERT OVERWRITE %s PARTITION (dt='p1') "
+          "SELECT id, 'aa' FROM %s WHERE dt='p1' AND id=1" % (tbl, tbl))
+      sdk_rows = self._sdk_rows(self._get_table_location(tbl))
+      assert sdk_rows == ['id=1|name=aa|dt=p1'], sdk_rows
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
+
+  def test_paimon_insert_sdk_cross_part_dynamic_overwrite_distributed(
+      self, unique_database):
+    """PISDK-OW-CROSS-PART-DYNAMIC-DISTRIBUTED: DISTRIBUTED dynamic scoped OW."""
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'PARTITIONED BY (dt STRING) STORED AS PAIMON')
+    self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED')
+    try:
+      self._run_overwrite_sdk_case(
+          unique_database, 'sdk_ow_cp_dyn_dist', create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'p1'), (2, 'b', 'p2')",
+          "INSERT OVERWRITE %s PARTITION (dt) VALUES (2, 'bb', 'p2')",
+          [
+              'id=1|name=a|dt=p1',
+              'id=2|name=bb|dt=p2',
+          ])
+    finally:
+      self.client.execute('SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF')
 
   def test_paimon_insert_sdk_static_overwrite(self, unique_database):
     """PISDK-OW-STATIC: static overwrite replaces one partition; others remain."""

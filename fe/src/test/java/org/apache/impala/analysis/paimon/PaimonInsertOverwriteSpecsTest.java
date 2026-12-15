@@ -40,15 +40,58 @@ import java.nio.file.Files;
 
 public class PaimonInsertOverwriteSpecsTest {
   @Test
+  public void crossPartitionStaticOverwriteIsScopedStatic() throws Exception {
+    FileStoreTable table = createKeyDynamicTable();
+    InsertStmt insert = Mockito.mock(InsertStmt.class);
+    Mockito.when(insert.isOverwrite()).thenReturn(true);
+    Mockito.when(insert.isStaticPartitionTarget()).thenReturn(true);
+    org.apache.impala.analysis.PartitionKeyValue pkv =
+        Mockito.mock(org.apache.impala.analysis.PartitionKeyValue.class);
+    Mockito.when(pkv.getColName()).thenReturn("dt");
+    Mockito.when(pkv.getLiteralValue())
+        .thenReturn(new org.apache.impala.analysis.StringLiteral("p1"));
+    Mockito.when(insert.getPartitionKeyValues())
+        .thenReturn(java.util.Collections.singletonList(pkv));
+    PaimonOverwriteSpec spec = PaimonInsertOverwriteSpecs.resolve(insert, table);
+    assertEquals(PaimonOverwriteSpec.Scope.STATIC_PARTITION, spec.getScope());
+    assertEquals(PaimonCrossPartitionStatementMode.OVERWRITE_SCOPED,
+        PaimonCrossPartitionStatementMode.fromOverwriteSpec(spec));
+  }
+
+  @Test
+  public void crossPartitionDynamicClauseIsScopedDynamic() throws Exception {
+    FileStoreTable table = createKeyDynamicTable();
+    InsertStmt insert = Mockito.mock(InsertStmt.class);
+    Mockito.when(insert.isOverwrite()).thenReturn(true);
+    Mockito.when(insert.isStaticPartitionTarget()).thenReturn(false);
+    Mockito.when(insert.getPartitionKeyValues())
+        .thenReturn(java.util.Collections.singletonList(
+            new org.apache.impala.analysis.PartitionKeyValue("dt", null)));
+    assertEquals(PaimonOverwriteSpec.Scope.DYNAMIC_PARTITION,
+        PaimonInsertOverwriteSpecs.resolve(insert, table).getScope());
+  }
+
+  @Test
   public void crossPartitionPartitionlessOverwriteIsWholeTable() throws Exception {
     FileStoreTable table = createKeyDynamicTable();
     InsertStmt insert = Mockito.mock(InsertStmt.class);
     Mockito.when(insert.isOverwrite()).thenReturn(true);
     Mockito.when(insert.isStaticPartitionTarget()).thenReturn(false);
+    Mockito.when(insert.getPartitionKeyValues()).thenReturn(null);
     PaimonOverwriteSpec spec = PaimonInsertOverwriteSpecs.resolve(insert, table);
     assertEquals(PaimonOverwriteSpec.Scope.WHOLE_TABLE, spec.getScope());
     assertEquals(PaimonCrossPartitionStatementMode.OVERWRITE_WHOLE_TABLE,
         PaimonCrossPartitionStatementMode.fromOverwriteSpec(spec));
+  }
+
+  @Test
+  public void appendOnlyPartitionedTableUsesDynamicOverwrite() throws Exception {
+    FileStoreTable table = createAppendOnlyPartitionedTable();
+    InsertStmt insert = Mockito.mock(InsertStmt.class);
+    Mockito.when(insert.isOverwrite()).thenReturn(true);
+    Mockito.when(insert.isStaticPartitionTarget()).thenReturn(false);
+    assertEquals(PaimonOverwriteSpec.Scope.DYNAMIC_PARTITION,
+        PaimonInsertOverwriteSpecs.resolve(insert, table).getScope());
   }
 
   @Test
@@ -71,6 +114,18 @@ public class PaimonInsertOverwriteSpecsTest {
         .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
         .build();
     return createTable(schema, "cp-ow-a");
+  }
+
+  private static FileStoreTable createAppendOnlyPartitionedTable() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("name", DataTypes.STRING())
+        .column("dt", DataTypes.STRING())
+        .column("hh", DataTypes.INT())
+        .partitionKeys("dt", "hh")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .build();
+    return createTable(schema, "append-ow");
   }
 
   private static FileStoreTable createPartitionInPkTable() throws Exception {

@@ -36,12 +36,16 @@ public final class PaimonInsertOverwriteSpecs {
   public static PaimonOverwriteSpec resolve(InsertStmt insertStmt, FileStoreTable table) {
     if (!insertStmt.isOverwrite()) return PaimonOverwriteSpec.insert();
     Map<String, String> staticPartition = resolveStaticOverwritePartition(insertStmt, table);
-    // Cross-partition PK: partition-less INSERT OVERWRITE replaces the whole table
-    // (plan 20), not Hive-style dynamic partition overwrite.
-    if (staticPartition == null && PaimonWriteUtil.isCrossPartitionUpsert(table)) {
+    if (staticPartition != null) {
+      return PaimonOverwriteSpec.fromFinalizeParams(true, staticPartition);
+    }
+    // Cross-partition PK: no PARTITION clause is whole-table; a dynamic clause is
+    // scoped dynamic overwrite (plan 20).
+    if (PaimonWriteUtil.isCrossPartitionUpsert(table)
+        && insertStmt.getPartitionKeyValues() == null) {
       return PaimonOverwriteSpec.fromFinalizeParams(true, new HashMap<>());
     }
-    return PaimonOverwriteSpec.fromFinalizeParams(true, staticPartition);
+    return PaimonOverwriteSpec.fromFinalizeParams(true, null);
   }
 
   /**

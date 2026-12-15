@@ -60,7 +60,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -152,23 +151,25 @@ public class PaimonJniWriter implements AutoCloseable {
     PaimonOverwriteSpec overwriteSpec = PaimonOverwriteSpec.fromTableSink(sink);
     BatchWriteBuilder writeBuilder = writeTable.newBatchWriteBuilder();
     if (overwriteSpec.isOverwrite()) {
-      Map<String, String> staticPartition = overwriteSpec.getStaticPartition();
       switch (overwriteSpec.getScope()) {
         case WHOLE_TABLE:
           writeBuilder = writeBuilder.withOverwrite();
           break;
         case STATIC_PARTITION:
-          writeBuilder = writeBuilder.withOverwrite(staticPartition);
+          writeBuilder = writeBuilder.withOverwrite(overwriteSpec.getStaticPartition());
           break;
         case DYNAMIC_PARTITION:
-          writeBuilder = writeBuilder.withOverwrite(Collections.emptyMap());
+          // Leave BatchWriteBuilder.staticPartition unset so Paimon keeps previous files
+          // outside the partitions present in this write (plan 01 / dynamic overwrite).
           break;
         default:
           break;
       }
     }
     BatchTableWrite tableWrite = writeBuilder.newWrite().withIOManager(ioManager_);
-    if (overwriteSpec.isOverwrite() && tableWrite instanceof TableWriteImpl) {
+    if (overwriteSpec.isOverwrite()
+        && overwriteSpec.getScope() != PaimonOverwriteSpec.Scope.DYNAMIC_PARTITION
+        && tableWrite instanceof TableWriteImpl) {
       tableWrite = ((TableWriteImpl<?>) tableWrite).withIgnorePreviousFiles(true);
     }
     tableWrite_ = tableWrite;
@@ -230,8 +231,12 @@ public class PaimonJniWriter implements AutoCloseable {
         try {
           PaimonCrossPartitionStatementMode cpMode =
               PaimonCrossPartitionStatementMode.fromOverwriteSpec(overwriteSpec);
+          Map<String, String> staticOwScope =
+              overwriteSpec.getScope() == PaimonOverwriteSpec.Scope.STATIC_PARTITION
+                  ? overwriteSpec.getStaticPartition()
+                  : null;
           keyDynamicWriter_ = new PaimonKeyDynamicWriter(
-              writeTable, tableWrite_, ioManager_, rowBucketWriter, cpMode);
+              writeTable, tableWrite_, ioManager_, rowBucketWriter, cpMode, staticOwScope);
         } catch (Exception e) {
           throw new ImpalaRuntimeException("Failed to open Paimon KEY_DYNAMIC writer", e);
         }

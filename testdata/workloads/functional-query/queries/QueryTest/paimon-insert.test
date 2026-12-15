@@ -537,6 +537,62 @@ SELECT * FROM dv_tbl ORDER BY id;
 INT, STRING
 ====
 ---- QUERY
+# TEST-ID: PI-DV-OW-AFTER-ROWS-WHOLE
+CREATE TABLE dv_ow_whole (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO dv_ow_whole VALUES (1, 'a'), (2, 'b');
+INSERT OVERWRITE dv_ow_whole VALUES (3, 'c'), (4, 'd');
+SELECT * FROM dv_ow_whole ORDER BY id;
+---- RESULTS
+3,'c'
+4,'d'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-DV-OW-AFTER-ROWS-STATIC
+CREATE TABLE dv_ow_static (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO dv_ow_static PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE dv_ow_static PARTITION (dt='p1') VALUES (10, 'x');
+SELECT id, name, dt FROM dv_ow_static ORDER BY id;
+---- RESULTS
+2,'b','p2'
+10,'x','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-DV-OW-AFTER-ROWS-DYNAMIC
+CREATE TABLE dv_ow_dynamic (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO dv_ow_dynamic PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE dv_ow_dynamic PARTITION (dt) VALUES (2, 'bb', 'p2');
+SELECT id, name, dt FROM dv_ow_dynamic ORDER BY id;
+---- RESULTS
+1,'a','p1'
+2,'bb','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
 # TEST-ID: PI-CHANGELOG-LOOKUP
 # changelog-producer=lookup: Impala INSERT compacts and emits changelog files
 # (+I / -U / +U visible via incremental read).
@@ -691,6 +747,118 @@ SELECT * FROM self_ow ORDER BY id;
 INT, STRING
 ====
 ---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-STATIC-SELECT-DISTRIBUTED
+# Static OW SELECT lists only data columns (partition literal on PARTITION clause).
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
+CREATE TABLE ow_cross_part_static_sel_dist (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_static_sel_dist PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p1');
+INSERT OVERWRITE ow_cross_part_static_sel_dist PARTITION (dt='p1')
+SELECT id, 'aa' FROM ow_cross_part_static_sel_dist WHERE dt='p1' AND id=1;
+SELECT id, name, dt FROM ow_cross_part_static_sel_dist ORDER BY id;
+---- RESULTS
+1,'aa','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-STATIC-INSIDE-DISTRIBUTED
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
+CREATE TABLE ow_cross_part_static_dist (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_static_dist PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p1');
+INSERT OVERWRITE ow_cross_part_static_dist PARTITION (dt='p1') VALUES (1, 'aa');
+SELECT id, name, dt FROM ow_cross_part_static_dist ORDER BY id;
+---- RESULTS
+1,'aa','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-DYNAMIC-DISTRIBUTED
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
+CREATE TABLE ow_cross_part_dyn_dist (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_dyn_dist PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE ow_cross_part_dyn_dist PARTITION (dt) VALUES (2, 'bb', 'p2');
+SELECT id, name, dt FROM ow_cross_part_dyn_dist ORDER BY id;
+---- RESULTS
+1,'a','p1'
+2,'bb','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-STATIC-INSIDE
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE ow_cross_part_static_tbl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_static_tbl PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p1');
+INSERT OVERWRITE ow_cross_part_static_tbl PARTITION (dt='p1') VALUES (1, 'aa');
+SELECT id, name, dt FROM ow_cross_part_static_tbl ORDER BY id;
+---- RESULTS
+1,'aa','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-DYNAMIC
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE ow_cross_part_dyn_tbl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_dyn_tbl PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE ow_cross_part_dyn_tbl PARTITION (dt) VALUES (2, 'bb', 'p2');
+SELECT id, name, dt FROM ow_cross_part_dyn_tbl ORDER BY id;
+---- RESULTS
+1,'a','p1'
+2,'bb','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-WHOLE-DISTRIBUTED
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
+CREATE TABLE ow_cross_part_dist_tbl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_dist_tbl PARTITION (dt) VALUES (1, 'a', '2024-01-01'), (2, 'b', '2024-01-02');
+INSERT OVERWRITE ow_cross_part_dist_tbl VALUES (3, 'c', '2024-01-03');
+SELECT id, name, dt FROM ow_cross_part_dist_tbl ORDER BY id;
+---- RESULTS
+3,'c','2024-01-03'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
 # TEST-ID: PI-OW-CROSS-PART-WHOLE
 SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
 CREATE TABLE ow_cross_part_tbl (
@@ -705,6 +873,100 @@ INSERT OVERWRITE ow_cross_part_tbl VALUES (3, 'c', '2024-01-03');
 SELECT id, name, dt FROM ow_cross_part_tbl ORDER BY id;
 ---- RESULTS
 3,'c','2024-01-03'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-DUP-IN-VALUES
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE ow_cross_part_dup (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT OVERWRITE ow_cross_part_dup PARTITION (dt)
+VALUES (1, 'first', 'p1'), (1, 'last', 'p1');
+SELECT id, name, dt FROM ow_cross_part_dup ORDER BY id;
+---- RESULTS
+1,'last','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-DUP-PARTITIONS
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE ow_cross_part_dup_part (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT OVERWRITE ow_cross_part_dup_part PARTITION (dt)
+VALUES (1, 'first', 'p1'), (1, 'last', 'p2');
+SELECT id, name, dt FROM ow_cross_part_dup_part ORDER BY id;
+---- RESULTS
+1,'last','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-WHOLE-EMPTY
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE ow_cross_part_whole_empty (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_whole_empty PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE ow_cross_part_whole_empty
+SELECT id, name, dt FROM ow_cross_part_whole_empty WHERE id < 0;
+SELECT count(id) FROM ow_cross_part_whole_empty;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-STATIC-EMPTY
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE ow_cross_part_static_empty (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_static_empty PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE ow_cross_part_static_empty PARTITION (dt='p1')
+SELECT id, name FROM ow_cross_part_static_empty WHERE id < 0;
+SELECT id, name, dt FROM ow_cross_part_static_empty ORDER BY id;
+---- RESULTS
+2,'b','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PI-OW-CROSS-PART-DYNAMIC-EMPTY
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE ow_cross_part_dyn_empty (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO ow_cross_part_dyn_empty PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE ow_cross_part_dyn_empty PARTITION (dt)
+SELECT id, name, dt FROM ow_cross_part_dyn_empty WHERE id < 0;
+SELECT id, name, dt FROM ow_cross_part_dyn_empty ORDER BY id;
+---- RESULTS
+1,'a','p1'
+2,'b','p2'
 ---- TYPES
 INT, STRING, STRING
 ====

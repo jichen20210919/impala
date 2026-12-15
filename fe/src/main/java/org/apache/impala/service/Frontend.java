@@ -3632,6 +3632,8 @@ public class Frontend {
           paimonSink.setCommit_user(commitUser);
           if (overwriteSpec.isOverwrite()) {
             overwriteSpec.applyToTableSink(paimonSink);
+            paimonSink.setWrite_options(
+                PaimonWriteUtil.getWriteOptions(paimonTable, overwriteSpec));
           }
         }
       }

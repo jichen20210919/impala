@@ -188,6 +188,8 @@ public class Planner {
       if (!ctx_.isSingleNodeExec()) {
         PaimonCrossPartitionInsertPlanner.wrapBootstrapUnionIfNeeded(
             ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt, fragments);
+        PaimonCrossPartitionInsertPlanner.wrapDistributedOverwriteMetadataIfNeeded(
+            ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt, fragments);
         // Repartition on partition keys
         rootFragment = distributedPlanner.createDmlFragment(
             rootFragment, insertStmt, ctx_.getRootAnalyzer(), fragments);
@@ -201,13 +203,13 @@ public class Planner {
       }
       // Pre-insert sort materializes only InsertStmt result slots; DISTRIBUTED
       // cross-partition KEY_DYNAMIC plans need hidden metadata slots on the sink row.
-      if (!PaimonCrossPartitionInsertPlanner.needsBootstrapUnion(
+      if (!PaimonCrossPartitionInsertPlanner.needsDistributedCrossPartitionAssignPlan(
           insertStmt, ctx_.getQueryOptions())) {
         createPreInsertSort(insertStmt, rootFragment, ctx_.getRootAnalyzer());
       }
       DataSink insertSink = insertStmt.createDataSink();
       if (insertSink instanceof org.apache.impala.planner.paimon.PaimonTableSink
-          && PaimonCrossPartitionInsertPlanner.needsBootstrapUnion(
+          && PaimonCrossPartitionInsertPlanner.needsDistributedCrossPartitionAssignPlan(
               insertStmt, ctx_.getQueryOptions())
           && !ctx_.isSingleNodeExec()) {
         org.apache.impala.planner.paimon.PaimonTableSink paimonSink =
@@ -1276,8 +1278,9 @@ public class Planner {
     MaxRowsProcessedVisitor visitor = new MaxRowsProcessedVisitor();
     singleNodePlan.accept(visitor);
     if (!visitor.valid()) return;
-    if (ctx.isInsertOrCtas() && PaimonCrossPartitionInsertPlanner.needsBootstrapUnion(
-        ctx.getAnalysisResult().getInsertStmt(), ctx.getQueryOptions())) {
+    if (ctx.isInsertOrCtas()
+        && PaimonCrossPartitionInsertPlanner.needsDistributedCrossPartitionAssignPlan(
+            ctx.getAnalysisResult().getInsertStmt(), ctx.getQueryOptions())) {
       return;
     }
     // This optimization executes the plan on a single node so the threshold must

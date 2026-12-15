@@ -34,6 +34,7 @@ import java.util.Set;
 import org.apache.commons.collections.CollectionUtils;
 
 import org.apache.impala.analysis.paimon.PaimonAnalyzer;
+import org.apache.impala.analysis.paimon.PaimonInsertOverwriteSpecs;
 import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeFsPartition;
@@ -52,7 +53,9 @@ import org.apache.impala.catalog.PrunablePartition;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.View;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
+import org.apache.impala.planner.paimon.PaimonTableSink;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.FileSystemUtil;
 import org.apache.impala.common.Pair;
@@ -360,6 +363,13 @@ public class InsertStmt extends DmlStatementBase {
         // will be assigned by Kudu engine.
         if (c instanceof KuduColumn && ((KuduColumn)c).isAutoIncrementing()) continue;
         analysisColumnPermutation.add(c.getName());
+      }
+      if (usePaimonCrossPartitionWholeTableOverwriteColumnPermutation()) {
+        for (int i = 0; i < numClusteringCols; ++i) {
+          Column c = tableColumns.get(i);
+          if (c.isHidden()) continue;
+          analysisColumnPermutation.add(c.getName());
+        }
       }
     }
 
@@ -726,6 +736,18 @@ public class InsertStmt extends DmlStatementBase {
 
   private boolean isIcebergTarget() {
     return table_ instanceof FeIcebergTable;
+  }
+
+  /**
+   * Cross-partition PK whole-table INSERT OVERWRITE has no PARTITION clause; VALUES and
+   * SELECT must still mention partition columns in the select list (plan 20).
+   */
+  private boolean usePaimonCrossPartitionWholeTableOverwriteColumnPermutation() {
+    if (!overwrite_ || partitionKeyValues_ != null) return false;
+    if (!(table_ instanceof FePaimonTable)) return false;
+    FileStoreTable paimonTable =
+        PaimonWriteUtil.getFileStoreTable((FePaimonTable) table_);
+    return paimonTable != null && PaimonWriteUtil.isCrossPartitionUpsert(paimonTable);
   }
 
   /**
@@ -1238,10 +1260,28 @@ public class InsertStmt extends DmlStatementBase {
   public DataSink createDataSink() {
     // analyze() must have been called before.
     Preconditions.checkState(table_ != null);
-    return TableSink.create(table_, isUpsert_ ? TableSink.Op.UPSERT : TableSink.Op.INSERT,
-        partitionKeyExprs_, resultExprs_, mentionedColumns_, overwrite_,
-        requiresClustering(), new Pair<>(sortColumns_, sortingOrder_), writeId_,
-        kuduTxnToken_, maxTableSinks_);
+    DataSink sink = TableSink.create(table_,
+        isUpsert_ ? TableSink.Op.UPSERT : TableSink.Op.INSERT, partitionKeyExprs_,
+        resultExprs_, mentionedColumns_, overwrite_, requiresClustering(),
+        new Pair<>(sortColumns_, sortingOrder_), writeId_, kuduTxnToken_, maxTableSinks_);
+    if (sink instanceof PaimonTableSink && table_ instanceof FePaimonTable) {
+      FileStoreTable paimonTable =
+          PaimonWriteUtil.getFileStoreTable((FePaimonTable) table_);
+      PaimonOverwriteSpec overwriteSpec = overwrite_
+          ? PaimonInsertOverwriteSpecs.resolve(this, paimonTable)
+          : PaimonOverwriteSpec.insert();
+      PaimonTableSink paimonSink = (PaimonTableSink) sink;
+      paimonSink.setOverwriteSpec(overwriteSpec);
+      if (partitionKeyValues_ != null) {
+        for (PartitionKeyValue pkv : partitionKeyValues_) {
+          if (pkv.isDynamic()) {
+            paimonSink.setHasDynamicPartitionKey(true);
+            break;
+          }
+        }
+      }
+    }
+    return sink;
   }
 
   /**

@@ -80,6 +80,14 @@ Status TakeRows(const std::shared_ptr<arrow::Array>& data,
   return Status::OK();
 }
 
+bool IsPaimonDynamicPartitionOverwrite(const TPaimonTableSink& sink) {
+  if (sink.__isset.dynamic_partition_overwrite && sink.dynamic_partition_overwrite) {
+    return true;
+  }
+  auto it = sink.write_options.find("dynamic-partition-overwrite");
+  return it != sink.write_options.end() && it->second == "true";
+}
+
 } // namespace
 
 DataSink* PaimonNativeTableSinkConfig::CreateSink(RuntimeState* state) const {
@@ -260,7 +268,9 @@ Status PaimonNativeTableSink::Open(RuntimeState* state) {
   if (!paimon_sink_.write_options.empty()) {
     builder.SetOptions(paimon_sink_.write_options);
   }
-  if (paimon_sink_.__isset.is_overwrite && paimon_sink_.is_overwrite) {
+  const bool dynamic_partition_overwrite = IsPaimonDynamicPartitionOverwrite(paimon_sink_);
+  if (paimon_sink_.__isset.is_overwrite && paimon_sink_.is_overwrite
+      && !dynamic_partition_overwrite) {
     builder.WithIgnorePreviousFiles(true);
   }
   TmpFileMgr* tmp_mgr = ExecEnv::GetInstance()->tmp_file_mgr();

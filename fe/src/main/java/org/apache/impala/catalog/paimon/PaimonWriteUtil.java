@@ -132,6 +132,7 @@ public class PaimonWriteUtil {
    */
   public static boolean isCrossPartitionUpsert(FileStoreTable table) {
     if (table.partitionKeys().isEmpty()) return false;
+    if (table.primaryKeys().isEmpty()) return false;
     return !table.primaryKeys().containsAll(table.partitionKeys());
   }
 
@@ -152,14 +153,21 @@ public class PaimonWriteUtil {
       TPaimonCrossPartitionInsertMode crossPartitionInsertMode) {
     if (!isCrossPartitionUpsert(table)) return null;
     if (overwriteSpec == null || !overwriteSpec.isOverwrite()) return null;
-    if (overwriteSpec.getScope() == Scope.WHOLE_TABLE) {
-      if (crossPartitionInsertMode == TPaimonCrossPartitionInsertMode.DISTRIBUTED) {
-        return "cross-partition whole-table INSERT OVERWRITE requires "
-            + "PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE";
-      }
+    if (crossPartitionInsertMode != null
+        && crossPartitionInsertMode != TPaimonCrossPartitionInsertMode.OFF) {
+      String tableOptionReason = getUnsupportedCrossPartitionTableOptionReason(table);
+      if (tableOptionReason != null) return tableOptionReason;
+    }
+    if (overwriteSpec.getScope() == PaimonOverwriteSpec.Scope.WHOLE_TABLE) {
       return null;
     }
-    return "cross-partition primary-key tables do not support scoped INSERT OVERWRITE";
+    if (overwriteSpec.getScope() == PaimonOverwriteSpec.Scope.STATIC_PARTITION) {
+      return null;
+    }
+    if (overwriteSpec.getScope() == PaimonOverwriteSpec.Scope.DYNAMIC_PARTITION) {
+      return null;
+    }
+    return "cross-partition primary-key tables do not support INSERT OVERWRITE";
   }
 
   /**
@@ -170,6 +178,14 @@ public class PaimonWriteUtil {
     if (!isCrossPartitionUpsert(table)) {
       return "table is not a cross-partition primary-key table";
     }
+    return getUnsupportedCrossPartitionTableOptionReason(table);
+  }
+
+  /**
+   * Returns null when cross-partition KEY_DYNAMIC table options are supported for writes.
+   */
+  private static String getUnsupportedCrossPartitionTableOptionReason(
+      FileStoreTable table) {
     CoreOptions options = table.coreOptions();
     if (options.mergeEngine() != MergeEngine.DEDUPLICATE) {
       return String.format("cross-partition insert requires '%s' = '%s'",

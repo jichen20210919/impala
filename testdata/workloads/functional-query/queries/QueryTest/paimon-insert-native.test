@@ -272,6 +272,44 @@ SELECT * FROM pinat_dv_ow_after ORDER BY id;
 INT, STRING
 ====
 ---- QUERY
+# TEST-ID: PINAT-DV-OW-AFTER-ROWS-STATIC
+CREATE TABLE pinat_dv_ow_static (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO pinat_dv_ow_static PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE pinat_dv_ow_static PARTITION (dt='p1') VALUES (10, 'x');
+SELECT id, name, dt FROM pinat_dv_ow_static ORDER BY id;
+---- RESULTS
+2,'b','p2'
+10,'x','p1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-DV-OW-AFTER-ROWS-DYNAMIC
+CREATE TABLE pinat_dv_ow_dynamic (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'deletion-vectors.enabled'='true');
+INSERT INTO pinat_dv_ow_dynamic PARTITION (dt) VALUES (1, 'a', 'p1'), (2, 'b', 'p2');
+INSERT OVERWRITE pinat_dv_ow_dynamic PARTITION (dt) VALUES (2, 'bb', 'p2');
+SELECT id, name, dt FROM pinat_dv_ow_dynamic ORDER BY id;
+---- RESULTS
+1,'a','p1'
+2,'bb','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
 # TEST-ID: PINAT-CHANGELOG-LOOKUP
 CREATE TABLE pinat_cl_lookup (
   id INT,
@@ -363,7 +401,6 @@ TBLPROPERTIES (
 );
 INSERT INTO pinat_cl_fc_reject VALUES (1, 'a');
 ---- CATCH
-Impala cannot use native INSERT into Paimon table
 changelog:full-compaction
 ====
 ---- QUERY

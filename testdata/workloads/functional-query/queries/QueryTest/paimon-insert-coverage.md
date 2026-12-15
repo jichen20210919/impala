@@ -33,7 +33,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | Append-only INSERT/OVERWRITE | SUPPORTED | `PaimonWriteUtil`, `paimon-insert.test` | `BatchTableWrite` / native WM1 | Append preserves rows; unpartitioned OVERWRITE replaces/truncates |
 | Native writer / AUTO routing | SUPPORTED* | `PaimonWriteRouter`, `PAIMON_WRITE_TYPE` | WM1/WM2/WM8/WM9 AUTO→native; WM5/6/21→JNI | *Impala-WR2: native writers + Java catalogd commit |
 | PK table (default merge / deduplicate) | SUPPORTED | QueryTest PK cases; jar coverage in `PaimonRuntimeJarCoverageTest` | PK commit merges by key | Final rows are merged, not raw insert counts |
-| Static / dynamic / mixed partitions | SUPPORTED | Analyzer + `Frontend.getPaimonStaticOverwritePartition` + QueryTest | Partition paths in FileStore | Mixed ⇒ dynamic overwrite path |
+| Static / dynamic / mixed partitions | SUPPORTED | `PaimonInsertOverwriteSpecs` + `PaimonOverwriteSpec` on sink/finalize + QueryTest | Partition paths in FileStore | Mixed ⇒ dynamic overwrite; append-only not mis-tagged as cross-partition OW |
 | OVERWRITE empty unpartitioned / static partition | SUPPORTED | `PaimonCatalogOpExecutor.commitInsert` + QueryTest | `withOverwrite` | Clears target scope even with 0 commit messages |
 | OVERWRITE empty fully dynamic | SUPPORTED | Same + QueryTest | Dynamic overwrite only touched partitions | Existing data kept (no-op) |
 | VALUES / SELECT / self-INSERT | SUPPORTED | QueryTest + AnalyzerTest | N/A | Deterministic ordered SELECT verification |
@@ -53,7 +53,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | File-index bloom / bitmap write | SUPPORTED | `PINAT-FILE-INDEX-*`, `PIP-FILE-INDEX`, `PISDK-NATIVE-FILE-INDEX` | WM11 options → `.parquet.index` / `file_indexes` | Native writer emits index sidecars |
 | File-index bloom / bitmap overwrite | SUPPORTED | `PINAT-OW-FILE-INDEX-*` (`test_paimon_insert_file_index_overwrite`) | Stale index must not hide replacement rows | NATIVE-only; SDK + selective predicates |
 | NATIVE parquet/ORC overwrite | SUPPORTED | `PINAT-OW-FORMAT-*` (`test_paimon_insert_format_overwrite`) | SDK final rows after whole/static OW | Avro negative/routing remains plan 22 follow-up |
-| first-row merge engine | UNKNOWN (gap) | CREATE needs `deletion-vectors.enabled=false`; INSERT succeeds but rows not visible | Exists in 2.1.0 | Follow-up once first-row visibility is understood |
+| first-row merge engine | SUPPORTED* | `test_paimon.py` C31c/C31d; `PI-OW-MERGE-FIRST-ROW-*`; `PINAT-OW-MERGE-FIRST-ROW-*` | Exists in 2.1.0 | *Requires `deletion-vectors.enabled=false` on CREATE |
 | Permission / ACL failures | UNKNOWN (gap) | Env may lack ACLs | N/A | Future env-specific coverage |
 
 ## Requirements → tests traceability
@@ -70,6 +70,13 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PI-SETUP-PART / PI-PART-* | Static / dynamic / mixed partitions; create-on-write; static literals |
 | PIN-STATIC-PART-EXTRA-COLS | Impala rejects source partition cols when PARTITION is fully static |
 | PI-OW-STATIC-* / PI-OW-DYNAMIC-* / PI-OW-MIXED-* / PI-OW-SEQUENCE | Scoped overwrite; untouched partitions; INTO→OW→INTO |
+| PI-OW-CROSS-PART-WHOLE / PI-OW-CROSS-PART-STATIC-INSIDE / PI-OW-CROSS-PART-DYNAMIC | Cross-partition PK (`KEY_DYNAMIC`) INSERT OVERWRITE under SINGLE gather |
+| PI-OW-CROSS-PART-WHOLE-DISTRIBUTED | Whole-table cross-partition INSERT OVERWRITE under DISTRIBUTED (no INDEX bootstrap) |
+| PI-OW-CROSS-PART-STATIC-INSIDE-DISTRIBUTED / PI-OW-CROSS-PART-DYNAMIC-DISTRIBUTED | Scoped cross-partition OW under DISTRIBUTED (assigner conflict index) |
+| PI-OW-CROSS-PART-STATIC-SELECT-DISTRIBUTED | Static OW with SELECT omitting partition columns (15585 tuple fix) |
+| PI-OW-CROSS-PART-STATIC-EMPTY / PI-OW-CROSS-PART-DYNAMIC-EMPTY | Empty scoped cross-partition OW (static clears one partition; dynamic no-op) |
+| PI-OW-CROSS-PART-WHOLE-EMPTY | Empty whole-table cross-partition OW truncates all partitions |
+| PI-OW-CROSS-PART-DUP-IN-VALUES / PI-OW-CROSS-PART-DUP-PARTITIONS | Duplicate PK in OW input: last row wins (same/different partitions) |
 | PI-SETUP-PK / PI-PK-* / PI-OW-PK-WHOLE | PK upsert across statements / VALUES / SELECT; whole-table OW |
 | PI-KEY-DYNAMIC-* | Cross-partition PK (`KEY_DYNAMIC`) with `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; partition move deduplicate |
 | PISDK-KEY-DYNAMIC | Impala INSERT + Paimon 2.1.0 SDK read after partition move (`test_paimon_insert_sdk`) |
@@ -83,6 +90,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PI-TYPE-* | alltypes + decimal boundary / CHAR pad / DATE partition |
 | PI-HASH-DYNAMIC / PI-MOD-BUCKET | Dynamic and mod bucket modes |
 | PI-MERGE-AGG / PI-DV-WRITE | Aggregation merge engine + DV writes |
+| PI-DV-OW-AFTER-ROWS-* | DV PK INSERT OVERWRITE after existing rows (whole/static/dynamic) |
 | PI-CHANGELOG-LOOKUP* | lookup producer: merge + incremental changelog + snap counts |
 | PI-CHANGELOG-NONE* | none producer: merge; zero changelog_record_count |
 | PI-CHANGELOG-FULL-COMPACTION* / PIN-NATIVE-FULL-COMPACTION-REJECT | FC producer + delta: incremental changelog + snap counts; NATIVE rejects |
@@ -96,8 +104,12 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PIN-PART-ON-UNPART / PIN-MISSING-PARTITION-CLAUSE | Partition clause validation; follow-up SELECT proves unchanged |
 | PIN-NO-SUCH-* / PIN-COL-COUNT-MISMATCH / PIN-UNKNOWN-COLUMN | Analysis failures; unchanged data after column fails |
 | PIN-CHANGELOG-INPUT / PIN-POSTPONE-BUCKET / PIN-KEY-DYNAMIC | Unsupported write modes |
-| PI-OW-CROSS-PART-WHOLE | Cross-partition PK whole-table INSERT OVERWRITE (SINGLE gather) |
-| PIN-OW-CROSS-PART-STATIC | Scoped cross-partition PK INSERT OVERWRITE rejected until plan 20 |
+| PIN-OW-CROSS-PART-STATIC-OUTSIDE-KEY | Static OW rejects keys resident outside target partition |
+| PIN-OW-CROSS-PART-DYNAMIC-UNTOUCHED-KEY | Dynamic OW rejects keys resident in untouched partitions |
+| PIN-OW-CROSS-PART-STATIC-OUTSIDE-DISTRIBUTED | DISTRIBUTED static OW out-of-scope key conflict |
+| PIN-OW-CROSS-PART-DYNAMIC-UNTOUCHED-DISTRIBUTED | DISTRIBUTED dynamic OW untouched-partition conflict |
+| PIN-CROSS-PART-MERGE-AGG / PIN-OW-CROSS-PART-MERGE-AGG | Cross-partition INSERT/OVERWRITE rejects non-deduplicate merge-engine |
+| PIN-CROSS-PART-INDEX-TTL / PIN-OW-CROSS-PART-INDEX-TTL | Cross-partition INSERT/OVERWRITE rejects `cross-partition-upsert.index-ttl` |
 | PIN-NATIVE-DYNAMIC | `PAIMON_WRITE_TYPE=NATIVE` rejects WM5 dynamic-bucket |
 | PIN-DELETE-UNSUPPORTED / PIN-MERGE-UNSUPPORTED | DML not yet supported |
 
@@ -110,7 +122,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PINAT-PART-* / PINAT-OW-STATIC / PINAT-OW-DYNAMIC | Partitioned INSERT / OVERWRITE under NATIVE |
 | PINAT-PK-UPSERT / PINAT-OW-PK-WHOLE | PK upsert + whole-table OW under NATIVE (`PaimonWriteTime`) |
 | PINAT-MERGE-AGG / PINAT-MERGE-PARTIAL | Aggregation + partial-update merge engines |
-| PINAT-DV-WRITE* / PINAT-DV-OW | DV upsert; empty-table OVERWRITE under NATIVE |
+| PINAT-DV-WRITE* / PINAT-DV-OW / PINAT-DV-OW-AFTER-ROWS-* | DV upsert; OVERWRITE after existing rows (whole/static/dynamic) |
 | PINAT-CHANGELOG-LOOKUP* / PINAT-CHANGELOG-NONE* / PINAT-CHANGELOG-FULL-COMPACTION* | Changelog producers under NATIVE |
 | PINAT-FILE-INDEX-BLOOM* / PINAT-FILE-INDEX-BITMAP* | Bloom + bitmap file-index write + `file_indexes` meta |
 | PINAT-FORMAT-ORC / PINAT-TYPE-SCALARS | ORC format + scalar type subset under NATIVE |
@@ -138,8 +150,11 @@ Notes: TIME / unsupported `file.format` cannot be CREATEd via Impala DDL (parse 
 | PIP-OW-PK-PART-STATIC / PIP-OW-PK-PART-DYNAMIC | HASH_FIXED PK MOR static (`PARTITION-KEYS=(0)`) vs dynamic (`PARTITION-KEYS=(part)`) |
 | PIP-OW-PK-WHOLE | DV PK whole-table overwrite (`PAIMON DELETE` + HDFS scan, `OVERWRITE=true`) |
 | PIP-OW-CHANGELOG-LOOKUP | lookup changelog PK whole-table overwrite (single-writer exchange) |
+| PIP-OW-CROSS-PART-WHOLE / STATIC / DYNAMIC | KEY_DYNAMIC SINGLE overwrite scopes (JNI + UNPARTITIONED gather) |
+| PIP-OW-CROSS-PART-WHOLE-DISTRIBUTED | DISTRIBUTED whole-table OW (assign + bucket shuffle, no bootstrap) |
+| PIP-OW-CROSS-PART-STATIC/DYNAMIC-DISTRIBUTED | DISTRIBUTED scoped OW (metadata union + assign; static bucket-only stage 2) |
 
-Cross-check functional/SDK: `PI-OW-PK-PART-*`, `PISDK-OW-*`, `PINAT-OW-*`.
+Cross-check functional/SDK: `PI-OW-PK-PART-*`, `PI-OW-CROSS-PART-*`, `PISDK-OW-*`, `PINAT-OW-*`.
 
 ### PlannerTest (`PlannerTest/paimon-insert.test` → `PlannerTest#testPaimonInsert`) detail
 
@@ -167,6 +182,11 @@ Cross-check functional/SDK: `PI-OW-PK-PART-*`, `PISDK-OW-*`, `PINAT-OW-*`.
 | PISDK-OW-PK-WHOLE | PK whole-table overwrite drops keys not in replacement set |
 | PISDK-OW-DYNAMIC | Dynamic overwrite subset; empty dynamic input is no-op |
 | PISDK-OW-DV | DV PK overwrite after existing rows (SDK oracle) |
+| PISDK-OW-CROSS-PART-WHOLE / STATIC / DYNAMIC | KEY_DYNAMIC overwrite scopes vs Paimon SDK reader (plan 05) |
+| PISDK-OW-CROSS-PART-*-DISTRIBUTED | Same oracles with `PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED` |
+| PISDK-OW-CROSS-PART-STATIC-SELECT-DISTRIBUTED | Static DISTRIBUTED OW with SELECT omitting partition columns |
+| PISDK-OW-CROSS-PART-EMPTY | Empty whole/static/dynamic KEY_DYNAMIC OW via SDK oracle |
+| PISDK-OW-CROSS-PART-DUP-PARTITIONS | SDK confirms single global row when one OW batch spans two partitions |
 | PISDK-NATIVE-DV | NATIVE DV upsert → SDK merged rows |
 | PISDK-NATIVE-FILE-INDEX | NATIVE bloom-index append → SDK rows |
 
@@ -186,9 +206,9 @@ Helper: `fe/src/test/java/org/apache/impala/util/paimon/PaimonSdkTableReaderMain
 | PI-OW-MOD-BUCKET | append | HASH_FIXED | mod fn, `bucket=4` | no | AUTO |
 
 QueryTest routing negatives: `PIN-NATIVE-DYNAMIC` (NATIVE → `bucket:dynamic`), `PIN-POSTPONE-BUCKET`,
-`PIN-KEY-DYNAMIC` (INSERT without `PAIMON_CROSS_PARTITION_INSERT_MODE`). Cross-partition OW:
-`PIN-OW-CROSS-PART-*` (analysis-gated until plan 20). INSERT-only bucket probes: `PI-HASH-DYNAMIC`,
-`PI-MOD-BUCKET`.
+`PIN-KEY-DYNAMIC` (INSERT without `PAIMON_CROSS_PARTITION_INSERT_MODE`). Cross-partition PK
+INSERT OVERWRITE: positive `PI-OW-CROSS-PART-*` (SINGLE); scoped conflict / DISTRIBUTED gates
+`PIN-OW-CROSS-PART-*`. INSERT-only bucket probes: `PI-HASH-DYNAMIC`, `PI-MOD-BUCKET`.
 
 | ID | Requirement |
 |---|---|
@@ -206,16 +226,32 @@ Paimon 2.1.x overwrite commits do not carry changelog increments — tests use S
 |---|---|---|---|
 | PI-OW-MERGE-AGG-WHOLE | aggregation | none | whole |
 | PI-OW-MERGE-AGG-STATIC | aggregation | none | static partition |
+| PI-OW-MERGE-AGG-DYNAMIC | aggregation | none | dynamic partition |
 | PI-OW-MERGE-PARTIAL-WHOLE | partial-update | none | whole |
 | PI-OW-MERGE-PARTIAL-STATIC | partial-update | none | static partition |
+| PI-OW-MERGE-PARTIAL-DYNAMIC | partial-update | none | dynamic partition |
 | PI-OW-MERGE-FIRST-ROW-WHOLE | first-row | none | whole |
 | PI-OW-MERGE-FIRST-ROW-STATIC | first-row | none | static partition |
+| PI-OW-MERGE-FIRST-ROW-DYNAMIC | first-row | none | dynamic partition |
 | PI-OW-CHANGELOG-LOOKUP | deduplicate | lookup | whole |
 | PI-OW-CHANGELOG-NONE | deduplicate | none | whole |
 | PI-OW-CHANGELOG-FULL-COMPACTION | deduplicate | full-compaction | whole |
-| PINAT-OW-MERGE-AGG | aggregation | none | whole (NATIVE) |
+| PINAT-OW-MERGE-AGG-WHOLE / STATIC / DYNAMIC | aggregation | none | whole / static / dynamic (NATIVE) |
+| PINAT-OW-MERGE-PARTIAL-WHOLE / STATIC / DYNAMIC | partial-update | none | whole / static / dynamic (NATIVE) |
+| PINAT-OW-MERGE-FIRST-ROW-WHOLE / STATIC / DYNAMIC | first-row | none | whole / static / dynamic (NATIVE) |
 
 Planner cross-check: `PIP-OW-CHANGELOG-LOOKUP` (lookup PK whole-table overwrite plan).
+
+### Plan 03 — merge-engine INSERT OVERWRITE acceptance
+
+| Stage | Status | Evidence |
+|---|---|---|
+| Merge engines (agg / partial / first-row) | **Done** | `PI-OW-MERGE-*` whole / static / dynamic (15591–15593) |
+| Changelog producers on OW (final rows) | **Done** | `PI-OW-CHANGELOG-*` |
+| NATIVE write oracles | **Done** | `PINAT-OW-MERGE-*` mirrors deduplicate merge-engine OW scopes |
+
+**Plan 03:** closed — overwrite applies merge-engine rules to ordered replacement input only;
+SDK oracles in `test_paimon_insert_merge_overwrite.py`.
 
 ### CHAR/BINARY read after INSERT (plan 09, `test_paimon_insert_char_binary.py`)
 
@@ -287,10 +323,64 @@ Positive `full-compaction.delta-commits` routes AUTO to JNI (`changelog:full-com
 | PIC-APPEND | Concurrent INSERT INTO from each impalad; final rows = union |
 | PIC-PK | Concurrent disjoint-key PK upserts; all keys present |
 | PIC-OW-PART | Concurrent static OVERWRITE of different partitions |
+| PIC-OW-CROSS-PART-PART | Concurrent static OW on disjoint KEY_DYNAMIC PK partitions (SINGLE) |
+| PIC-OW-CROSS-PART-PART-DISTRIBUTED | Same under `PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED` |
+| PIC-CP-INSERT-DISJOINT-DISTRIBUTED | Concurrent DISTRIBUTED INSERT with disjoint keys |
+| PIC-OW-CROSS-PART-DYN-PART-DISTRIBUTED | Concurrent dynamic scoped OW under DISTRIBUTED |
+| PIC-OW-CROSS-PART-STATIC-CONFLICT-DISTRIBUTED | Racing static OW of one partition (DISTRIBUTED) |
+| PIC-OW-CROSS-PART-CONFLICT-DISTRIBUTED | Concurrent whole-table KEY_DYNAMIC OW (DISTRIBUTED) |
+| PIC-CP-OW-INSERT-RACE-DISTRIBUTED | Static OW vs partition-move INSERT race (DISTRIBUTED) |
+| PIC-OW-CROSS-PART-CONFLICT | Concurrent whole-table OW on KEY_DYNAMIC PK; ≥1 winner |
+| PIC-CP-INSERT-DISJOINT | Concurrent KEY_DYNAMIC INSERT with disjoint keys across impalads |
+| PIC-OW-CROSS-PART-DYN-PART | Concurrent dynamic scoped OW on disjoint KEY_DYNAMIC partitions |
+| PIC-OW-CROSS-PART-STATIC-CONFLICT | Concurrent static OW racing on the same KEY_DYNAMIC partition |
+| PIC-CP-OW-INSERT-RACE | Static scoped OW vs partition-move INSERT; no duplicate PK rows |
 | PIC-OW-CONFLICT | Concurrent OVERWRITE same table; ≥1 winner; conflict OK |
 
 Uses `threading.Barrier` + one client per impalad (`create_client_for_nth_impalad`).
 Final-state-only asserts after all writers finish.
+
+### FE unit tests (overwrite scope + commit guards)
+
+| Class | Requirement |
+|---|---|
+| `PaimonInsertOverwriteSpecsTest` | Whole/static/dynamic/cross-partition overwrite scope resolution |
+| `PaimonDynamicOverwriteThriftTest` | Dynamic/static/whole cross-partition OW thrift on `paimon_key_dynamic_cp` |
+| `PaimonCommitMessageUtilTest` | Plan 01 DV03: no compact increment or writer deletions on OW commit |
+| `PaimonCrossPartitionOverwriteScopeTest` | Static scope partition matching helpers |
+| `PaimonWriteUtilTest` | Cross-partition JNI gates + DISTRIBUTED mode eligibility |
+| `PaimonCrossPartitionInsertPlannerTest` | DISTRIBUTED bootstrap union is INSERT-only (plan 20) |
+
+## INSERT OVERWRITE scope stack (plans 01 + 03 + 20)
+
+1. **Analysis:** `PaimonInsertOverwriteSpecs.resolve()` → `PaimonOverwriteSpec` (whole / static /
+   dynamic; partition-less cross-partition PK ⇒ whole-table, not Hive dynamic).
+2. **Planner:** `InsertStmt.createDataSink()` stamps `PaimonTableSink` (`overwriteSpec`, dynamic
+   partition clause flag); `toThriftImpl` applies spec + `PaimonWriteUtil.getWriteOptions`.
+3. **Executors:** Native sink skips `WithIgnorePreviousFiles` when dynamic; JNI dynamic OW avoids
+   `withOverwrite(emptyMap())` + spurious `withIgnorePreviousFiles`; KEY_DYNAMIC SINGLE uses
+   `PaimonKeyDynamicWriter` scoped conflict checks.
+4. **Finalize:** `Frontend` + `PaimonCatalogOpExecutor` share static map vs dynamic marker;
+   `PaimonCommitMessageUtil.validateOverwriteCommitMessages` before commit.
+
+**Still open (WR2):** optional native catalogd committer (plans 03 + 20 closed through 15593).
+
+### Plan 20 CPO07 — cross-partition PK INSERT OVERWRITE (SINGLE) acceptance
+
+| Stage | Status | Evidence |
+|---|---|---|
+| CPO01 semantics | Documented | `.cursor/insert-gap-solution/20_Cross_Partition_PK_Overwrite.md` |
+| CPO02–CPO05 runtime | **Done** | `PaimonKeyDynamicWriter`, `PaimonInsertOverwriteSpecs`, finalize/thrift (15554–15556) |
+| CPO06 matrix | **Done** | `PI-OW-CROSS-PART-*`, `PIN-OW-CROSS-PART-*`, `PIC-*`, `PISDK-OW-CROSS-PART-*` (15562–15574) |
+| CPO07 planner/thrift/unit | **Done** | `PIP-OW-CROSS-PART-*` incl. DISTRIBUTED (15575, 15585) |
+| DISTRIBUTED OW | **Done (15582–15590)** | QueryTest, planner, SDK, full concurrent PIC mirror |
+
+`PIC-CP-OW-INSERT-RACE` (+ `-DISTRIBUTED`) requires catalogd with `PaimonCommitRetryPolicy`
+(plan 12); passes after `make java` + cluster restart.
+
+**Plan 20 DISTRIBUTED OW:** closed for whole-table + scoped static/dynamic (15582–15590);
+assigner loads snapshot index for scoped conflicts without KEY_PART union. INSERT reference:
+`PIP-KEY-DYNAMIC-DISTRIBUTED`, `PI-KEY-DYNAMIC-DISTRIBUTED-*`.
 
 ## Gap audit
 
@@ -298,9 +388,11 @@ Final-state-only asserts after all writers finish.
 |---|---|---|
 | Impala automatic commit-conflict retry | SUPPORTED (partial) | Catalogd bounded IO retry in `PaimonCatalogOpExecutor`; Paimon core handles manifest CAS | PIC-* still tolerates some harness races |
 | full-compaction changelog emission on INSERT | **Closed (plan 08):** JNI `writeAndReturn` + pre-commit `compact(..., true)` when delta-commits > 0 | `test_paimon_insert_full_compaction_changelog` |
-| Stale docs claim “Impala doesn't write changelog files” | Disproved for `changelog-producer=lookup` by `PI-CHANGELOG-LOOKUP*` | Update `docs/topics/impala_paimon.xml` incremental section |
-| first-row merge engine visibility | INSERT paths covered in `test_paimon.py`; OW in `PI-OW-MERGE-FIRST-ROW-*` | Extend PINAT first-row OW if NATIVE gap found |
-| NATIVE DV OVERWRITE after existing rows | SUPPORTED | `PINAT-DV-OW-AFTER-ROWS-WHOLE` + writer ignore-previous-files / overwrite builder | Single overwrite snapshot; no writer compact/deletion overlap |
+| Stale docs claim “Impala doesn't write changelog files” | **Closed** | `PI-CHANGELOG-LOOKUP*`; incremental section documents lookup/full-compaction emission |
+| first-row merge engine visibility | **Closed** | `test_paimon.py` + `PI-OW-MERGE-FIRST-ROW-*` + `PINAT-OW-MERGE-FIRST-ROW-*` |
+| NATIVE DV OVERWRITE after existing rows | **Closed** | `PINAT-DV-OW-AFTER-ROWS-*` + `PI-DV-OW-AFTER-ROWS-*` + `PISDK-OW-DV` | Whole/static/dynamic after pre-existing DV rows |
+| Overwrite commit-message guards (DV03) | **Closed** | `PaimonCommitMessageUtilTest` + catalog `commitInsert` | Rejects compact increments and writer-owned deletions |
+| Append/mixed dynamic OW whole-table wipe | **Closed (15555)** | `PI-OW-MIXED-DYNAMIC` | `isCrossPartitionUpsert` + sink thrift alignment |
 | TIME / exotic format NATIVE rejects via DDL | Impala CREATE rejects TIME and non-parquet/orc formats before router | Keep `PaimonWriteRouterTest` unit coverage |
 | Experimental WM13/WM14 AUTO cells | Explicitly gated out of AUTO (WR7) | Keep REJECT/JNI until experimental policy flips |
 | Full WR2 native catalogd committer | Impala keeps Java `TableCommitImpl` + versioned CommitMessage wire | Optional future if Java deserialize proves brittle |
@@ -309,7 +401,7 @@ Final-state-only asserts after all writers finish.
 | TIMESTAMP_LTZ write path | **Closed (plan 10):** JNI + forced NATIVE INSERT e2e via shared converter | `test_paimon_insert_timestamp_ltz`; scans still `type:timestamp-ltz` |
 | Native COUNT(*) empty-projection scan crash | `PaimonScannerBase::CollectProjection` SIGSEGV with empty projection; INSERT tests use `count(id)` instead | Fix CollectProjection / count-star path separately |
 | Impala-managed HASH_FIXED partitioned PK CREATE | **Closed (plan 11):** `PRIMARY KEY(..., part)` resolves `PARTITIONED BY` cols | `PI-PK-PART-CREATE` / `PI-PK-PART-INSERT-SMOKE`; cross-partition upsert remains separate gates |
-| Cross-partition PK INSERT OVERWRITE | Whole-table: `PI-OW-CROSS-PART-WHOLE`; scoped static/dynamic still gated | Plan 20 CPO03–CPO06 for `PIN-OW-CROSS-PART-STATIC` / dynamic |
+| Cross-partition PK INSERT OVERWRITE | **Closed (15554–15590)** SINGLE + DISTRIBUTED | `docs/topics/impala_paimon.xml` cross-partition INSERT/OVERWRITE |
 | CHAR + BINARY projection mem estimate | **Closed (plan 09):** planner caps max-length BINARY in `PaimonScanNode` | `PI-TYPE-CHAR-BINARY` |
 | BINARY SELECT processing cost | **Closed (plan 09):** same caps fix negative mem/CPC cost | `PI-TYPE-BINARY` + `test_paimon_insert_char_binary` |
 | Cross-engine INSERT regression | Intentionally untouched | Existing non-Paimon INSERT suites remain the guard |
@@ -331,8 +423,26 @@ ${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_sdk.py \
   -m "not execute_serially" -n $N
 ${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_concurrent.py \
   -m "execute_serially"
+${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_merge_overwrite.py \
+  -m "not execute_serially" -n $N
 
 cd "${IMPALA_HOME}/fe"
-mvn test -Dtest="PaimonWriteRouterTest,PlannerTest#testPaimonInsert"
+mvn test -Dtest="PaimonWriteRouterTest,PlannerTest#testPaimonInsert,PaimonDynamicOverwriteThriftTest,PaimonOverwriteSpecTest,PaimonCrossPartitionOverwriteScopeTest,PaimonCrossPartitionInsertPlannerTest,PaimonWriteUtilTest"
 cd "${IMPALA_HOME}"
 ```
+
+**Local FE gate (no cluster):** the `mvn test -Dtest=...` bundle above should pass after FE
+touches; last green run covered IMPALA-15590 concurrent/doc slices.
+
+### Pre-push (Gerrit, optional)
+
+Squashed OW/coverage stack lives in one commit (`IMPALA-15555`, subsumed **15555–15594**).
+`fixup.sh` only melds from the latest `IMPALA-*` subject through `HEAD`; for a wider
+range use `git reset --soft <parent-of-first-commit>` then recommit.
+
+```bash
+git push asf-gerrit HEAD:refs/for/paimon-dev/15482-impala-hdfs-scan-v3
+```
+
+Keep unrelated local changes unstaged. Strip any `Co-Authored-By:` trailer before push
+(Impala uses `Assisted-by:` only).

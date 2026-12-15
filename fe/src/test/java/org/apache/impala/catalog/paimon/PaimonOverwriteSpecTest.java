@@ -49,6 +49,45 @@ public class PaimonOverwriteSpecTest {
   }
 
   @Test
+  public void applyToTableSinkWholeTable() {
+    PaimonOverwriteSpec spec =
+        PaimonOverwriteSpec.fromFinalizeParams(true, Collections.emptyMap());
+    TPaimonTableSink sink = new TPaimonTableSink();
+    spec.applyToTableSink(sink);
+    Assert.assertTrue(sink.isIs_overwrite());
+    Assert.assertFalse(sink.isDynamic_partition_overwrite());
+    Assert.assertTrue(sink.getWriter_static_overwrite_partition().isEmpty());
+    Assert.assertEquals(PaimonOverwriteSpec.Scope.WHOLE_TABLE,
+        PaimonOverwriteSpec.fromTableSink(sink).getScope());
+  }
+
+  @Test
+  public void applyToTableSinkDynamicPartition() {
+    PaimonOverwriteSpec spec = PaimonOverwriteSpec.fromFinalizeParams(true, null);
+    TPaimonTableSink sink = new TPaimonTableSink();
+    spec.applyToTableSink(sink);
+    Assert.assertTrue(sink.isIs_overwrite());
+    Assert.assertTrue(sink.isDynamic_partition_overwrite());
+    Assert.assertFalse(sink.isSetWriter_static_overwrite_partition());
+    Assert.assertEquals(PaimonOverwriteSpec.Scope.DYNAMIC_PARTITION,
+        PaimonOverwriteSpec.fromTableSink(sink).getScope());
+  }
+
+  @Test
+  public void crossPartitionStatementModeFromOverwriteSpec() {
+    Assert.assertEquals(PaimonCrossPartitionStatementMode.OVERWRITE_WHOLE_TABLE,
+        PaimonCrossPartitionStatementMode.fromOverwriteSpec(
+            PaimonOverwriteSpec.fromFinalizeParams(true, Collections.emptyMap())));
+    Assert.assertEquals(PaimonCrossPartitionStatementMode.OVERWRITE_SCOPED,
+        PaimonCrossPartitionStatementMode.fromOverwriteSpec(
+            PaimonOverwriteSpec.fromFinalizeParams(true,
+                Collections.singletonMap("dt", "p1"))));
+    Assert.assertEquals(PaimonCrossPartitionStatementMode.OVERWRITE_SCOPED,
+        PaimonCrossPartitionStatementMode.fromOverwriteSpec(
+            PaimonOverwriteSpec.fromFinalizeParams(true, null)));
+  }
+
+  @Test
   public void applyToTableSinkRoundTrip() {
     Map<String, String> part = Collections.singletonMap("dt", "d1");
     PaimonOverwriteSpec spec = PaimonOverwriteSpec.fromFinalizeParams(true, part);

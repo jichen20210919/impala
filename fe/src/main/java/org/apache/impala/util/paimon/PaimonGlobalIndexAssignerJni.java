@@ -24,9 +24,12 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.commons.lang3.SerializationUtils;
+import org.apache.impala.catalog.paimon.PaimonCrossPartitionOverwriteScope;
+import org.apache.impala.catalog.paimon.PaimonCrossPartitionStatementMode;
 import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.JniUtil;
+import org.apache.impala.util.JsonUtil;
 import org.apache.paimon.arrow.reader.ArrowBatchReader;
 import org.apache.paimon.arrow.vector.ArrowCStruct;
 import org.apache.paimon.crosspartition.GlobalIndexAssigner;
@@ -35,6 +38,7 @@ import org.apache.paimon.data.BinaryRow;
 import org.apache.paimon.data.GenericRow;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.disk.IOManager;
+import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.Table;
 import org.apache.paimon.types.DataField;
@@ -48,7 +52,11 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * JNI bridge for per-fragment {@link GlobalIndexAssigner} on DISTRIBUTED cross-partition
@@ -60,6 +68,10 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
 
   private static final byte RECORD_KIND_ROW = 0;
   private static final byte RECORD_KIND_KEY_PART = 1;
+
+  private static final String OUT_OF_SCOPE_OVERWRITE_MSG =
+      "cross-partition INSERT OVERWRITE conflicts with an existing key in another "
+          + "partition";
 
   private static final class EmittedRow {
     final GenericRow row;
@@ -86,6 +98,12 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
   private boolean ingestFinished_;
   // True after a batch was exported and BE has since called drain again (imported it).
   private boolean priorExportImportedByBe_;
+  private PaimonCrossPartitionStatementMode statementMode_ =
+      PaimonCrossPartitionStatementMode.UPSERT_INSERT;
+  private Map<String, String> staticOverwriteScope_;
+  private final Map<String, Map<String, String>> existingPartitionByTrimmedPk_ =
+      new HashMap<>();
+  private final Set<String> dynamicOverwriteTouchedPartitions_ = new HashSet<>();
 
   public PaimonGlobalIndexAssignerJni(byte[] jniTblObj, int batchSize) {
     batchSize_ = batchSize;
@@ -120,7 +138,30 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
   }
 
   public void open(int numAssigners, int assignId) throws Exception {
+    open(numAssigners, assignId,
+        PaimonCrossPartitionStatementMode.UPSERT_INSERT.ordinal(), null);
+  }
+
+  public void open(int numAssigners, int assignId, int statementModeOrdinal,
+      String staticOverwritePartitionJson) throws Exception {
     JniUtil.setContextClassLoaderForThisThread(this.getClass().getClassLoader());
+    PaimonCrossPartitionStatementMode[] modes =
+        PaimonCrossPartitionStatementMode.values();
+    if (statementModeOrdinal < 0 || statementModeOrdinal >= modes.length) {
+      throw new ImpalaRuntimeException(
+          "Invalid cross-partition statement mode: " + statementModeOrdinal);
+    }
+    statementMode_ = modes[statementModeOrdinal];
+    staticOverwriteScope_ = null;
+    if (statementMode_ == PaimonCrossPartitionStatementMode.OVERWRITE_SCOPED
+        && staticOverwritePartitionJson != null
+        && !staticOverwritePartitionJson.isEmpty()) {
+      Map<String, String> staticPart =
+          JsonUtil.convertJSONToPropertyMap(staticOverwritePartitionJson);
+      if (staticPart != null && !staticPart.isEmpty()) {
+        staticOverwriteScope_ = Map.copyOf(staticPart);
+      }
+    }
     assigner_.open(
         /*offHeapMemory=*/0,
         /*compactionExecutor=*/null,
@@ -129,8 +170,26 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
         assignId,
         (InternalRow row, Integer bucket) -> emitQueue_.add(
             new EmittedRow(copyRow(row), bucket)));
-    LOG.info("Opened Paimon global index assigner for {} (numAssigners={}, assignId={})",
-        table_.name(), numAssigners, assignId);
+    if (statementMode_ == PaimonCrossPartitionStatementMode.OVERWRITE_SCOPED) {
+      loadConflictIndex();
+    }
+    LOG.info("Opened Paimon global index assigner for {} (numAssigners={}, assignId={},"
+            + " mode={})",
+        table_.name(), numAssigners, assignId, statementMode_);
+  }
+
+  private void loadConflictIndex() throws Exception {
+    IndexBootstrap indexBootstrap = new IndexBootstrap(table_);
+    try (RecordReader<InternalRow> reader = indexBootstrap.bootstrap(1, 0)) {
+      reader.forEachRemaining(row -> {
+        String pk = PaimonCrossPartitionOverwriteScope.trimmedPrimaryKeyString(
+            table_, row, bootstrapType_);
+        Map<String, String> part =
+            PaimonCrossPartitionOverwriteScope.partitionValuesFromRow(
+                table_, row, bootstrapType_);
+        existingPartitionByTrimmedPk_.put(pk, part);
+      });
+    }
   }
 
   public void ingestBatch(long schemaAddr, long arrayAddr, byte[] recordKinds,
@@ -152,12 +211,18 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
         int rowIndex = rowIdx++;
         byte kind = recordKinds[rowIndex];
         if (kind == RECORD_KIND_KEY_PART) {
+          if (statementMode_ != PaimonCrossPartitionStatementMode.UPSERT_INSERT) {
+            throw new ImpalaRuntimeException(
+                "KEY_PART rows are not supported for Paimon cross-partition "
+                    + statementMode_);
+          }
           int bucket = 0;
           if (keyPartBuckets != null && rowIndex < keyPartBuckets.length) {
             bucket = keyPartBuckets[rowIndex];
           }
           assigner_.bootstrapKey(toBootstrapKeyRow(row, bucket));
         } else if (kind == RECORD_KIND_ROW) {
+          checkScopedOverwriteConflict(row);
           assigner_.processInput(row);
         } else {
           throw new ImpalaRuntimeException(
@@ -165,6 +230,35 @@ public class PaimonGlobalIndexAssignerJni implements AutoCloseable {
         }
       }
     }
+  }
+
+  private void checkScopedOverwriteConflict(InternalRow row) throws ImpalaRuntimeException {
+    if (statementMode_ != PaimonCrossPartitionStatementMode.OVERWRITE_SCOPED) {
+      return;
+    }
+    Map<String, String> partitionIn =
+        PaimonCrossPartitionOverwriteScope.partitionValuesFromRow(
+            table_, row, table_.rowType());
+    String pk = PaimonCrossPartitionOverwriteScope.trimmedPrimaryKeyString(
+        table_, row, table_.rowType());
+    Map<String, String> existing = existingPartitionByTrimmedPk_.get(pk);
+    if (staticOverwriteScope_ != null) {
+      if (existing != null && !PaimonCrossPartitionOverwriteScope.partitionsMatchScope(
+            existing, staticOverwriteScope_)) {
+        throw new ImpalaRuntimeException(OUT_OF_SCOPE_OVERWRITE_MSG);
+      }
+      return;
+    }
+    if (existing != null
+        && !PaimonCrossPartitionOverwriteScope.partitionsEqual(existing, partitionIn)) {
+      String existingFp =
+          PaimonCrossPartitionOverwriteScope.partitionFingerprint(table_, existing);
+      if (!dynamicOverwriteTouchedPartitions_.contains(existingFp)) {
+        throw new ImpalaRuntimeException(OUT_OF_SCOPE_OVERWRITE_MSG);
+      }
+    }
+    dynamicOverwriteTouchedPartitions_.add(
+        PaimonCrossPartitionOverwriteScope.partitionFingerprint(table_, partitionIn));
   }
 
   public void finishIngest() throws Exception {

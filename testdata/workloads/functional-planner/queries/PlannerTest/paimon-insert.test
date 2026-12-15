@@ -482,3 +482,178 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PART
    HDFS partitions=1/1 files=1 size=1.22KB
    row-size=28B cardinality=0
 ====
+# TEST-ID: PIP-OW-CROSS-PART-WHOLE-DISTRIBUTED
+# Whole-table cross-partition OW: no INDEX bootstrap; trimmed-PK shuffle + assign + bucket shuffle.
+insert overwrite functional_parquet.paimon_key_dynamic_cp
+select id, name, dt from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
+|
+04:EXCHANGE [HASH(dt,functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
+|
+03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
+|  row-size=34B cardinality=0
+|
+02:EXCHANGE [HASH(id)]
+|
+01:UNION
+|  row-size=34B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+====
+# TEST-ID: PIP-OW-CROSS-PART-WHOLE
+# Partition-less cross-partition OW is whole-table at finalize; plan still sorts by dt.
+insert overwrite functional_parquet.paimon_key_dynamic_cp
+select id, name, dt from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
+|
+01:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=28B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
+|
+02:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=28B cardinality=0
+|
+01:EXCHANGE [UNPARTITIONED]
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+====
+# TEST-ID: PIP-OW-CROSS-PART-STATIC
+insert overwrite functional_parquet.paimon_key_dynamic_cp partition (dt='2024-01-01')
+select id, name from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=('2024-01-01')]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=16B cardinality=0
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=('2024-01-01')]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
+|
+01:EXCHANGE [UNPARTITIONED]
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=16B cardinality=0
+====
+# TEST-ID: PIP-OW-CROSS-PART-DYNAMIC
+insert overwrite functional_parquet.paimon_key_dynamic_cp partition (dt)
+select id, name, dt from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
+|
+01:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=28B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=SINGLE
+|
+02:SORT
+|  order by: dt ASC NULLS LAST
+|  row-size=28B cardinality=0
+|
+01:EXCHANGE [UNPARTITIONED]
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+====
+# TEST-ID: PIP-OW-CROSS-PART-STATIC-DISTRIBUTED
+# Scoped static OW: metadata union + assign (no INDEX bootstrap KEY_PART branch).
+insert overwrite functional_parquet.paimon_key_dynamic_cp partition (dt='2024-01-01')
+select id, name from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=('2024-01-01')]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=16B cardinality=0
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=('2024-01-01')]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
+|
+04:EXCHANGE [HASH(functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
+|
+03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
+|  row-size=34B cardinality=0
+|
+02:EXCHANGE [HASH(id)]
+|
+01:UNION
+|  row-size=34B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=16B cardinality=0
+====
+# TEST-ID: PIP-OW-CROSS-PART-DYNAMIC-DISTRIBUTED
+insert overwrite functional_parquet.paimon_key_dynamic_cp partition (dt)
+select id, name, dt from functional_parquet.paimon_key_dynamic_cp
+---- QUERYOPTIONS
+PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
+|  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
+|
+04:EXCHANGE [HASH(dt,functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
+|
+03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
+|  row-size=34B cardinality=0
+|
+02:EXCHANGE [HASH(id)]
+|
+01:UNION
+|  row-size=34B cardinality=0
+|
+00:SCAN HDFS [functional_parquet.paimon_key_dynamic_cp]
+   HDFS partitions=1/1 files=1 size=1.22KB
+   row-size=28B cardinality=0
+====

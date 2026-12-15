@@ -28,14 +28,18 @@ import java.util.Set;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.InsertStmt;
+import org.apache.impala.analysis.paimon.PaimonInsertOverwriteSpecs;
 import org.apache.impala.analysis.NullLiteral;
 import org.apache.impala.analysis.NumericLiteral;
 import org.apache.impala.analysis.SlotDescriptor;
 import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.analysis.TupleDescriptor;
 import org.apache.impala.analysis.TupleId;
+import org.apache.impala.catalog.Column;
+import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.thrift.TPaimonCrossPartitionInsertMode;
@@ -67,13 +71,78 @@ public final class PaimonCrossPartitionInsertPlanner {
 
   private PaimonCrossPartitionInsertPlanner() {}
 
-  public static boolean needsBootstrapUnion(InsertStmt insertStmt, TQueryOptions options) {
+  /**
+   * True when DISTRIBUTED mode should use the cross-partition KEY_DYNAMIC DML plan
+   * (trimmed-PK shuffle; INDEX bootstrap union is INSERT-only).
+   */
+  public static boolean usesDistributedCrossPartitionDmlPlan(InsertStmt insertStmt,
+      TQueryOptions options) {
     if (!(insertStmt.getTargetTable() instanceof FePaimonTable)) return false;
     FileStoreTable table = PaimonWriteUtil.getFileStoreTable(
         (FePaimonTable) insertStmt.getTargetTable());
     TPaimonCrossPartitionInsertMode mode =
         PaimonWriteUtil.getCrossPartitionInsertMode(options);
     return PaimonWriteUtil.usesDistributedCrossPartitionInsert(table, mode);
+  }
+
+  public static boolean needsBootstrapUnion(InsertStmt insertStmt, TQueryOptions options) {
+    // INSERT-only: scoped/whole-table OVERWRITE must not union KEY_PART bootstrap rows.
+    return usesDistributedCrossPartitionDmlPlan(insertStmt, options)
+        && !insertStmt.isOverwrite();
+  }
+
+  /**
+   * True when the distributed assign + partition/bucket shuffle path is required
+   * (INSERT bootstrap union, or whole-table INSERT OVERWRITE without KEY_PART rows).
+   */
+  public static boolean needsDistributedCrossPartitionAssignPlan(InsertStmt insertStmt,
+      TQueryOptions options) {
+    return usesDistributedCrossPartitionDmlPlan(insertStmt, options);
+  }
+
+  /**
+   * DISTRIBUTED OVERWRITE without INDEX bootstrap KEY_PART: widen the insert row with
+   * metadata slots via a single-branch union.
+   */
+  public static void wrapDistributedOverwriteMetadataIfNeeded(PlannerContext ctx,
+      Analyzer analyzer, PlanFragment fragment, InsertStmt insertStmt,
+      List<PlanFragment> allFragments) throws ImpalaException {
+    if (!needsDistributedCrossPartitionAssignPlan(insertStmt, analyzer.getQueryOptions())) {
+      return;
+    }
+    if (needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return;
+    if (!insertStmt.isOverwrite()) return;
+
+    PlanNode inputRoot = fragment.getPlanRoot();
+    Preconditions.checkNotNull(inputRoot);
+    Preconditions.checkState(inputRoot.getTupleIds().size() == 1,
+        "distributed cross-partition overwrite expects one output tuple");
+    TupleId rowTupleId = inputRoot.getTupleIds().get(0);
+    TupleDescriptor rowTuple = analyzer.getDescTbl().getTupleDesc(rowTupleId);
+    if (rowTuple.hasMemLayout()) rowTuple.resetHasMemoryLayout();
+    ensurePaimonDistributedInsertDataSlots(insertStmt, analyzer, rowTuple);
+    addCrossPartitionMetadataSlots(analyzer, rowTuple);
+    rowTuple.computeMemLayout();
+    List<Expr> rowMetadataSuffix = buildRowBranchMetadataSuffix(analyzer, rowTuple);
+    int rowNumSlots = rowTuple.getSlots().size();
+    padConstUnionExprListsForTuple(analyzer, allFragments, rowTupleId, rowNumSlots,
+        rowMetadataSuffix);
+    padConstUnionExprListsOnSubtree(
+        inputRoot, rowTupleId, rowNumSlots, rowMetadataSuffix, analyzer);
+
+    List<Expr> rowBranchExprs = buildRowBranchExprs(insertStmt, analyzer, rowTuple);
+    List<Expr> unionResultExprs = new ArrayList<>();
+    for (SlotDescriptor slot : rowTuple.getSlots()) {
+      SlotRef slotRef = new SlotRef(slot);
+      slotRef.analyze(analyzer);
+      unionResultExprs.add(slotRef);
+    }
+    UnionNode unionNode = new UnionNode(
+        ctx.getNextNodeId(), rowTupleId, unionResultExprs, false);
+    unionNode.addChild(inputRoot, rowBranchExprs);
+    unionNode.init(analyzer);
+    unionNode.setDisableCodegen(true);
+    fragment.setPlanRoot(unionNode);
   }
 
   /**
@@ -137,7 +206,10 @@ public final class PaimonCrossPartitionInsertPlanner {
    */
   public static void wrapGlobalIndexAssignIfNeeded(PlannerContext ctx, Analyzer analyzer,
       PlanFragment fragment, InsertStmt insertStmt) throws ImpalaException {
-    if (!needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return;
+    if (!needsDistributedCrossPartitionAssignPlan(insertStmt,
+        analyzer.getQueryOptions())) {
+      return;
+    }
 
     PlanNode root = fragment.getPlanRoot();
     Preconditions.checkNotNull(root);
@@ -173,7 +245,10 @@ public final class PaimonCrossPartitionInsertPlanner {
   public static void finalizeCrossPartitionConstUnions(Analyzer analyzer,
       List<PlanFragment> fragments, PlanFragment rootFragment, InsertStmt insertStmt)
       throws ImpalaException {
-    if (!needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return;
+    if (!needsDistributedCrossPartitionAssignPlan(insertStmt,
+        analyzer.getQueryOptions())) {
+      return;
+    }
     PlanNode root = rootFragment.getPlanRoot();
     Preconditions.checkState(root.getTupleIds().size() == 1);
     TupleDescriptor sinkRowTuple =
@@ -211,7 +286,10 @@ public final class PaimonCrossPartitionInsertPlanner {
   public static PlanFragment wrapPartitionBucketExchangeIfNeeded(PlannerContext ctx,
       DistributedPlanner distributedPlanner, Analyzer analyzer, PlanFragment fragment,
       InsertStmt insertStmt, List<PlanFragment> fragments) throws ImpalaException {
-    if (!needsBootstrapUnion(insertStmt, analyzer.getQueryOptions())) return fragment;
+    if (!needsDistributedCrossPartitionAssignPlan(insertStmt,
+        analyzer.getQueryOptions())) {
+      return fragment;
+    }
 
     TupleDescriptor tupleDesc =
         analyzer.getDescTbl().getTupleDesc(fragment.getPlanRoot().getTupleIds().get(0));
@@ -237,6 +315,39 @@ public final class PaimonCrossPartitionInsertPlanner {
     addCrossPartitionMetadataSlots(analyzer, tupleDesc);
     tupleDesc.computeMemLayout();
     return tupleDesc;
+  }
+
+  /**
+   * Ensures the insert row tuple has a data slot per Paimon sink column (e.g. static
+   * PARTITION literals not present on the scan tuple).
+   */
+  private static void ensurePaimonDistributedInsertDataSlots(InsertStmt insertStmt,
+      Analyzer analyzer, TupleDescriptor tuple) {
+    FeTable table = insertStmt.getTargetTable();
+    int expected = table.getNonClusteringColumns().size()
+        + insertStmt.getPartitionKeyExprs().size();
+    if (listDataSlots(tuple).size() >= expected) return;
+    Set<String> present = new HashSet<>();
+    for (SlotDescriptor slot : listDataSlots(tuple)) {
+      if (slot.getLabel() != null) present.add(slot.getLabel().toLowerCase());
+    }
+    for (Column col : table.getNonClusteringColumns()) {
+      ensureColumnSlot(analyzer, tuple, col, present);
+    }
+    for (Column col : table.getClusteringColumns()) {
+      ensureColumnSlot(analyzer, tuple, col, present);
+    }
+  }
+
+  private static void ensureColumnSlot(Analyzer analyzer, TupleDescriptor tuple,
+      Column col, Set<String> present) {
+    String name = col.getName().toLowerCase();
+    if (present.contains(name)) return;
+    SlotDescriptor slot = analyzer.addSlotDescriptor(tuple);
+    slot.setLabel(col.getName());
+    slot.setType(col.getType());
+    slot.setIsMaterialized(true);
+    present.add(name);
   }
 
   private static void addCrossPartitionMetadataSlots(
@@ -417,12 +528,17 @@ public final class PaimonCrossPartitionInsertPlanner {
   private static List<Expr> buildRowBranchExprs(InsertStmt insertStmt, Analyzer analyzer,
       TupleDescriptor rowTuple) throws ImpalaException {
     List<Expr> result = new ArrayList<>();
-    List<SlotDescriptor> rowSlots = rowTuple.getSlots();
+    FeTable table = insertStmt.getTargetTable();
     List<Expr> resultExprs = insertStmt.getResultExprs();
-    Preconditions.checkState(rowSlots.size() >= resultExprs.size() + 3);
-    for (int i = 0; i < resultExprs.size(); ++i) {
+    int numNonClustering = table.getNonClusteringColumns().size();
+    Preconditions.checkState(resultExprs.size() >= numNonClustering);
+    for (int i = 0; i < numNonClustering; i++) {
       result.add(resultExprs.get(i).clone());
     }
+    for (Expr partitionExpr : insertStmt.getPartitionKeyExprs()) {
+      result.add(partitionExpr.clone());
+    }
+    Preconditions.checkState(listDataSlots(rowTuple).size() == result.size());
     result.addAll(buildRowBranchMetadataSuffix(analyzer, rowTuple));
     return result;
   }

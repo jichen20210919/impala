@@ -107,6 +107,25 @@ class TestPaimonInsertMergeOverwrite(ImpalaTestSuite):
         'id=2|amount=5|dt=p2',
     ])
 
+  def test_pi_ow_merge_agg_dynamic(self, unique_database):
+    """PI-OW-MERGE-AGG-DYNAMIC: dynamic partition aggregation overwrite."""
+    tbl = '%s.ow_merge_agg_dyn' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, amount BIGINT, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'merge-engine'='aggregation', "
+        "'fields.amount.aggregate-function'='sum')")
+    self._run_overwrite(
+        tbl, create,
+        "INSERT INTO %s PARTITION (dt) VALUES "
+        "(1, 10, 'p1'), (2, 5, 'p2')" % tbl,
+        "INSERT OVERWRITE %s PARTITION (dt) VALUES (1, 20, 'p1'), (1, 30, 'p1')"
+        % tbl)
+    self._assert_rows(tbl, [
+        'id=1|amount=50|dt=p1',
+        'id=2|amount=5|dt=p2',
+    ])
+
   def test_pi_ow_merge_partial_whole(self, unique_database):
     """PI-OW-MERGE-PARTIAL-WHOLE: null fields do not erase within replacement."""
     tbl = '%s.ow_merge_partial_whole' % unique_database
@@ -136,6 +155,24 @@ class TestPaimonInsertMergeOverwrite(ImpalaTestSuite):
         "(1, 'a', 'n1', 'p1'), (2, 'b', 'n2', 'p2')" % tbl,
         "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES "
         "(1, NULL, 'n3')" % tbl)
+    self._assert_rows(tbl, [
+        'id=1|name=a|note=n3|dt=p1',
+        'id=2|name=b|note=n2|dt=p2',
+    ])
+
+  def test_pi_ow_merge_partial_dynamic(self, unique_database):
+    """PI-OW-MERGE-PARTIAL-DYNAMIC: partial-update on dynamic partition scope."""
+    tbl = '%s.ow_merge_partial_dyn' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, note STRING, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'merge-engine'='partial-update', "
+        "'deletion-vectors.enabled'='false')")
+    self._run_overwrite(
+        tbl, create,
+        "INSERT INTO %s PARTITION (dt) VALUES "
+        "(1, 'a', 'n1', 'p1'), (2, 'b', 'n2', 'p2')" % tbl,
+        "INSERT OVERWRITE %s PARTITION (dt) VALUES (1, NULL, 'n3', 'p1')" % tbl)
     self._assert_rows(tbl, [
         'id=1|name=a|note=n3|dt=p1',
         'id=2|name=b|note=n2|dt=p2',
@@ -171,6 +208,25 @@ class TestPaimonInsertMergeOverwrite(ImpalaTestSuite):
     self._assert_rows(tbl, [
         'id=1|name=winner|dt=p1',
         'id=2|name=p2|dt=p2',
+    ])
+
+  def test_pi_ow_merge_first_row_dynamic(self, unique_database):
+    """PI-OW-MERGE-FIRST-ROW-DYNAMIC: dynamic partition first-row overwrite."""
+    tbl = '%s.ow_merge_first_row_dyn' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'merge-engine'='first-row', "
+        "'deletion-vectors.enabled'='false')")
+    self._run_overwrite(
+        tbl, create,
+        "INSERT INTO %s PARTITION (dt) VALUES "
+        "(1, 'old', 'p1'), (2, 'stay', 'p2')" % tbl,
+        "INSERT OVERWRITE %s PARTITION (dt) VALUES "
+        "(1, 'first', 'p1'), (1, 'second', 'p1')" % tbl)
+    self._assert_rows(tbl, [
+        'id=1|name=first|dt=p1',
+        'id=2|name=stay|dt=p2',
     ])
 
   def test_pi_ow_changelog_lookup(self, unique_database):
@@ -228,5 +284,177 @@ class TestPaimonInsertMergeOverwrite(ImpalaTestSuite):
           "INSERT INTO %s VALUES (1, 1), (2, 2)" % tbl,
           "INSERT OVERWRITE %s VALUES (1, 10), (1, 5)" % tbl)
       self._assert_rows(tbl, ['id=1|amount=15'])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_agg_static(self, unique_database):
+    """PINAT-OW-MERGE-AGG-STATIC: NATIVE static partition aggregation OW."""
+    tbl = '%s.ow_nat_agg_static' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, amount BIGINT, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='aggregation', "
+        "'fields.amount.aggregate-function'='sum')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 10, 'p1'), (2, 5, 'p2')" % tbl,
+          "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES (1, 20), (1, 30)" % tbl)
+      self._assert_rows(tbl, [
+          'id=1|amount=50|dt=p1',
+          'id=2|amount=5|dt=p2',
+      ])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_agg_dynamic(self, unique_database):
+    """PINAT-OW-MERGE-AGG-DYNAMIC: NATIVE dynamic partition aggregation OW."""
+    tbl = '%s.ow_nat_agg_dyn' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, amount BIGINT, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='aggregation', "
+        "'fields.amount.aggregate-function'='sum')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 10, 'p1'), (2, 5, 'p2')" % tbl,
+          "INSERT OVERWRITE %s PARTITION (dt) VALUES (1, 20, 'p1'), (1, 30, 'p1')"
+          % tbl)
+      self._assert_rows(tbl, [
+          'id=1|amount=50|dt=p1',
+          'id=2|amount=5|dt=p2',
+      ])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_first_row_whole(self, unique_database):
+    """PINAT-OW-MERGE-FIRST-ROW-WHOLE: NATIVE first-row overwrite oracle."""
+    tbl = '%s.ow_nat_first_row_whole' % unique_database
+    create = (
+        "CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) "
+        "STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='first-row', "
+        "'deletion-vectors.enabled'='false')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s VALUES (1, 'old'), (2, 'stay')" % tbl,
+          "INSERT OVERWRITE %s VALUES (1, 'first'), (1, 'second')" % tbl)
+      self._assert_rows(tbl, ['id=1|name=first'])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_first_row_static(self, unique_database):
+    """PINAT-OW-MERGE-FIRST-ROW-STATIC: NATIVE static partition first-row OW."""
+    tbl = '%s.ow_nat_first_row_static' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='first-row', "
+        "'deletion-vectors.enabled'='false')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'old', 'p1'), (2, 'p2', 'p2')" % tbl,
+          "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES (1, 'winner')" % tbl)
+      self._assert_rows(tbl, [
+          'id=1|name=winner|dt=p1',
+          'id=2|name=p2|dt=p2',
+      ])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_first_row_dynamic(self, unique_database):
+    """PINAT-OW-MERGE-FIRST-ROW-DYNAMIC: NATIVE dynamic partition first-row OW."""
+    tbl = '%s.ow_nat_first_row_dyn' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='first-row', "
+        "'deletion-vectors.enabled'='false')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'old', 'p1'), (2, 'stay', 'p2')" % tbl,
+          "INSERT OVERWRITE %s PARTITION (dt) VALUES "
+          "(1, 'first', 'p1'), (1, 'second', 'p1')" % tbl)
+      self._assert_rows(tbl, [
+          'id=1|name=first|dt=p1',
+          'id=2|name=stay|dt=p2',
+      ])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_partial_whole(self, unique_database):
+    """PINAT-OW-MERGE-PARTIAL-WHOLE: NATIVE partial-update whole-table OW."""
+    tbl = '%s.ow_nat_partial_whole' % unique_database
+    create = (
+        "CREATE TABLE %s (id INT, name STRING, note STRING, PRIMARY KEY(id)) "
+        "STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='partial-update', "
+        "'deletion-vectors.enabled'='false')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s VALUES (1, 'seed', 'gone'), (2, 'b', 'x')" % tbl,
+          "INSERT OVERWRITE %s VALUES "
+          "(1, NULL, 'n1'), (1, 'a', NULL)" % tbl)
+      self._assert_rows(tbl, ['id=1|name=a|note=n1'])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_partial_static(self, unique_database):
+    """PINAT-OW-MERGE-PARTIAL-STATIC: NATIVE partial-update static partition OW."""
+    tbl = '%s.ow_nat_partial_static' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, note STRING, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='partial-update', "
+        "'deletion-vectors.enabled'='false')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'n1', 'p1'), (2, 'b', 'n2', 'p2')" % tbl,
+          "INSERT OVERWRITE %s PARTITION (dt='p1') VALUES "
+          "(1, NULL, 'n3')" % tbl)
+      self._assert_rows(tbl, [
+          'id=1|name=a|note=n3|dt=p1',
+          'id=2|name=b|note=n2|dt=p2',
+      ])
+    finally:
+      self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')
+
+  def test_pinat_ow_merge_partial_dynamic(self, unique_database):
+    """PINAT-OW-MERGE-PARTIAL-DYNAMIC: NATIVE dynamic partition partial-update OW."""
+    tbl = '%s.ow_nat_partial_dyn' % unique_database
+    create = (
+        'CREATE TABLE %s (id INT, name STRING, note STRING, PRIMARY KEY(id)) '
+        "PARTITIONED BY (dt STRING) STORED AS PAIMON TBLPROPERTIES ("
+        "'bucket'='1', 'bucket-key'='id', 'merge-engine'='partial-update', "
+        "'deletion-vectors.enabled'='false')")
+    self.client.execute('SET PAIMON_WRITE_TYPE=NATIVE')
+    try:
+      self._run_overwrite(
+          tbl, create,
+          "INSERT INTO %s PARTITION (dt) VALUES "
+          "(1, 'a', 'n1', 'p1'), (2, 'b', 'n2', 'p2')" % tbl,
+          "INSERT OVERWRITE %s PARTITION (dt) VALUES (1, NULL, 'n3', 'p1')" % tbl)
+      self._assert_rows(tbl, [
+          'id=1|name=a|note=n3|dt=p1',
+          'id=2|name=b|note=n2|dt=p2',
+      ])
     finally:
       self.client.execute('SET PAIMON_WRITE_TYPE=AUTO')

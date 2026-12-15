@@ -559,6 +559,10 @@ struct TPaimonGlobalIndexAssignNode {
   6: optional Types.TSlotId value_kind_slot_id
   // Paimon rowType field names parallel to data_column_slot_ids.
   7: optional list<string> data_column_names
+  // PaimonCrossPartitionStatementMode ordinal (plan 20).
+  8: optional i32 cross_partition_statement_mode = 0
+  // JSON object of static overwrite partition key/value pairs; unset for dynamic scoped OW.
+  9: optional string static_overwrite_partition_json
 }
 
 // Per-column aggregator for merge-engine=aggregation. Names are lowercase.

@@ -404,10 +404,27 @@ SELECT * FROM paimon_tbl.branch_feature;
         default. Set <codeph>PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE</codeph> to
         enable a gathered JNI writer with Paimon's
         <codeph>GlobalIndexAssigner</codeph> (deduplicate merge engine only). Set
-        <codeph>DISTRIBUTED</codeph> for a Spark-aligned plan: bootstrap existing
-        index rows, hash shuffle on trimmed primary keys, assign buckets, then hash
-        shuffle on partition and bucket for parallel JNI writers (deduplicate merge
-        engine only). The default remains <codeph>OFF</codeph>.
+        <codeph>DISTRIBUTED</codeph> for a Spark-aligned plan on
+        <codeph>INSERT</codeph>: bootstrap existing index rows, hash shuffle on trimmed
+        primary keys, assign buckets, then hash shuffle on partition and bucket for
+        parallel JNI writers (deduplicate merge engine only).
+        <codeph>INSERT OVERWRITE</codeph> uses the assign and bucket shuffle stages
+        without bootstrapping KEY_PART index rows; scoped overwrites load the snapshot
+        global index on each fragment for conflict detection. Whole-table and
+        partitioned static or dynamic overwrite scopes are supported in both modes.
+        The default remains <codeph>OFF</codeph>.
+      </p>
+      <p>
+        On a primary-key table, <codeph>INSERT OVERWRITE</codeph> replaces files
+        in the chosen scope (whole table, static partition literals, or dynamic
+        partitions touched by the statement). Replacement rows are merged according
+        to the table <codeph>merge-engine</codeph> (for example
+        <codeph>aggregation</codeph>, <codeph>partial-update</codeph>, or
+        <codeph>first-row</codeph>) only within the overwrite input batch; rows
+        outside the scope are unchanged. Overwrite commits do not publish Paimon
+        changelog increments even when <codeph>changelog-producer</codeph> is set.
+        Eligible tables can use <codeph>PAIMON_WRITE_TYPE=NATIVE</codeph> for the
+        same overwrite scopes as JNI.
       </p>
       <p>
         For a primary-key table, the scan returns one merged row per key. It

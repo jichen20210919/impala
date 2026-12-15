@@ -105,6 +105,12 @@ Status PaimonGlobalIndexAssignPlanNode::Init(
   if (assign_node.__isset.num_assigners) {
     num_assigners_ = assign_node.num_assigners;
   }
+  if (assign_node.__isset.cross_partition_statement_mode) {
+    cross_partition_statement_mode_ = assign_node.cross_partition_statement_mode;
+  }
+  if (assign_node.__isset.static_overwrite_partition_json) {
+    static_overwrite_partition_json_ = assign_node.static_overwrite_partition_json;
+  }
   jni_tbl_obj_.assign(assign_node.jni_tbl_obj.begin(), assign_node.jni_tbl_obj.end());
   RETURN_IF_ERROR(PlanNode::Init(tnode, state));
   if (data_column_slot_ids_.empty()) {
@@ -177,8 +183,8 @@ Status PaimonGlobalIndexAssignNode::InitJNI() {
       "org/apache/impala/util/paimon/PaimonGlobalIndexAssignerJni", &assigner_jni_cl_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "<init>", "([BI)V",
       &assigner_jni_ctor_));
-  RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "open", "(II)V",
-      &assigner_jni_open_));
+  RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "open",
+      "(IIILjava/lang/String;)V", &assigner_jni_open_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "ingestBatch",
       "(JJ[B[I)V", &assigner_jni_ingest_));
   RETURN_IF_ERROR(JniUtil::GetMethodID(env, assigner_jni_cl_, "finishIngest", "()V",
@@ -277,8 +283,14 @@ Status PaimonGlobalIndexAssignNode::Open(RuntimeState* state) {
   env->DeleteLocalRef(assigner);
 
   const int assign_id = state->instance_ctx().per_fragment_instance_idx % num_assigners_;
-  env->CallVoidMethod(
-      j_assigner_, assigner_jni_open_, num_assigners_, assign_id);
+  jstring j_static_json = nullptr;
+  if (!pnode.static_overwrite_partition_json_.empty()) {
+    j_static_json = env->NewStringUTF(pnode.static_overwrite_partition_json_.c_str());
+    RETURN_ERROR_IF_EXC(env);
+  }
+  env->CallVoidMethod(j_assigner_, assigner_jni_open_, num_assigners_, assign_id,
+      static_cast<jint>(pnode.cross_partition_statement_mode_), j_static_json);
+  if (j_static_json != nullptr) env->DeleteLocalRef(j_static_json);
   RETURN_ERROR_IF_EXC(env);
   return Status::OK();
 }
