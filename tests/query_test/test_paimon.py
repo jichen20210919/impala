@@ -128,6 +128,10 @@ class TestPaimonScan(ImpalaTestSuite):
     """CREATE TABLE AS SELECT into managed Paimon tables."""
     self.run_test_case('QueryTest/paimon-ctas', vector, unique_database)
 
+  def test_paimon_execute(self, vector, unique_database):
+    """ALTER TABLE EXECUTE rollback, expire_snapshots and remove_orphan_files."""
+    self.run_test_case('QueryTest/paimon-execute', vector, unique_database)
+
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
 

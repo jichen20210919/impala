@@ -1605,7 +1605,8 @@ public class CatalogOpExecutor {
         || type == TAlterTableType.ALTER_COLUMN
         || type == TAlterTableType.SET_TBL_PROPERTIES
         || type == TAlterTableType.UNSET_TBL_PROPERTIES
-        || type == TAlterTableType.DROP_PARTITION;
+        || type == TAlterTableType.DROP_PARTITION
+        || type == TAlterTableType.EXECUTE;
   }
 
   /**
@@ -1619,6 +1620,11 @@ public class CatalogOpExecutor {
       throws ImpalaException {
     Preconditions.checkState(tbl.isWriteLockedByCurrentThread());
     Preconditions.checkState(tbl.getPaimonApiTable() instanceof FileStoreTable);
+    if (params.getAlter_type() == TAlterTableType.EXECUTE) {
+      alterPaimonTableExecute(params, response, tbl, wantMinimalResult, debugAction,
+          catalogTimeline, modification);
+      return;
+    }
     if (params.getAlter_type() == TAlterTableType.DROP_PARTITION) {
       alterPaimonTableDropPartition(params, response, tbl, wantMinimalResult,
           debugAction, catalogTimeline, modification);
@@ -1662,6 +1668,39 @@ public class CatalogOpExecutor {
     loadTableMetadata(tbl, modification.newVersionNumber(), false, true,
         "ALTER Paimon TABLE " + params.getAlter_type().name(), debugAction,
         catalogTimeline);
+    addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
+    addSummary(response, summary);
+  }
+
+  /**
+   * Executes ALTER TABLE EXECUTE maintenance operations on a Paimon table and reloads
+   * its metadata.
+   */
+  private void alterPaimonTableExecute(TAlterTableParams params, TDdlExecResponse response,
+      PaimonTable tbl, boolean wantMinimalResult, @Nullable String debugAction,
+      EventSequence catalogTimeline, InProgressTableModification modification)
+      throws ImpalaException {
+    Preconditions.checkState(params.isSetSet_execute_params());
+    FileStoreTable paimonTable = (FileStoreTable) tbl.getPaimonApiTable();
+    TAlterTableExecuteParams executeParams = params.getSet_execute_params();
+    String summary;
+    if (executeParams.isSetExpire_snapshots_params()) {
+      summary = PaimonCatalogOpExecutor.alterTableExecuteExpireSnapshots(paimonTable,
+          executeParams.getExpire_snapshots_params());
+    } else if (executeParams.isSetExecute_rollback_params()) {
+      summary = PaimonCatalogOpExecutor.alterTableExecuteRollback(paimonTable,
+          executeParams.getExecute_rollback_params());
+    } else if (executeParams.isSetRemove_orphan_files_params()) {
+      summary = PaimonCatalogOpExecutor.alterTableExecuteRemoveOrphanFiles(paimonTable,
+          executeParams.getRemove_orphan_files_params());
+    } else {
+      throw new UnsupportedOperationException(
+          "Alter table EXECUTE operation is not supported for Paimon tables: "
+              + params.getSet_execute_params());
+    }
+    catalogTimeline.markEvent("Executed Paimon ALTER TABLE EXECUTE");
+    loadTableMetadata(tbl, modification.newVersionNumber(), true, false,
+        "ALTER Paimon TABLE EXECUTE", debugAction, catalogTimeline);
     addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
     addSummary(response, summary);
   }

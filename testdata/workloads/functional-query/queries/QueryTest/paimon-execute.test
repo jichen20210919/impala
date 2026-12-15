@@ -1,0 +1,51 @@
+====
+---- QUERY
+CREATE TABLE paimon_execute_maint_tbl (
+  id INT
+)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO paimon_execute_maint_tbl VALUES (1);
+INSERT INTO paimon_execute_maint_tbl VALUES (2);
+SELECT count(*) FROM paimon_execute_maint_tbl;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+ALTER TABLE paimon_execute_maint_tbl EXECUTE rollback(1);
+---- RESULTS
+'Rollback executed.'
+====
+---- QUERY
+SELECT count(*) FROM paimon_execute_maint_tbl;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+INSERT INTO paimon_execute_maint_tbl VALUES (3);
+---- RUNTIME_PROFILE
+NumModifiedRows: 1
+====
+---- QUERY
+ALTER TABLE paimon_execute_maint_tbl EXECUTE expire_snapshots(now() - interval 100 years);
+---- RESULTS
+'Expired 0 snapshot(s).'
+====
+---- QUERY
+SELECT count(*) FROM paimon_execute_maint_tbl;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+ALTER TABLE paimon_execute_maint_tbl EXECUTE remove_orphan_files(now() - interval 100 years);
+---- RESULTS
+'Remove orphan files executed. Deleted 0 file(s).'
