@@ -625,8 +625,11 @@ ALTER TABLE paimon_tbl UNSET TBLPROPERTIES [IF EXISTS] ('key', ...);
         <codeph>SET TBLPROPERTIES</codeph> and <codeph>UNSET TBLPROPERTIES</codeph> set and
         remove Paimon table options, for example
         <codeph>snapshot.num-retained.max</codeph>. Paimon rejects invalid values and
-        options that can't be changed. The <codeph>comment</codeph> property sets the
-        comment of the Paimon table. Hive Metastore and Impala specific properties, such
+        options that can't be changed. The         <codeph>comment</codeph> property sets the
+        comment of the Paimon table. <codeph>COMMENT ON TABLE</codeph> and
+        <codeph>COMMENT ON COLUMN</codeph> update the Paimon schema the same way as
+        <codeph>SET TBLPROPERTIES ('comment'=...)</codeph> and
+        <codeph>ALTER COLUMN ... SET COMMENT</codeph>. Hive Metastore and Impala specific properties, such
         as <codeph>external.table.purge</codeph>, table statistics and properties starting
         with <codeph>impala.</codeph>, are only stored in the Hive Metastore. The
         <codeph>path</codeph>, <codeph>primary-key</codeph>, <codeph>partition</codeph>,

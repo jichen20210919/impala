@@ -5175,6 +5175,8 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "Could not resolve table reference: 'default.doesntexist'");
     AnalysisError("comment on table functional.alltypes_view is 'comment'",
         "COMMENT ON TABLE not allowed on a view: functional.alltypes_view");
+    AnalyzesOk("comment on table functional_parquet.paimon_partitioned is 'c'");
+    AnalyzesOk("comment on column functional_parquet.paimon_partitioned.userid is 'c'");
     AnalyzesOk(String.format("comment on table functional.alltypes is '%s'",
         StringUtils.repeat("a", 500)));
     AnalyzesOk(String.format("comment on table functional.alltypes is '%s'",

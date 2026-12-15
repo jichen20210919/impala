@@ -8620,8 +8620,7 @@ public class CatalogOpExecutor {
 
   private void alterCommentOn(TDdlExecRequest ddlRequest, TDdlExecResponse response,
       Optional<TTableName> tTableName, boolean wantMinimalResult,
-      EventSequence catalogTimeline)
-      throws ImpalaRuntimeException, CatalogException, InternalException {
+      EventSequence catalogTimeline) throws ImpalaException {
     Preconditions.checkState(tTableName.isPresent());
     TCommentOnParams params = ddlRequest.getComment_on_params();
     TUniqueId queryId = ddlRequest.isSetHeader() && ddlRequest.header.isSetQuery_id() ?
@@ -8788,8 +8787,7 @@ public class CatalogOpExecutor {
 
   private void alterCommentOnTableOrView(TableName tableName, String comment,
       boolean wantMinimalResult, TDdlExecResponse response, EventSequence catalogTimeline,
-      @Nullable String debugAction, TUniqueId queryId)
-      throws CatalogException, InternalException, ImpalaRuntimeException {
+      @Nullable String debugAction, TUniqueId queryId) throws ImpalaException {
     Table tbl = getExistingTable(tableName.getDb(), tableName.getTbl(),
         "Load for ALTER COMMENT", queryId, catalogTimeline);
     tryWriteLock(tbl, catalogTimeline);
@@ -8798,21 +8796,28 @@ public class CatalogOpExecutor {
           new InProgressTableModification(catalog_, tbl);
       catalog_.getLock().writeLock().unlock();
       modification.addCatalogServiceIdentifiersToTable();
-      org.apache.hadoop.hive.metastore.api.Table msTbl =
-          tbl.getMetaStoreTable().deepCopy();
-      boolean isView = msTbl.getTableType().equalsIgnoreCase(
-          TableType.VIRTUAL_VIEW.toString());
-      if (comment == null) {
-        msTbl.getParameters().remove("comment");
+      if (tbl instanceof PaimonTable) {
+        alterPaimonTable(paimonCommentOnTableParams(comment), response,
+            (PaimonTable) tbl, wantMinimalResult, debugAction, catalogTimeline,
+            modification);
+        modification.validateInProgressModificationComplete();
       } else {
-        msTbl.getParameters().put("comment", comment);
+        org.apache.hadoop.hive.metastore.api.Table msTbl =
+            tbl.getMetaStoreTable().deepCopy();
+        boolean isView = msTbl.getTableType().equalsIgnoreCase(
+            TableType.VIRTUAL_VIEW.toString());
+        if (comment == null) {
+          msTbl.getParameters().remove("comment");
+        } else {
+          msTbl.getParameters().put("comment", comment);
+        }
+        applyAlterAndInProgressTableModification(msTbl, catalogTimeline, modification);
+        loadTableMetadata(tbl, modification.newVersionNumber(), false, false,
+            "ALTER COMMENT", debugAction, catalogTimeline);
+        addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
+        addSummary(response, String.format("Updated %s.", (isView) ? "view" : "table"));
+        modification.validateInProgressModificationComplete();
       }
-      applyAlterAndInProgressTableModification(msTbl, catalogTimeline, modification);
-      loadTableMetadata(tbl, modification.newVersionNumber(), false, false,
-          "ALTER COMMENT", debugAction, catalogTimeline);
-      addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
-      addSummary(response, String.format("Updated %s.", (isView) ? "view" : "table"));
-      modification.validateInProgressModificationComplete();
     } finally {
       tbl.releaseWriteLock();
     }
@@ -8821,7 +8826,7 @@ public class CatalogOpExecutor {
   private void alterCommentOnColumn(TableName tableName, String columnName,
       String comment, boolean wantMinimalResult, TDdlExecResponse response,
       EventSequence catalogTimeline, @Nullable String debugAction, TUniqueId queryId)
-      throws CatalogException, InternalException, ImpalaRuntimeException {
+      throws ImpalaException {
     Table tbl = getExistingTable(tableName.getDb(), tableName.getTbl(),
         "Load for ALTER COLUMN COMMENT", queryId, catalogTimeline);
     tryWriteLock(tbl, catalogTimeline);
@@ -8836,6 +8841,15 @@ public class CatalogOpExecutor {
         new_col.setComment(comment != null ? comment : "");
         KuduCatalogOpExecutor.alterColumn((KuduTable) tbl, columnName, new_col,
             catalogTimeline);
+      } else if (tbl instanceof PaimonTable) {
+        Column column = tbl.getColumn(columnName);
+        if (column == null) {
+          throw new ColumnNotFoundException(String.format(
+              "Column name %s not found in table %s.", columnName, tbl.getFullName()));
+        }
+        alterPaimonTable(paimonCommentOnColumnParams(columnName, column, comment),
+            response, (PaimonTable) tbl, wantMinimalResult, debugAction, catalogTimeline,
+            modification);
       } else {
         org.apache.hadoop.hive.metastore.api.Table msTbl =
             tbl.getMetaStoreTable().deepCopy();
@@ -8848,14 +8862,54 @@ public class CatalogOpExecutor {
         }
         applyAlterAndInProgressTableModification(msTbl, catalogTimeline, modification);
       }
-      loadTableMetadata(tbl, modification.newVersionNumber(), false, true,
-          "ALTER COLUMN COMMENT", debugAction, catalogTimeline);
-      addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
-      addSummary(response, "Column has been altered.");
+      if (!(tbl instanceof PaimonTable)) {
+        loadTableMetadata(tbl, modification.newVersionNumber(), false, true,
+            "ALTER COLUMN COMMENT", debugAction, catalogTimeline);
+        addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
+        addSummary(response, "Column has been altered.");
+      }
       modification.validateInProgressModificationComplete();
     } finally {
       tbl.releaseWriteLock();
     }
+  }
+
+  private TAlterTableParams paimonCommentOnTableParams(@Nullable String comment) {
+    TAlterTableParams params = new TAlterTableParams();
+    if (comment == null) {
+      params.setAlter_type(TAlterTableType.UNSET_TBL_PROPERTIES);
+      TAlterTableUnSetTblPropertiesParams unsetParams =
+          new TAlterTableUnSetTblPropertiesParams();
+      unsetParams.setProperty_keys(
+          Collections.singletonList(PaimonUtil.TBL_PROP_COMMENT));
+      unsetParams.setIf_exists(true);
+      params.setUnset_tbl_properties_params(unsetParams);
+    } else {
+      params.setAlter_type(TAlterTableType.SET_TBL_PROPERTIES);
+      TAlterTableSetTblPropertiesParams setParams =
+          new TAlterTableSetTblPropertiesParams();
+      setParams.setProperties(
+          Collections.singletonMap(PaimonUtil.TBL_PROP_COMMENT, comment));
+      params.setSet_tbl_properties_params(setParams);
+    }
+    return params;
+  }
+
+  private TAlterTableParams paimonCommentOnColumnParams(String columnName, Column column,
+      @Nullable String comment) {
+    TAlterTableParams params = new TAlterTableParams();
+    params.setAlter_type(TAlterTableType.ALTER_COLUMN);
+    TAlterTableAlterColParams alterParams = new TAlterTableAlterColParams();
+    alterParams.setCol_name(columnName);
+    TColumn newCol = column.toThrift();
+    if (comment != null) {
+      newCol.setComment(comment);
+    } else {
+      newCol.unsetComment();
+    }
+    alterParams.setNew_col_def(newCol);
+    params.setAlter_col_params(alterParams);
+    return params;
   }
 
   /**
