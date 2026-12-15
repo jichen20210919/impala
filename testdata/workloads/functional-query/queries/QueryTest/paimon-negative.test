@@ -8,9 +8,9 @@ STORED AS PAIMON;
 'Table has been created.'
 ====
 ---- QUERY
-CREATE TABLE paimon_test_ctas STORED AS PAIMON AS SELECT * FROM functional_parquet.alltypes;
+CREATE EXTERNAL TABLE paimon_ext_ctas STORED AS PAIMON AS SELECT 1;
 ---- CATCH
-AnalysisException: CREATE TABLE AS SELECT does not support the (PAIMON) file format. Supported formats are: (PARQUET, TEXTFILE, KUDU, ICEBERG)
+AnalysisException: CREATE TABLE AS SELECT is not supported for external PAIMON tables.
 ====
 ---- QUERY
 CREATE TABLE paimon_test_like LIKE functional_parquet.iceberg_partitioned STORED AS PAIMON;

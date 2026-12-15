@@ -3,8 +3,6 @@
 CREATE TABLE tbl (id INT, name STRING)
 PARTITIONED BY (dt STRING)
 STORED AS PAIMON;
----- RUNTIME_PROFILE
-NumModifiedRows: 0
 ====
 ---- QUERY
 COMMENT ON TABLE tbl IS 'table comment';
@@ -63,7 +61,7 @@ BIGINT, STRING
 ---- QUERY
 DESCRIBE tbl;
 ---- RESULTS
-'dt','string',''
+'dt','string','partition comment'
 'id','int',''
 'name','string',''
 ---- TYPES

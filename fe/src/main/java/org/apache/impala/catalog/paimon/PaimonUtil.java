@@ -60,6 +60,7 @@ import org.apache.impala.fb.FbPaimonPartitionValue;
 import org.apache.impala.fb.FbPaimonSplitMetadata;
 import org.apache.impala.fb.FbSplitFileMetadata;
 import org.apache.impala.thrift.TColumn;
+import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.thrift.THdfsFileFormat;
 import org.apache.impala.thrift.THdfsPartition;
 import org.apache.impala.thrift.THdfsPartitionLocation;
@@ -100,6 +101,7 @@ import org.apache.paimon.predicate.Predicate;
 import org.apache.paimon.predicate.PredicateBuilder;
 import org.apache.paimon.reader.RecordReader;
 import org.apache.paimon.schema.Schema;
+import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.stats.ColStats;
 import org.apache.paimon.table.DataTable;
 import org.apache.paimon.table.FileStoreTable;
@@ -125,6 +127,7 @@ import org.apache.paimon.types.SmallIntType;
 import org.apache.paimon.types.TinyIntType;
 import org.apache.paimon.utils.InternalRowPartitionComputer;
 import org.apache.paimon.utils.SnapshotManager;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -335,6 +338,65 @@ public class PaimonUtil {
     if (!options.isEmpty()) { schemaBuilder.options(options); }
     if (comment != null) { schemaBuilder.comment(comment); }
     return schemaBuilder.build();
+  }
+
+  /**
+   * Builds an in-memory {@link FileStoreTable} for CTAS analysis. The schema and options
+   * match what catalogd creates via {@link PaimonCatalogOpExecutor#createTable}.
+   */
+  public static FileStoreTable createInMemoryFileStoreTable(
+      org.apache.hadoop.hive.metastore.api.Table msTable, TCreateTableParams params)
+      throws ImpalaRuntimeException {
+    try {
+      List<TColumn> allColumns = Lists.newArrayList(params.getColumns());
+      List<String> partitionKeys = Lists.newArrayList();
+      List<String> primaryKeys = Lists.newArrayList();
+      Map<String, String> tableProps = new HashMap<>(params.getTable_properties());
+
+      if (params.getPartition_columnsSize() > 0) {
+        Preconditions.checkArgument(
+            !tableProps.containsKey(CoreOptions.PARTITION.key()));
+        allColumns.addAll(params.getPartition_columns());
+        partitionKeys.addAll(params.getPartition_columns()
+            .stream()
+            .map(c -> c.getColumnName().toLowerCase())
+            .collect(Collectors.toList()));
+        tableProps.remove(CoreOptions.PARTITION.key());
+      }
+      if (tableProps.containsKey(CoreOptions.PARTITION.key())) {
+        Preconditions.checkArgument(params.getPartition_columnsSize() <= 0);
+        partitionKeys.clear();
+        partitionKeys.addAll(Arrays.stream(
+            tableProps.get(CoreOptions.PARTITION.key()).split(","))
+            .collect(Collectors.toList()));
+        tableProps.remove(CoreOptions.PARTITION.key());
+      }
+
+      if (params.getPrimary_key_column_namesSize() > 0) {
+        primaryKeys.addAll(params.getPrimary_key_column_names());
+        Preconditions.checkArgument(
+            !tableProps.containsKey(CoreOptions.PRIMARY_KEY.key()));
+      }
+      if (tableProps.containsKey(CoreOptions.PRIMARY_KEY.key())) {
+        primaryKeys.clear();
+        primaryKeys.addAll(Arrays.stream(
+            tableProps.get(CoreOptions.PRIMARY_KEY.key()).split(","))
+            .collect(Collectors.toList()));
+      }
+      tableProps.put(CoreOptions.PRIMARY_KEY.key(), StringUtils.join(primaryKeys, ","));
+
+      String location = msTable.getSd().getLocation();
+      Path path = new Path(location);
+      CatalogContext context = catalogContext(msTable, location);
+      FileIO fileIO = FileIO.get(path, context);
+      Schema schema = genPaimonSchema(allColumns, partitionKeys, tableProps,
+          params.getComment());
+      TableSchema tableSchema = TableSchema.create(0, schema);
+      return FileStoreTableFactory.create(fileIO, path, tableSchema);
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(
+          "Failed to create in-memory Paimon table for CTAS", e);
+    }
   }
 
   /**

@@ -32,8 +32,13 @@ import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.IcebergTable;
 import org.apache.impala.catalog.KuduTable;
 import org.apache.impala.catalog.Type;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.iceberg.IcebergCtasTarget;
+import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonCtasTarget;
+import org.apache.impala.catalog.paimon.PaimonUtil;
 import org.apache.impala.common.AnalysisException;
+import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.compat.MetastoreShim;
 import org.apache.impala.rewrite.ExprRewriter;
 import org.apache.impala.service.CatalogOpExecutor;
@@ -70,7 +75,7 @@ public class CreateTableAsSelectStmt extends StatementBase {
 
   private final static EnumSet<THdfsFileFormat> SUPPORTED_INSERT_FORMATS =
       EnumSet.of(THdfsFileFormat.ICEBERG, THdfsFileFormat.PARQUET, THdfsFileFormat.TEXT,
-          THdfsFileFormat.KUDU);
+          THdfsFileFormat.KUDU, THdfsFileFormat.PAIMON);
 
   /**
    * Helper class for parsing.
@@ -132,7 +137,7 @@ public class CreateTableAsSelectStmt extends StatementBase {
       throw new AnalysisException(String.format("CREATE TABLE AS SELECT " +
           "does not support the (%s) file format. Supported formats are: (%s)",
           createStmt_.getFileFormat().toString().replace("_", ""),
-          "PARQUET, TEXTFILE, KUDU, ICEBERG"));
+          "PARQUET, TEXTFILE, KUDU, ICEBERG, PAIMON"));
     }
     if (createStmt_.getFileFormat() == THdfsFileFormat.KUDU && createStmt_.isExternal()) {
       // TODO: Add support for CTAS on external Kudu tables (see IMPALA-4318)
@@ -141,6 +146,8 @@ public class CreateTableAsSelectStmt extends StatementBase {
     } else if (createStmt_.getFileFormat() == THdfsFileFormat.JDBC) {
       throw new AnalysisException("CREATE TABLE AS SELECT is not supported for " +
           "JDBC tables.");
+    } else if (createStmt_.getFileFormat() == THdfsFileFormat.PAIMON) {
+      PaimonAnalyzer.analyzeCreateTableAsSelect(createStmt_);
     }
 
     // The analysis for CTAS happens in two phases - the first phase happens before
@@ -202,12 +209,12 @@ public class CreateTableAsSelectStmt extends StatementBase {
       if (createStmt_.getFileFormat() == THdfsFileFormat.ICEBERG &&
           hashedPrimaryKeyColNames.contains(colDef.getColName())) {
         // Iceberg tables require NOT NULL column config for primary key columns.
+        // Paimon makes primary key columns NOT NULL itself and rejects column options.
         colDef.setNullable(false);
       }
       createStmt_.getColumnDefs().add(colDef);
     }
     createStmt_.analyze(analyzer);
-
 
     // The full privilege check for the database will be done as part of the INSERT
     // analysis.
@@ -249,11 +256,14 @@ public class CreateTableAsSelectStmt extends StatementBase {
         }
         tmpTable = new IcebergCtasTarget(db, msTbl, createStmt_.getColumnDefs(),
             createStmt_.getTblPrimaryKeyColumnNames(), partSpec);
+      } else if (PaimonUtil.isPaimonTable(msTbl)) {
+        TCreateTableParams createParams = createStmt_.toThrift();
+        tmpTable = new PaimonCtasTarget(db, msTbl, createParams);
       } else if (HdfsFileFormat.isHdfsInputFormatClass(msTbl.getSd().getInputFormat())) {
         tmpTable = db.createFsCtasTarget(msTbl);
       }
-      Preconditions.checkState(tmpTable != null &&
-          (tmpTable instanceof FeFsTable || tmpTable instanceof FeKuduTable));
+      Preconditions.checkState(tmpTable != null && (tmpTable instanceof FeFsTable
+          || tmpTable instanceof FeKuduTable || tmpTable instanceof FePaimonTable));
 
       insertStmt_.setTargetTable(tmpTable);
       if (tmpTable instanceof FeFsTable) {
