@@ -50,7 +50,7 @@ AnalysisException: ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATAB
 ---- QUERY
 ALTER TABLE paimon_test DROP PARTITION (dt='2023-01-01')
 ---- CATCH
-AnalysisException: ALTER TABLE DROP PARTITION not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: Table is not partitioned: $DATABASE.paimon_test
 ====
 ---- QUERY
 ALTER TABLE paimon_test PARTITION (dt='2023-01-01') SET FILEFORMAT TEXTFILE

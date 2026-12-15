@@ -24,14 +24,18 @@ import com.google.common.collect.Sets;
 
 import org.apache.impala.analysis.AnalysisUtils;
 import org.apache.impala.analysis.Analyzer;
+import org.apache.impala.analysis.BinaryPredicate;
 import org.apache.impala.analysis.ColumnDef;
 import org.apache.impala.analysis.CreateTableStmt;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.InsertStmt;
+import org.apache.impala.analysis.IsNullPredicate;
+import org.apache.impala.analysis.LiteralExpr;
 import org.apache.impala.analysis.NullLiteral;
 import org.apache.impala.analysis.PartitionSet;
 import org.apache.impala.analysis.ShowStatsStmt;
 import org.apache.impala.analysis.SlotRef;
+import org.apache.impala.analysis.StringLiteral;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.HdfsFileFormat;
@@ -56,12 +60,19 @@ import org.apache.impala.thrift.TPaimonWriteTypeMode;
 import org.apache.impala.thrift.TShowStatsParams;
 import org.apache.impala.thrift.TTablePropertyType;
 import org.apache.paimon.CoreOptions;
+import org.apache.paimon.catalog.CatalogUtils;
 import org.apache.paimon.options.OptionsUtils;
+import org.apache.paimon.partition.Partition;
 import org.apache.paimon.table.FileStoreTable;
+import org.apache.paimon.types.RowType;
+import org.apache.paimon.utils.InternalRowPartitionComputer;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.annotation.Nullable;
 
@@ -215,6 +226,96 @@ public class PaimonAnalyzer {
           "Cannot rename Paimon table %s that uses 'hadoop' as catalog.",
           table.getFullName()));
     }
+  }
+
+  /**
+   * Analyzes the partition expressions of ALTER TABLE DROP PARTITION. Only conjunctions
+   * of 'partcol = literal' and 'partcol IS NULL' predicates are supported, and they may
+   * specify a subset of the partition columns. Returns the full specs of the existing
+   * partitions that match, using Paimon field names and the default partition name for
+   * NULL values.
+   */
+  public static List<Map<String, String>> analyzeDropPartition(Analyzer analyzer,
+      FePaimonTable table, List<Expr> partitionExprs, boolean ifExists)
+      throws AnalysisException {
+    analyzeAlterTableTarget(table);
+    if (table.getNumClusteringCols() == 0) {
+      throw new AnalysisException("Table is not partitioned: " + table.getFullName());
+    }
+    FileStoreTable fst = PaimonWriteUtil.getFileStoreTable(table);
+    String defaultName = fst.coreOptions().partitionDefaultName();
+    Map<String, String> userSpec = new LinkedHashMap<>();
+    for (Expr partitionExpr : partitionExprs) {
+      partitionExpr.analyze(analyzer);
+      partitionExpr.checkReturnsBool("Partition expr", false);
+      for (Expr conjunct : partitionExpr.getConjuncts()) {
+        Expr e = analyzer.getConstantFolder().rewrite(conjunct, analyzer);
+        SlotRef slotRef = null;
+        String value = null;
+        if (e instanceof IsNullPredicate && !((IsNullPredicate) e).isNotNull()) {
+          slotRef = ((IsNullPredicate) e).getBoundSlot();
+        } else if (e instanceof BinaryPredicate
+            && ((BinaryPredicate) e).getOp() == BinaryPredicate.Operator.EQ
+            && e.getChild(1) instanceof LiteralExpr) {
+          slotRef = e.getChild(0).unwrapSlotRef(true);
+          if (!Expr.IS_NULL_LITERAL.apply(e.getChild(1))) {
+            value = e.getChild(1) instanceof StringLiteral ?
+                ((StringLiteral) e.getChild(1)).getUnescapedValue() :
+                ((LiteralExpr) e.getChild(1)).getStringValue();
+          }
+        }
+        if (slotRef == null) {
+          throw new AnalysisException(String.format("Invalid partition expr %s. Only " +
+              "'column = literal' and 'column IS NULL' predicates on partition " +
+              "columns are supported for Paimon tables.", conjunct.toSql()));
+        }
+        Column col = slotRef.getDesc().getColumn();
+        if (col == null || !table.isClusteringColumn(col)) {
+          throw new AnalysisException("Partition exprs cannot contain non-partition " +
+              "column(s): " + conjunct.toSql() + ".");
+        }
+        String fieldName = getPartitionFieldName(fst, col.getName());
+        if (value == null || value.isEmpty()) value = defaultName;
+        String oldValue = userSpec.put(fieldName, value);
+        if (oldValue != null && !oldValue.equals(value)) {
+          throw new AnalysisException(String.format(
+              "Partition column %s is specified more than once.", col.getName()));
+        }
+      }
+    }
+    RowType partitionType = fst.rowType().project(fst.partitionKeys());
+    Map<String, Object> userValues;
+    try {
+      userValues = InternalRowPartitionComputer.convertSpecToInternal(
+          userSpec, partitionType, defaultName);
+    } catch (RuntimeException e) {
+      throw new AnalysisException(String.format("Invalid partition value in %s: %s",
+          userSpec, e.getMessage()), e);
+    }
+    List<Map<String, String>> matches = new ArrayList<>();
+    for (Partition partition : CatalogUtils.listPartitionsFromFileSystem(fst)) {
+      Map<String, Object> values = InternalRowPartitionComputer.convertSpecToInternal(
+          partition.spec(), partitionType, defaultName);
+      boolean match = true;
+      for (Map.Entry<String, Object> entry : userValues.entrySet()) {
+        if (!Objects.equals(entry.getValue(), values.get(entry.getKey()))) {
+          match = false;
+          break;
+        }
+      }
+      if (match) matches.add(new LinkedHashMap<>(partition.spec()));
+    }
+    if (matches.isEmpty() && !ifExists) {
+      throw new AnalysisException("No matching partition(s) found.");
+    }
+    return matches;
+  }
+
+  private static String getPartitionFieldName(FileStoreTable table, String colName) {
+    for (String key : table.partitionKeys()) {
+      if (key.equalsIgnoreCase(colName)) return key;
+    }
+    throw new IllegalStateException("Not a partition column: " + colName);
   }
 
   /**

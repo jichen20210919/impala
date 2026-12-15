@@ -41,6 +41,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.ListIterator;
@@ -1603,7 +1604,8 @@ public class CatalogOpExecutor {
         || type == TAlterTableType.DROP_COLUMN
         || type == TAlterTableType.ALTER_COLUMN
         || type == TAlterTableType.SET_TBL_PROPERTIES
-        || type == TAlterTableType.UNSET_TBL_PROPERTIES;
+        || type == TAlterTableType.UNSET_TBL_PROPERTIES
+        || type == TAlterTableType.DROP_PARTITION;
   }
 
   /**
@@ -1617,6 +1619,11 @@ public class CatalogOpExecutor {
       throws ImpalaException {
     Preconditions.checkState(tbl.isWriteLockedByCurrentThread());
     Preconditions.checkState(tbl.getPaimonApiTable() instanceof FileStoreTable);
+    if (params.getAlter_type() == TAlterTableType.DROP_PARTITION) {
+      alterPaimonTableDropPartition(params, response, tbl, wantMinimalResult,
+          debugAction, catalogTimeline, modification);
+      return;
+    }
     org.apache.hadoop.hive.metastore.api.Table msTbl =
         tbl.getMetaStoreTable().deepCopy();
     String summary;
@@ -1657,6 +1664,32 @@ public class CatalogOpExecutor {
         catalogTimeline);
     addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
     addSummary(response, summary);
+  }
+
+  /**
+   * Drops the Paimon partitions listed in the partition set of 'params' by committing a
+   * Paimon snapshot that removes their data files. The partitions are not stored in
+   * HMS, so only the table metadata is reloaded.
+   */
+  private void alterPaimonTableDropPartition(TAlterTableParams params,
+      TDdlExecResponse response, PaimonTable tbl, boolean wantMinimalResult,
+      @Nullable String debugAction, EventSequence catalogTimeline,
+      InProgressTableModification modification) throws ImpalaException {
+    List<Map<String, String>> partitions = new ArrayList<>();
+    for (List<TPartitionKeyValue> keyValues :
+        params.getDrop_partition_params().getPartition_set()) {
+      Map<String, String> spec = new LinkedHashMap<>();
+      for (TPartitionKeyValue kv : keyValues) spec.put(kv.getName(), kv.getValue());
+      partitions.add(spec);
+    }
+    if (!partitions.isEmpty()) {
+      PaimonCatalogOpExecutor.truncateTable((FileStoreTable) tbl.getPaimonApiTable(),
+          partitions, debugAction, catalogTimeline);
+    }
+    loadTableMetadata(tbl, modification.newVersionNumber(), true, false,
+        "ALTER Paimon TABLE DROP_PARTITION", debugAction, catalogTimeline);
+    addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
+    addSummary(response, "Dropped " + partitions.size() + " partition(s).");
   }
 
   /**

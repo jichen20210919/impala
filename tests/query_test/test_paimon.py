@@ -112,6 +112,10 @@ class TestPaimonScan(ImpalaTestSuite):
     """TRUNCATE TABLE, and reading and writing the truncated tables."""
     self.run_test_case('QueryTest/paimon-truncate', vector, unique_database)
 
+  def test_paimon_drop_partition(self, vector, unique_database):
+    """ALTER TABLE DROP PARTITION with full, partial and NULL partition specs."""
+    self.run_test_case('QueryTest/paimon-drop-partition', vector, unique_database)
+
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
 

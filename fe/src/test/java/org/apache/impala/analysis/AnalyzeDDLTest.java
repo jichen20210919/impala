@@ -385,9 +385,31 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     AnalysisError(paimon_partitioned + " ADD PARTITION (userid = 3) ",
         "ALTER TABLE ADD PARTITION not allowed on PAIMON table: " +
          "functional_parquet.paimon_partitioned");
-    AnalysisError(paimon_partitioned + " DROP PARTITION (userid = 3) ",
-        "ALTER TABLE DROP PARTITION not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+    AnalyzesOk(paimon_partitioned + " DROP PARTITION (userid = 3) ");
+    AnalyzesOk(paimon_partitioned + " DROP PARTITION (userid = 3, userid = 3) ");
+    AnalyzesOk(paimon_partitioned + " DROP IF EXISTS PARTITION (userid = 100) ");
+    AnalyzesOk(paimon_partitioned + " DROP IF EXISTS PARTITION (userid is null) ");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (userid = 100) ",
+        "No matching partition(s) found.");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (userid is null) ",
+        "No matching partition(s) found.");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (userid = 3) PURGE",
+        "Partition purge is not supported for Paimon tables");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (userid > 3) ",
+        "Invalid partition expr userid > 3. Only 'column = literal' and " +
+        "'column IS NULL' predicates on partition columns are supported for " +
+        "Paimon tables.");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (userid = 3 or userid = 4) ",
+        "Invalid partition expr userid = 3 OR userid = 4.");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (movieid = 3) ",
+        "Partition exprs cannot contain non-partition column(s): movieid = 3.");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (userid = 3, userid = 4) ",
+        "Partition column userid is specified more than once.");
+    AnalysisError(paimon_partitioned + " DROP PARTITION (userid = 'a') ",
+        "operands of type INT and STRING are not comparable: userid = 'a'");
+    AnalysisError("ALTER TABLE functional_parquet.paimon_non_partitioned " +
+        "DROP PARTITION (userid = 3) ",
+        "Table is not partitioned: functional_parquet.paimon_non_partitioned");
   }
 
   @Test
