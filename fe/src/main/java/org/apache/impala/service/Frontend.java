@@ -96,6 +96,7 @@ import org.apache.impala.analysis.DropTableOrViewStmt;
 import org.apache.impala.analysis.GrantRevokePrivStmt;
 import org.apache.impala.analysis.GrantRevokeRoleStmt;
 import org.apache.impala.analysis.InsertStmt;
+import org.apache.impala.analysis.DeleteStmt;
 import org.apache.impala.analysis.UpdateStmt;
 import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.ParsedStatement;
@@ -3418,8 +3419,14 @@ public class Frontend {
         result.stmt_type = TStmtType.DML;
         result.query_exec_request.stmt_type = TStmtType.DML;
         if (analysisResult.isDeleteStmt()) {
-          addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
-              analysisResult.getDeleteStmt(), TIcebergOperation.DELETE);
+          DeleteStmt deleteStmt = analysisResult.getDeleteStmt();
+          if (deleteStmt.isTargetTablePaimonTable()) {
+            addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
+                (FePaimonTable) deleteStmt.getTargetTable(), TPaimonOperation.DELETE);
+          } else {
+            addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
+                deleteStmt, TIcebergOperation.DELETE);
+          }
         } else if (analysisResult.isUpdateStmt()) {
           UpdateStmt updateStmt = analysisResult.getUpdateStmt();
           if (updateStmt.isTargetTablePaimonTable()) {

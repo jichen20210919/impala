@@ -984,8 +984,8 @@ public class AnalyzerTest extends FrontendTestBase {
         "Not enough partition columns mentioned in query. Missing columns are: userid");
     AnalysisError("DELETE FROM functional_parquet.paimon_non_partitioned " +
         "WHERE userid = 101",
-        "Impala only supports UPDATE on Paimon tables, not DeleteStmt: " +
-            "functional_parquet.paimon_non_partitioned");
+        "Impala does not support DELETE on Paimon table " +
+            "functional_parquet.paimon_non_partitioned: the table has no primary key");
     AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
         "functional_parquet.paimon_non_partitioned source ON " +
             "a.userid = source.userid WHEN NOT MATCHED THEN INSERT " +

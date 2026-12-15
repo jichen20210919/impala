@@ -228,6 +228,16 @@ public class PaimonAnalyzer {
     analyzeModifyTarget(table, analyzer, "UPDATE");
   }
 
+  /**
+   * Check that the target of a DELETE statement is a primary-key Paimon table that the
+   * JNI writer can write with row kinds. DELETE emits DELETE rows, which only the
+   * deduplicate merge engine on fixed bucket tables applies as a plain removal.
+   */
+  public static void analyzeDeleteTarget(FePaimonTable table, Analyzer analyzer)
+      throws AnalysisException {
+    analyzeModifyTarget(table, analyzer, "DELETE");
+  }
+
   private static void analyzeModifyTarget(FePaimonTable table, Analyzer analyzer,
       String operation) throws AnalysisException {
     if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable

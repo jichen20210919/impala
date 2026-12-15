@@ -140,8 +140,9 @@ public class PaimonTableSink extends TableSink {
     paimonTable_ = PaimonWriteUtil.getFileStoreTable((FePaimonTable) targetTable);
     Preconditions.checkNotNull(paimonTable_);
     if (sinkOp != Op.INSERT) {
-      Preconditions.checkState(sinkOp == Op.UPDATE);
-      addConstantValueKindOutputExpr(RowKind.UPDATE_AFTER);
+      Preconditions.checkState(sinkOp == Op.UPDATE || sinkOp == Op.DELETE);
+      addConstantValueKindOutputExpr(
+          sinkOp == Op.UPDATE ? RowKind.UPDATE_AFTER : RowKind.DELETE);
     }
   }
 

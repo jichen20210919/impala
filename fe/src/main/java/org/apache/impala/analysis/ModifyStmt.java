@@ -151,12 +151,13 @@ public abstract class ModifyStmt extends DmlStatementBase {
 
     Preconditions.checkNotNull(targetTableRef_);
     FeTable dstTbl = targetTableRef_.getTable();
-    if (dstTbl instanceof FePaimonTable && !(this instanceof UpdateStmt)) {
+    if (dstTbl instanceof FePaimonTable && !(this instanceof UpdateStmt)
+        && !(this instanceof DeleteStmt)) {
       throw new AnalysisException(
-          format("Impala only supports UPDATE on Paimon tables, not %s: %s",
+          format("Impala only supports UPDATE and DELETE on Paimon tables, not %s: %s",
               getClass().getSimpleName(), dstTbl.getFullName()));
     }
-    // Only Kudu, Iceberg and Paimon (UPDATE only) tables can be modified.
+    // Only Kudu, Iceberg and Paimon (UPDATE/DELETE) tables can be modified.
     if (!(dstTbl instanceof FeKuduTable) && !(dstTbl instanceof FeIcebergTable)
         && !(dstTbl instanceof FePaimonTable)) {
       throw new AnalysisException(

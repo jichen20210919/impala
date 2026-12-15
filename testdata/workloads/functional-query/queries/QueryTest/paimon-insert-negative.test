@@ -299,7 +299,7 @@ Impala cannot use native INSERT into Paimon table
 # TEST-ID: PIN-DELETE-UNSUPPORTED
 DELETE FROM pin_append WHERE id = 1;
 ---- CATCH
-Impala only supports modifying Kudu and Iceberg tables
+Impala does not support DELETE on Paimon table
 ====
 ---- QUERY
 # TEST-ID: PIN-MERGE-UNSUPPORTED
