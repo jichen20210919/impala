@@ -203,6 +203,21 @@ public class PaimonAnalyzer {
   }
 
   /**
+   * Check that 'table' can be renamed by ALTER TABLE RENAME TO. Tables in a Hadoop
+   * catalog are identified by their path in the catalog, so they can't be renamed.
+   */
+  public static void analyzeAlterTableRename(FePaimonTable table)
+      throws AnalysisException {
+    analyzeAlterTableTarget(table);
+    if (PaimonUtil.getTPaimonCatalog(table.getMetaStoreTable())
+        == TPaimonCatalog.HADOOP_CATALOG) {
+      throw new AnalysisException(String.format(
+          "Cannot rename Paimon table %s that uses 'hadoop' as catalog.",
+          table.getFullName()));
+    }
+  }
+
+  /**
    * Check a column added by ALTER TABLE ADD COLUMNS.
    */
   public static void analyzeAlterTableAddColumn(ColumnDef col) throws AnalysisException {

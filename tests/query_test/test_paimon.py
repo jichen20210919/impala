@@ -104,6 +104,10 @@ class TestPaimonScan(ImpalaTestSuite):
     old schema."""
     self.run_test_case('QueryTest/paimon-alter', vector, unique_database)
 
+  def test_paimon_rename(self, vector, unique_database):
+    """ALTER TABLE RENAME TO, including reading and writing the renamed table."""
+    self.run_test_case('QueryTest/paimon-rename', vector, unique_database)
+
   def test_paimon_predicate_push_down(self, vector):
     self.run_test_case('QueryTest/paimon-predicate-push-down', vector)
 

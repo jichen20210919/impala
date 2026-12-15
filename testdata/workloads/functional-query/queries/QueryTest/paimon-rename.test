@@ -1,0 +1,94 @@
+====
+---- QUERY
+CREATE TABLE append_tbl (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO append_tbl VALUES (1, 'a'), (2, 'b');
+ALTER TABLE append_tbl RENAME TO renamed_append;
+---- RESULTS
+'Renaming was successful.'
+====
+---- QUERY
+SELECT * FROM renamed_append ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+SELECT * FROM append_tbl;
+---- CATCH
+Could not resolve table reference: 'append_tbl'
+====
+---- QUERY
+# The data directory moves with the table.
+DESCRIBE FORMATTED renamed_append;
+---- RESULTS: VERIFY_IS_SUBSET
+row_regex:'Location:\s+','.*/renamed_append','NULL'
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+INSERT INTO renamed_append VALUES (3, 'c');
+SELECT * FROM renamed_append ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+CREATE TABLE pk_tbl (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO pk_tbl PARTITION (dt='d1') VALUES (1, 'a'), (2, 'b');
+ALTER TABLE pk_tbl RENAME TO renamed_pk;
+INSERT INTO renamed_pk PARTITION (dt='d1') VALUES (2, 'bb'), (3, 'c');
+SELECT id, name, dt FROM renamed_pk ORDER BY id;
+---- RESULTS
+1,'a','d1'
+2,'bb','d1'
+3,'c','d1'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+DESCRIBE FORMATTED renamed_pk;
+---- RESULTS: VERIFY_IS_SUBSET
+row_regex:'Location:\s+','.*/renamed_pk','NULL'
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+# An external table at an explicit location keeps its location.
+CREATE EXTERNAL TABLE ext_tbl STORED AS PAIMON
+LOCATION '$NAMENODE/test-warehouse/paimon_test/paimon_catalog/warehouse/functional.db/paimon_non_partitioned';
+ALTER TABLE ext_tbl RENAME TO renamed_ext;
+SELECT count(*) FROM renamed_ext;
+---- RESULTS
+452
+---- TYPES
+BIGINT
+====
+---- QUERY
+DESCRIBE FORMATTED renamed_ext;
+---- RESULTS: VERIFY_IS_SUBSET
+row_regex:'Location:\s+','.*/functional.db/paimon_non_partitioned','NULL'
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+CREATE EXTERNAL TABLE hadoop_cat_tbl
+STORED AS PAIMON
+TBLPROPERTIES('paimon.catalog'='hadoop',
+'paimon.catalog_location'='$NAMENODE/test-warehouse/paimon_test/paimon_catalog/warehouse',
+'paimon.table_identifier'='functional.paimon_non_partitioned');
+ALTER TABLE hadoop_cat_tbl RENAME TO renamed_hadoop_cat;
+---- CATCH
+AnalysisException: Cannot rename Paimon table $DATABASE.hadoop_cat_tbl that uses 'hadoop' as catalog.
+====

@@ -624,6 +624,13 @@ ALTER TABLE paimon_tbl UNSET TBLPROPERTIES [IF EXISTS] ('key', ...);
         can't be changed, and <codeph>external.table.purge</codeph> can't be set to true.
       </p>
       <p>
+        <codeph>ALTER TABLE paimon_tbl RENAME TO new_name</codeph> renames the table in
+        the Hive Metastore. When the table directory is at the default location, the
+        Hive Metastore moves it together with the table. Tables that use
+        <codeph>'paimon.catalog'='hadoop'</codeph> can't be renamed, because they are
+        identified by their path in the catalog.
+      </p>
+      <p>
         Other <codeph>ALTER TABLE</codeph> statements, such as <codeph>REPLACE
         COLUMNS</codeph>, <codeph>ADD PARTITION</codeph>, <codeph>DROP PARTITION</codeph>,
         <codeph>SET LOCATION</codeph>, <codeph>SET FILEFORMAT</codeph>, <codeph>SET

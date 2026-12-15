@@ -1777,11 +1777,14 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     AnalyzesOk("alter table functional.alltypes_datasource rename to new_datasrc_tbl");
     AnalyzesOk("alter table functional.alltypes_jdbc_datasource rename to " +
         "new_jdbc_datasrc_tbl");
-    // Cannot ALTER TABLE rename for PAIMON tables.
+    // It should be okay to rename PAIMON tables that use the Hive catalog.
+    AnalyzesOk("alter table functional_parquet.paimon_partitioned rename to" +
+        " new_paimon_tbl");
+    AnalyzesOk("alter table functional_parquet.paimon_pk_mor rename to" +
+        " functional.new_paimon_tbl");
     AnalysisError("alter table functional_parquet.paimon_partitioned rename to" +
-            " new_datasrc_tbl",
-        "ALTER TABLE RENAME statement not allowed on PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+        " functional_parquet.paimon_pk_mor",
+        "Table already exists: functional_parquet.paimon_pk_mor");
   }
 
   @Test
