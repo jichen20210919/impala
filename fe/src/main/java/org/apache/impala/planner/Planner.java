@@ -242,6 +242,11 @@ public class Planner {
         rootFragment = distributedPlanner.createDmlFragment(
             rootFragment, stmt, ctx_.getRootAnalyzer(), fragments);
       }
+      if (ctx_.isOptimize() && stmt.getTargetTable() instanceof FePaimonTable
+          && !stmt.getSortExprs().isEmpty()) {
+        // OPTIMIZE ... SORT BY: sort the rows of each partition before they are written.
+        createIcebergPreDmlSort(stmt, rootFragment, ctx_.getRootAnalyzer());
+      }
       // Set up update sink for root fragment
       rootFragment.setSink(stmt.createDataSink());
     } else if (ctx_.isQuery()) {

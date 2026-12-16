@@ -23,11 +23,15 @@ import com.google.common.collect.ImmutableList;
 import org.apache.impala.analysis.Expr;
 import org.apache.paimon.predicate.TopN;
 import org.apache.paimon.table.Table;
+import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.table.source.Split;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -64,6 +68,17 @@ public final class PaimonScanPlanContext {
    */
   public static PaimonScanPlanContext plan(Table table, PaimonJniReadFilter readFilter,
       List<Expr> residualConjuncts, TopN topN, long limit, boolean canPushLimit) {
+    return plan(table, readFilter, residualConjuncts, topN, limit, canPushLimit, null);
+  }
+
+  /**
+   * Like {@link #plan(Table, PaimonJniReadFilter, List, TopN, long, boolean)}, but if
+   * 'dataFileNames' is not null only the data files with these names are scanned. Used
+   * by OPTIMIZE TABLE to read exactly the files it rewrites.
+   */
+  public static PaimonScanPlanContext plan(Table table, PaimonJniReadFilter readFilter,
+      List<Expr> residualConjuncts, TopN topN, long limit, boolean canPushLimit,
+      Set<String> dataFileNames) {
     Preconditions.checkNotNull(table);
     PaimonJniReadFilter filters =
         readFilter == null ? PaimonJniReadFilter.empty() : readFilter;
@@ -79,8 +94,26 @@ public final class PaimonScanPlanContext {
       pushedLimit = limit;
     }
     List<Split> splits = readBuilder.newScan().plan().splits();
+    if (dataFileNames != null) splits = filterSplitsByFileName(splits, dataFileNames);
     return new PaimonScanPlanContext(
         readBuilder, splits, filters, residualConjuncts, limitPushed, pushedLimit);
+  }
+
+  /**
+   * Keeps only the data files named in 'dataFileNames' and drops the splits that have
+   * none of them.
+   */
+  private static List<Split> filterSplitsByFileName(List<Split> splits,
+      Set<String> dataFileNames) {
+    List<Split> result = new ArrayList<>();
+    for (Split split : splits) {
+      Preconditions.checkState(split instanceof DataSplit,
+          "Only data splits can be restricted to data files");
+      Optional<DataSplit> filtered =
+          ((DataSplit) split).filterDataFile(f -> dataFileNames.contains(f.fileName()));
+      if (filtered.isPresent()) result.add(filtered.get());
+    }
+    return result;
   }
 
   /**

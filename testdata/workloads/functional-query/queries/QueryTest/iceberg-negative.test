@@ -747,7 +747,7 @@ AnalysisException: Unsupported 'write.delete.mode': 'copy-on-write' for Iceberg 
 ---- QUERY
 optimize table non_iceberg_table;
 ---- CATCH
-AnalysisException: OPTIMIZE is only supported for Iceberg tables.
+AnalysisException: OPTIMIZE is only supported for Iceberg and Paimon tables.
 ====
 ---- QUERY
 optimize table functional_parquet.iceberg_alltypes_part_orc;

@@ -5754,6 +5754,34 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void TestOptimizePaimon() throws AnalysisException {
+    AnalysisContext ctx = createAnalysisCtx("functional_parquet");
+    AnalyzesOk("optimize table paimon_partitioned", ctx);
+    AnalyzesOk("optimize table paimon_partitioned partition (userid = 3)", ctx);
+    AnalyzesOk("optimize table paimon_partitioned (file_size_threshold_mb=256)", ctx);
+    AnalyzesOk("optimize table paimon_partitioned sort by (movieid)", ctx);
+    AnalyzesOk("optimize table paimon_partitioned partition (userid = 3) "
+        + "sort by zorder (movieid, rating)", ctx);
+    AnalyzesOk("optimize table paimon_primitive_alltypes", ctx);
+
+    AnalysisError("optimize table paimon_partitioned partition (userid = 100)", ctx,
+        "No matching partition(s) found");
+    AnalysisError("optimize table paimon_primitive_alltypes partition (userid = 3)", ctx,
+        "Table is not partitioned: functional_parquet.paimon_primitive_alltypes");
+    AnalysisError("optimize table paimon_partitioned sort by (nocol)", ctx,
+        "Could not find SORT BY column 'nocol'");
+    AnalysisError("optimize table paimon_pk_mor", ctx,
+        "Impala does not support OPTIMIZE on Paimon table "
+        + "functional_parquet.paimon_pk_mor: only append-only tables (without a primary "
+        + "key) are supported");
+    // SORT BY is only for Paimon tables.
+    AnalysisError("optimize table iceberg_v2_no_deletes sort by (i)", ctx,
+        "OPTIMIZE ... SORT BY is only supported for Paimon tables");
+    AnalysisError("optimize table alltypes sort by (id)", ctx,
+        "OPTIMIZE ... SORT BY is only supported for Paimon tables");
+  }
+
+  @Test
   public void TestOptimizeNoOp() throws AnalysisException {
     AnalysisContext ctx = createAnalysisCtx("functional_parquet");
     // This table contains only 1 file, it should not be rewritten.

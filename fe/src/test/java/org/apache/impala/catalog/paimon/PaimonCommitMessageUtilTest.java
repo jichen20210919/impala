@@ -35,7 +35,9 @@ import org.mockito.Mockito;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Plan 01 DV03: overwrite commit messages must not carry compact or writer deletions. */
 public class PaimonCommitMessageUtilTest {
@@ -94,6 +96,125 @@ public class PaimonCommitMessageUtilTest {
         CompactIncrement.emptyIncrement());
     PaimonCommitMessageUtil.validateOverwriteCommitMessages(
         Collections.singletonList(message));
+  }
+
+  private static DataFileMeta mockFile(String name, long rows) {
+    DataFileMeta file = Mockito.mock(DataFileMeta.class);
+    Mockito.when(file.fileName()).thenReturn(name);
+    Mockito.when(file.rowCount()).thenReturn(rows);
+    Mockito.when(file.assignFileSource(Mockito.any())).thenReturn(file);
+    return file;
+  }
+
+  private static CommitMessageImpl sinkMessage(int bucket, DataFileMeta... newFiles) {
+    return new CommitMessageImpl(BinaryRow.EMPTY_ROW, bucket, 2,
+        new DataIncrement(Arrays.asList(newFiles), Collections.emptyList(),
+            Collections.emptyList()),
+        CompactIncrement.emptyIncrement());
+  }
+
+  @Test
+  public void convertsSinkMessagesToCompactMessages() throws Exception {
+    DataFileMeta old1 = mockFile("old-1", 3);
+    DataFileMeta old2 = mockFile("old-2", 3);
+    DataFileMeta old3 = mockFile("old-3", 5);
+    Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> before = new LinkedHashMap<>();
+    before.put(new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0),
+        Arrays.asList(old1, old2));
+    before.put(new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 1),
+        Collections.singletonList(old3));
+    DataFileMeta new1 = mockFile("new-1", 2);
+    DataFileMeta new2 = mockFile("new-2", 4);
+    DataFileMeta new3 = mockFile("new-3", 5);
+    // Two writers wrote bucket 0, their messages are merged.
+    List<CommitMessage> sink = Arrays.asList(
+        sinkMessage(0, new1), sinkMessage(1, new3), sinkMessage(0, new2));
+
+    List<CommitMessage> result = PaimonCommitMessageUtil.toCompactMessages(sink, before);
+    assertEquals(2, result.size());
+    CommitMessageImpl bucket0 = (CommitMessageImpl) result.get(0);
+    assertEquals(0, bucket0.bucket());
+    assertTrue(bucket0.newFilesIncrement().isEmpty());
+    assertEquals(Arrays.asList(old1, old2), bucket0.compactIncrement().compactBefore());
+    assertEquals(Arrays.asList(new1, new2), bucket0.compactIncrement().compactAfter());
+    CommitMessageImpl bucket1 = (CommitMessageImpl) result.get(1);
+    assertEquals(Collections.singletonList(old3),
+        bucket1.compactIncrement().compactBefore());
+    assertEquals(Collections.singletonList(new3),
+        bucket1.compactIncrement().compactAfter());
+  }
+
+  @Test
+  public void compactAcceptsLiveRowCountBelowFileRowCount() throws Exception {
+    DataFileMeta old1 = mockFile("old-1", 5);
+    PaimonCompactionUtil.BucketKey key =
+        new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0);
+    Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> before = new LinkedHashMap<>();
+    before.put(key, Collections.singletonList(old1));
+    Map<PaimonCompactionUtil.BucketKey, Long> liveRows = new LinkedHashMap<>();
+    // The file holds 5 rows, 3 of which a deletion vector removed.
+    liveRows.put(key, 2L);
+    DataFileMeta rewritten = mockFile("new-1", 2);
+    List<CommitMessage> result = PaimonCommitMessageUtil.toCompactMessages(
+        Collections.singletonList(sinkMessage(0, rewritten)), before, liveRows);
+    assertEquals(1, result.size());
+    CommitMessageImpl message = (CommitMessageImpl) result.get(0);
+    assertEquals(Collections.singletonList(old1),
+        message.compactIncrement().compactBefore());
+    assertEquals(Collections.singletonList(rewritten),
+        message.compactIncrement().compactAfter());
+  }
+
+  @Test(expected = ImpalaRuntimeException.class)
+  public void compactRejectsLiveRowCountMismatch() throws Exception {
+    PaimonCompactionUtil.BucketKey key =
+        new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0);
+    Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> before = new LinkedHashMap<>();
+    before.put(key, Collections.singletonList(mockFile("old-1", 5)));
+    Map<PaimonCompactionUtil.BucketKey, Long> liveRows = new LinkedHashMap<>();
+    liveRows.put(key, 2L);
+    PaimonCommitMessageUtil.toCompactMessages(
+        Collections.singletonList(sinkMessage(0, mockFile("new-1", 3))), before,
+        liveRows);
+  }
+
+  @Test(expected = ImpalaRuntimeException.class)
+  public void compactRejectsRowCountMismatch() throws Exception {
+    Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> before = new LinkedHashMap<>();
+    before.put(new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0),
+        Collections.singletonList(mockFile("old-1", 3)));
+    PaimonCommitMessageUtil.toCompactMessages(
+        Collections.singletonList(sinkMessage(0, mockFile("new-1", 2))), before);
+  }
+
+  @Test(expected = ImpalaRuntimeException.class)
+  public void compactRejectsMissingOutput() throws Exception {
+    Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> before = new LinkedHashMap<>();
+    before.put(new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0),
+        Collections.singletonList(mockFile("old-1", 3)));
+    PaimonCommitMessageUtil.toCompactMessages(Collections.emptyList(), before);
+  }
+
+  @Test(expected = ImpalaRuntimeException.class)
+  public void compactRejectsOutputInUnselectedBucket() throws Exception {
+    Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> before = new LinkedHashMap<>();
+    before.put(new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0),
+        Collections.singletonList(mockFile("old-1", 3)));
+    PaimonCommitMessageUtil.toCompactMessages(
+        Collections.singletonList(sinkMessage(1, mockFile("new-1", 3))), before);
+  }
+
+  @Test(expected = ImpalaRuntimeException.class)
+  public void compactRejectsWriterDeletedFiles() throws Exception {
+    Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> before = new LinkedHashMap<>();
+    before.put(new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0),
+        Collections.singletonList(mockFile("old-1", 3)));
+    CommitMessageImpl message = new CommitMessageImpl(BinaryRow.EMPTY_ROW, 0, null,
+        new DataIncrement(Collections.singletonList(mockFile("new-1", 3)),
+            Collections.singletonList(mockFile("old-1", 3)), Collections.emptyList()),
+        CompactIncrement.emptyIncrement());
+    PaimonCommitMessageUtil.toCompactMessages(
+        Collections.singletonList(message), before);
   }
 
   @Test

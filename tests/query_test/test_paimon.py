@@ -15,10 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from copy import deepcopy
 import json
+import os
 import pytest
 import re
 import subprocess
+import threading
+import time
 
 from tests.common.impala_test_suite import ImpalaTestSuite
 from tests.common.parametrize import UniqueDatabase
@@ -284,6 +288,44 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
     finally:
       self.filesystem_client.delete_file_dir("/tmp/{0}".format(db), True)
 
+  def test_paimon_optimize_concurrent_compaction(self, unique_database):
+    """An OPTIMIZE whose files were compacted by another statement before its commit
+    fails and leaves the table as the other statement wrote it."""
+    tbl = "{0}.optimize_conflict".format(unique_database)
+    self.execute_query("create table {0} (id int, name string) stored as paimon"
+        .format(tbl))
+    for i in range(4):
+      self.execute_query("insert into {0} values ({1}, 'v{1}')".format(tbl, i))
+    slow_client = self.create_impala_client()
+    errors = []
+
+    def run_slow_optimize():
+      # The statement plans its files, then waits before it commits.
+      try:
+        slow_client.set_configuration_option(
+            "debug_action", "CLIENT_REQUEST_UPDATE_CATALOG:SLEEP@10000")
+        slow_client.execute("optimize table {0}".format(tbl))
+      except Exception as e:
+        errors.append(str(e))
+
+    try:
+      thread = threading.Thread(target=run_slow_optimize)
+      thread.start()
+      time.sleep(5)
+      self.execute_query("optimize table {0}".format(tbl))
+      thread.join()
+    finally:
+      slow_client.close()
+    assert len(errors) == 1, errors
+    assert "modified concurrently" in errors[0], errors[0]
+    result = self.execute_query("select count(*), sum(id) from {0}".format(tbl))
+    assert result.data == ["4\t6"], result.data
+    result = self.execute_query("select count(*) from {0}.`files`".format(tbl))
+    assert int(result.data[0]) < 4, result.data
+    result = self.execute_query(
+        "select count(*) from {0}.snapshots".format(tbl))
+    assert result.data == ["5"], result.data
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):
@@ -339,6 +381,102 @@ class TestPaimonScan(ImpalaTestSuite):
   def test_paimon_truncate(self, vector, unique_database):
     """TRUNCATE TABLE, and reading and writing the truncated tables."""
     self.run_test_case('QueryTest/paimon-truncate', vector, unique_database)
+
+  def test_paimon_optimize(self, vector, unique_database):
+    """OPTIMIZE TABLE compacts append-only tables: partition scope, file size threshold,
+    SORT BY, SORT BY ZORDER, fixed bucket tables and rejected tables. The statements
+    run on a single node, so that every rewrite writes one file per partition."""
+    vector = deepcopy(vector)
+    vector.get_value('exec_option')['num_nodes'] = 1
+    self.run_test_case('QueryTest/paimon-optimize', vector, unique_database)
+
+  def test_paimon_optimize_distributed(self, vector, unique_database):
+    """OPTIMIZE TABLE with a distributed plan."""
+    self.run_test_case('QueryTest/paimon-optimize-distributed', vector, unique_database)
+
+  def _mark_append_deletion_vectors(self, table_location, ids):
+    """Writes deletion vectors for the given INT ids. Impala DELETE cannot do this on
+    an append table."""
+    impala_home = os.environ['IMPALA_HOME']
+    java_home = os.environ.get('JAVA_HOME')
+    java_bin = (os.path.join(java_home, 'bin', 'java') if java_home else 'java')
+    classpath = os.environ.get('CLASSPATH', '')
+    test_classes = os.path.join(impala_home, 'fe', 'target', 'test-classes')
+    full_cp = test_classes + (':' + classpath if classpath else '')
+    cmd = [
+        java_bin, '-cp', full_cp,
+        'org.apache.impala.util.paimon.PaimonSdkAppendDeleteMain',
+        table_location, ','.join(str(i) for i in ids),
+    ]
+    proc = subprocess.run(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        universal_newlines=True, check=False)
+    assert proc.returncode == 0, (
+        'PaimonSdkAppendDeleteMain failed (rc=%s)\nstdout:\n%s\nstderr:\n%s'
+        % (proc.returncode, proc.stdout, proc.stderr))
+
+  def _deletion_vector_index_count(self, table):
+    result = self.execute_query(
+        "select count(*) from {0}.table_indexes "
+        "where index_type = 'DELETION_VECTORS'".format(table))
+    return int(result.data[0])
+
+  def test_paimon_optimize_deletion_vectors(self, vector, unique_database):
+    """OPTIMIZE TABLE rewrites append files that have deletion vectors and drops those
+    vectors. The deleted rows stay gone, under both scanners."""
+    one_node = {'num_nodes': '1'}
+    cases = [
+        ("dv_append",
+         "create table {0} (id int, name string) stored as paimon",
+         False),
+        ("dv_sort",
+         "create table {0} (id int, name string) stored as paimon",
+         True),
+        ("dv_bucket",
+         "create table {0} (id int, name string) stored as paimon "
+         "tblproperties ('bucket'='2', 'bucket-key'='id')",
+         False),
+    ]
+    for name, create, sort in cases:
+      tbl = "{0}.{1}".format(unique_database, name)
+      self.execute_query(create.format(tbl))
+      for i in range(1, 7):
+        self.execute_query(
+            "insert into {0} values ({1}, 'v{1}')".format(tbl, i))
+      self._mark_append_deletion_vectors(
+          self._get_table_location(tbl, vector), [1, 2])
+      # The helper commits outside Impala, so the catalog still has the insert
+      # snapshot until it is reloaded.
+      self.execute_query("invalidate metadata " + tbl)
+      assert self._deletion_vector_index_count(tbl) > 0
+      before = self.execute_query(
+          "select count(*), sum(id) from {0}".format(tbl))
+      assert before.data == ["4\t18"], before.data
+      if sort:
+        self.execute_query(
+            "optimize table {0} sort by (id)".format(tbl), query_options=one_node)
+        ordered = self.execute_query(
+            "select id from {0}".format(tbl), query_options=one_node)
+        assert ordered.data == ["3", "4", "5", "6"], ordered.data
+        files = self.execute_query(
+            "select count(*) from {0}.`files`".format(tbl))
+        assert files.data == ["1"], files.data
+      else:
+        self.execute_query("optimize table {0}".format(tbl), query_options=one_node)
+        after = self.execute_query(
+            "select count(*), sum(id) from {0}".format(tbl))
+        assert after.data == ["4\t18"], after.data
+        files = self.execute_query(
+            "select count(*) from {0}.`files`".format(tbl))
+        # Unaware compaction on one node writes one file. A fixed-bucket table writes
+        # one file per bucket.
+        limit = 2 if "bucket" in create else 1
+        assert int(files.data[0]) <= limit, files.data
+      kind = self.execute_query(
+          "select commit_kind from {0}.snapshots "
+          "order by snapshot_id desc limit 1".format(tbl))
+      assert kind.data == ["COMPACT"], kind.data
+      assert self._deletion_vector_index_count(tbl) == 0
 
   def test_paimon_drop_partition(self, vector, unique_database):
     """ALTER TABLE DROP PARTITION with full, partial and NULL partition specs."""

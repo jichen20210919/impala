@@ -2009,6 +2009,20 @@ public class ParserTest extends FrontendTestBase {
     ParserError("optimize table t partition (p = 1) file_size_threshold_mb=10");
     ParserError("optimize table t (file_size_threshold_mb=10) partition (p = 1)");
     ParserError("optimize table t partition (p = 1) (file_size_threshold_mb=-1)");
+    // SORT BY clause.
+    ParsesOk("optimize table t sort by (a)");
+    ParsesOk("optimize table t sort by (a, b)");
+    ParsesOk("optimize table t sort by lexical (a, b)");
+    ParsesOk("optimize table t sort by zorder (a, b)");
+    ParsesOk("optimize table t (file_size_threshold_mb=10) sort by (a)");
+    ParsesOk("optimize table t partition (p = 1) sort by zorder (a, b)");
+    ParsesOk("optimize table t partition (p = 1) (file_size_threshold_mb=10) "
+        + "sort by lexical (a)");
+    ParserError("optimize table t sort by a");
+    ParserError("optimize table t sort by");
+    ParserError("optimize table t sort (a)");
+    ParserError("optimize table t sort by (a) partition (p = 1)");
+    ParserError("optimize table t sort by (a) (file_size_threshold_mb=10)");
   }
 
   @Test

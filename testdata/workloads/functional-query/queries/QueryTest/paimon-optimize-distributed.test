@@ -1,0 +1,96 @@
+====
+---- QUERY
+# The files of an unpartitioned table are rewritten by several writers.
+CREATE TABLE opt_tbl (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO opt_tbl VALUES (1, 'a');
+INSERT INTO opt_tbl VALUES (2, 'b');
+INSERT INTO opt_tbl VALUES (3, 'c');
+INSERT INTO opt_tbl VALUES (4, 'd');
+INSERT INTO opt_tbl VALUES (5, 'e');
+INSERT INTO opt_tbl VALUES (6, 'f');
+OPTIMIZE TABLE opt_tbl;
+SELECT count(*) < 6 FROM $DATABASE.opt_tbl.`files`;
+---- RESULTS
+true
+---- TYPES
+BOOLEAN
+====
+---- QUERY
+SELECT count(*), sum(id) FROM opt_tbl;
+---- RESULTS
+6,21
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+SELECT commit_kind FROM $DATABASE.opt_tbl.snapshots ORDER BY snapshot_id DESC LIMIT 1;
+---- RESULTS
+'COMPACT'
+---- TYPES
+STRING
+====
+---- QUERY
+# Each partition is written by one writer.
+CREATE TABLE opt_part (id INT, name STRING) PARTITIONED BY (dt STRING) STORED AS PAIMON;
+INSERT INTO opt_part PARTITION (dt='x1') VALUES (1, 'a');
+INSERT INTO opt_part PARTITION (dt='x1') VALUES (2, 'b');
+INSERT INTO opt_part PARTITION (dt='x1') VALUES (3, 'c');
+INSERT INTO opt_part PARTITION (dt='x2') VALUES (4, 'd');
+INSERT INTO opt_part PARTITION (dt='x2') VALUES (5, 'e');
+INSERT INTO opt_part PARTITION (dt='x2') VALUES (6, 'f');
+OPTIMIZE TABLE opt_part;
+SELECT count(*) FROM $DATABASE.opt_part.`files`;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT id, name, dt FROM opt_part;
+---- RESULTS
+1,'a','x1'
+2,'b','x1'
+3,'c','x1'
+4,'d','x2'
+5,'e','x2'
+6,'f','x2'
+---- TYPES
+INT,STRING,STRING
+====
+---- QUERY
+# SORT BY of a partitioned table is distributed by partition.
+OPTIMIZE TABLE opt_part SORT BY ZORDER (id, name);
+SELECT count(*) FROM $DATABASE.opt_part.`files`;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*), sum(id) FROM opt_part;
+---- RESULTS
+6,21
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+# Fixed bucket table: every bucket is written by one writer.
+CREATE TABLE opt_bucket (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='id');
+INSERT INTO opt_bucket VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');
+INSERT INTO opt_bucket VALUES (5, 'e'), (6, 'f'), (7, 'g'), (8, 'h');
+INSERT INTO opt_bucket VALUES (9, 'i'), (10, 'j'), (11, 'k'), (12, 'l');
+OPTIMIZE TABLE opt_bucket;
+SELECT count(*) <= 2 FROM $DATABASE.opt_bucket.`files`;
+---- RESULTS
+true
+---- TYPES
+BOOLEAN
+====
+---- QUERY
+SELECT count(*), sum(id) FROM opt_bucket;
+---- RESULTS
+12,78
+---- TYPES
+BIGINT,BIGINT
+====

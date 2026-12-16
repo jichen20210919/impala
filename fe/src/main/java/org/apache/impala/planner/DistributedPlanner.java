@@ -28,6 +28,7 @@ import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.JoinOperator;
 import org.apache.impala.analysis.MultiAggregateInfo.AggPhase;
+import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.analysis.QueryStmt;
 import org.apache.impala.catalog.FeFsTable;
@@ -270,6 +271,16 @@ public class DistributedPlanner {
         && PaimonWriteUtil.requiresSingleWriter(
             PaimonWriteUtil.getFileStoreTable((FePaimonTable) dmlStmt.getTargetTable()),
             PaimonWriteUtil.getCrossPartitionInsertMode(analyzer.getQueryOptions()))) {
+      if (!inputFragment.isPartitioned()) return inputFragment;
+      PlanFragment fragment = createMergeFragment(inputFragment);
+      fragments.add(fragment);
+      return fragment;
+    }
+
+    // OPTIMIZE of a fixed bucket Paimon table writes the rows of all buckets with one
+    // writer, see OptimizeStmt.needsSingleWriter().
+    if (shuffleExprsOverride == null && dmlStmt instanceof OptimizeStmt
+        && ((OptimizeStmt) dmlStmt).needsSingleWriter()) {
       if (!inputFragment.isPartitioned()) return inputFragment;
       PlanFragment fragment = createMergeFragment(inputFragment);
       fragments.add(fragment);

@@ -22,30 +22,39 @@ import com.google.common.collect.Lists;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.IcebergContentFileStore;
 import org.apache.impala.catalog.iceberg.GroupedContentFiles;
+import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
+import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ByteUnits;
 import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.Pair;
 import org.apache.impala.planner.DataSink;
 import org.apache.impala.planner.TableSink;
+import org.apache.impala.planner.paimon.PaimonTableSink;
 import org.apache.impala.rewrite.ExprRewriter;
 import org.apache.impala.thrift.TIcebergOptimizationMode;
 import org.apache.impala.thrift.TSortingOrder;
 import org.apache.impala.util.ExprUtil;
 import org.apache.impala.util.IcebergOptimizeFileFilter;
 import org.apache.impala.util.IcebergUtil;
+import org.apache.paimon.table.BucketMode;
+import org.apache.paimon.table.FileStoreTable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Representation of an OPTIMIZE TABLE statement used to execute table maintenance tasks
@@ -68,6 +77,11 @@ import java.util.Set;
  * - there were no files that qualified for the selection criteria in partial mode.
  * In partial mode the coordinator sends the catalog the complete set of files it scanned
  * and the catalog removes exactly those from the manifest. See OptimizeMode.
+ *
+ * For append-only Paimon tables the statement rewrites small files (or all files with
+ * the optional SORT BY clause) of the table or of the selected partitions. The data files
+ * to rewrite are selected during analysis (see analyzePaimon()), the scan only reads
+ * those and catalogd replaces exactly those with the new files in a COMPACT snapshot.
  */
 public class OptimizeStmt extends DmlStatementBase {
   // Target table name as seen by the parser.
@@ -79,9 +93,18 @@ public class OptimizeStmt extends DmlStatementBase {
   // Optional PARTITION clause. When set, only the selected partition(s) are compacted
   // and the operation runs in PARTIAL mode. Null if no PARTITION clause was specified.
   private final PartitionSet partitionSet_;
+  // Columns of the optional SORT BY clause, null if there is none. Only Paimon tables
+  // accept the clause: Iceberg tables are sorted by their 'sort.columns' property.
+  private final List<String> explicitSortCols_;
+  // Sorting order of the SORT BY clause.
+  private final TSortingOrder explicitSortingOrder_;
 
   /////////////////////////////////////////
   // BEGIN: Members that need to be reset()
+
+  // Paimon only: the data files the statement rewrites. Null for Iceberg tables and if
+  // the operation is a no-op.
+  private PaimonCompactionUtil.Selection paimonSelection_;
 
   // Target table that should be compacted. May be qualified by analyze().
   private TableName tableName_;
@@ -212,12 +235,36 @@ public class OptimizeStmt extends DmlStatementBase {
     this(tableName, ((long) fileSizeMb) * ByteUnits.MEGABYTE, partitionSet);
   }
 
+  /**
+   * Used by the parser. 'partitionSet' is null if there is no PARTITION clause,
+   * 'fileSizeMb' is negative if FILE_SIZE_THRESHOLD_MB is not set, and 'sortCols' holds
+   * the columns and the order of the optional SORT BY clause, with null columns if the
+   * clause is missing.
+   */
+  public OptimizeStmt(TableName tableName, PartitionSet partitionSet, int fileSizeMb,
+      Pair<List<String>, TSortingOrder> sortCols) {
+    this(tableName, fileSizeMb < 0 ? -1 : ((long) fileSizeMb) * ByteUnits.MEGABYTE,
+        partitionSet, sortCols);
+  }
+
   private OptimizeStmt(TableName tableName, long fileSizeThreshold,
       PartitionSet partitionSet) {
+    this(tableName, fileSizeThreshold, partitionSet, null);
+  }
+
+  private OptimizeStmt(TableName tableName, long fileSizeThreshold,
+      PartitionSet partitionSet, Pair<List<String>, TSortingOrder> sortCols) {
     tableName_ = tableName;
     originalTableName_ = tableName_;
     fileSizeThreshold_ = fileSizeThreshold;
     partitionSet_ = partitionSet;
+    if (sortCols != null && sortCols.first != null) {
+      explicitSortCols_ = sortCols.first;
+      explicitSortingOrder_ = sortCols.second;
+    } else {
+      explicitSortCols_ = null;
+      explicitSortingOrder_ = TSortingOrder.LEXICAL;
+    }
   }
 
   private OptimizeStmt(OptimizeStmt other) {
@@ -226,6 +273,9 @@ public class OptimizeStmt extends DmlStatementBase {
     originalTableName_ = other.originalTableName_;
     fileSizeThreshold_ = other.fileSizeThreshold_;
     partitionSet_ = other.partitionSet_;
+    explicitSortCols_ = other.explicitSortCols_;
+    explicitSortingOrder_ = other.explicitSortingOrder_;
+    paimonSelection_ = other.paimonSelection_;
     tableRef_ = other.tableRef_;
     sourceStmt_ = other.sourceStmt_;
     resultExprs_ = other.resultExprs_;
@@ -251,9 +301,19 @@ public class OptimizeStmt extends DmlStatementBase {
     tableRef_ = TableRef.newTableRef(analyzer, tableName_.toPath(), null);
     // For OPTIMIZE, ALL privileges are required.
     table_ = analyzer.getTable(tableName_, Privilege.ALL);
-    // Check that the referenced table has Iceberg format and is not a view.
+    if (explicitSortCols_ != null && !(table_ instanceof FePaimonTable)) {
+      throw new AnalysisException(
+          "OPTIMIZE ... SORT BY is only supported for Paimon tables. Iceberg tables "
+              + "are sorted by their 'sort.columns' table property.");
+    }
+    if (table_ instanceof FePaimonTable) {
+      analyzePaimon(analyzer);
+      return;
+    }
+    // Check that the referenced table has Iceberg or Paimon format and is not a view.
     if (!(table_ instanceof FeIcebergTable)) {
-      throw new AnalysisException("OPTIMIZE is only supported for Iceberg tables.");
+      throw new AnalysisException(
+          "OPTIMIZE is only supported for Iceberg and Paimon tables.");
     }
     FeIcebergTable iceTable = (FeIcebergTable) table_;
     Analyzer.ensureTableWriteSupported(iceTable, true);
@@ -287,11 +347,77 @@ public class OptimizeStmt extends DmlStatementBase {
     analyzer.getDescTbl().setTargetTable(table_);
   }
 
+  /**
+   * Analyzes an OPTIMIZE TABLE statement of an append-only Paimon table. It rewrites the
+   * selected data files with a normal scan and Paimon table sink, optionally sorting
+   * the rows of each partition. Catalogd commits the new files as a COMPACT snapshot
+   * that replaces the selected files, see PaimonCatalogOpExecutor.
+   */
+  private void analyzePaimon(Analyzer analyzer) throws AnalysisException {
+    FePaimonTable paimonTable = (FePaimonTable) table_;
+    Analyzer.ensureTableWriteSupported(table_, false);
+    boolean sort = explicitSortCols_ != null;
+    PaimonAnalyzer.analyzeOptimizeTarget(paimonTable, analyzer, sort);
+    FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(paimonTable);
+
+    List<Map<String, String>> partitions = null;
+    if (partitionSet_ != null) {
+      partitions = PaimonAnalyzer.analyzeDropPartition(analyzer, paimonTable,
+          partitionSet_.getPartitionExprs(), /* ifExists */ false);
+    }
+    if (sort) {
+      if (explicitSortCols_.isEmpty()) {
+        throw new AnalysisException("SORT BY column list must not be empty.");
+      }
+    }
+
+    try {
+      paimonSelection_ = PaimonCompactionUtil.selectFiles(fileStoreTable, partitions,
+          fileSizeThreshold_, sort);
+    } catch (ImpalaRuntimeException e) {
+      throw new AnalysisException(e.getMessage(), e);
+    }
+    if (paimonSelection_.isEmpty()) {
+      paimonSelection_ = null;
+      setIsNoOp();
+      return;
+    }
+
+    // The result exprs are the columns in Hive order: the non-partition columns, then the
+    // partition columns in Paimon partition key order.
+    List<Column> columns = table_.getColumnsInHiveOrder();
+    for (Column col : columns) {
+      resultExprs_.add(IcebergUtil.createSlotRef(analyzer, tableRef_, col.getName()));
+    }
+    for (String partitionKey : fileStoreTable.partitionKeys()) {
+      Column col = table_.getColumn(partitionKey.toLowerCase());
+      Preconditions.checkNotNull(col);
+      partitionKeyExprs_.add(resultExprs_.get(columns.indexOf(col)));
+    }
+    createSourceStmt(analyzer);
+    setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
+
+    sortColumns_ = new ArrayList<>();
+    sortingOrder_ = TSortingOrder.LEXICAL;
+    if (sort) {
+      sortingOrder_ = explicitSortingOrder_;
+      sortColumns_ = TableDef.analyzeSortColumns(explicitSortCols_,
+          Column.toColumnNames(table_.getNonClusteringColumns()),
+          Column.toColumnNames(table_.getClusteringColumns()),
+          table_.getNonClusteringColumns().stream().map(Column::getType)
+              .collect(Collectors.toList()),
+          sortingOrder_);
+      for (Integer colIdx : sortColumns_) sortExprs_.add(resultExprs_.get(colIdx));
+    }
+    analyzer.getDescTbl().setTargetTable(table_);
+  }
+
   @Override
   public void reset() {
     super.reset();
     tableName_ = originalTableName_;
     tableRef_.reset();
+    paimonSelection_ = null;
     resultExprs_.clear();
     sortExprs_.clear();
     sortingOrder_ = TSortingOrder.LEXICAL;
@@ -306,6 +432,12 @@ public class OptimizeStmt extends DmlStatementBase {
   }
 
   public DataSink createDataSink() {
+    if (table_ instanceof FePaimonTable) {
+      int numNonClusteringCols = table_.getNonClusteringColumns().size();
+      return new PaimonTableSink(table_, partitionKeyExprs_,
+          new ArrayList<>(resultExprs_.subList(0, numNonClusteringCols)), false, false,
+          TableSink.Op.INSERT);
+    }
     TableSink tableSink = TableSink.create(table_, TableSink.Op.INSERT,
         partitionKeyExprs_, resultExprs_, new ArrayList<>(), false, true,
         new Pair<>(sortColumns_, sortingOrder_), -1, null,
@@ -428,8 +560,11 @@ public class OptimizeStmt extends DmlStatementBase {
     sourceStmt_ = new SelectStmt(selectList, new FromClause(tableRefs), null,
         null, null, null, null);
     sourceStmt_.analyze(analyzer);
-    sourceStmt_.getSelectList().getItems().addAll(
-        ExprUtil.exprsAsSelectList(partitionKeyExprs_));
+    // The partition keys of a Paimon table are plain columns, which are selected anyway.
+    if (!(table_ instanceof FePaimonTable)) {
+      sourceStmt_.getSelectList().getItems().addAll(
+          ExprUtil.exprsAsSelectList(partitionKeyExprs_));
+    }
   }
 
   private void prepareExpressions(Analyzer analyzer) throws AnalysisException {
@@ -468,6 +603,11 @@ public class OptimizeStmt extends DmlStatementBase {
     if (fileSizeThreshold_ >= 0) {
       sb.append(" (FILE_SIZE_THRESHOLD_MB=")
           .append(fileSizeThreshold_ / ByteUnits.MEGABYTE).append(")");
+    }
+    if (explicitSortCols_ != null) {
+      sb.append(" SORT BY ");
+      if (explicitSortingOrder_ == TSortingOrder.ZORDER) sb.append("ZORDER ");
+      sb.append("(").append(String.join(", ", explicitSortCols_)).append(")");
     }
     return sb.toString();
   }
@@ -508,7 +648,27 @@ public class OptimizeStmt extends DmlStatementBase {
    * own file into the same partition, leaving it as fragmented as before.
    */
   @Override
-  public List<Expr> getShuffleExprs() { return partitionKeyExprs_; }
+  public List<Expr> getShuffleExprs() {
+    if (table_ instanceof FePaimonTable) {
+      // The rows of a bucket of a fixed bucket table must go to one writer as well.
+      List<Expr> shuffleExprs = PaimonWriteUtil.buildFixedBucketShuffleExprs(
+          table_, partitionKeyExprs_, resultExprs_);
+      return shuffleExprs.isEmpty() ? partitionKeyExprs_ : shuffleExprs;
+    }
+    return partitionKeyExprs_;
+  }
+
+  /**
+   * True for a fixed bucket Paimon table. The bucket of a row is computed by the writer,
+   * so the plan cannot send the rows of a bucket to one writer. The statement then
+   * merges the rows into a single writer, to get one file per bucket.
+   */
+  public boolean needsSingleWriter() {
+    if (!(table_ instanceof FePaimonTable)) return false;
+    FileStoreTable paimonTable =
+        PaimonWriteUtil.getFileStoreTable((FePaimonTable) table_);
+    return paimonTable != null && paimonTable.bucketMode() == BucketMode.HASH_FIXED;
+  }
 
   @Override
   public List<Expr> getResultExprs() { return resultExprs_; }
@@ -517,6 +677,23 @@ public class OptimizeStmt extends DmlStatementBase {
     Preconditions.checkState(isAnalyzed());
     Preconditions.checkState(!isNoOp());
     return mode_.toThrift();
+  }
+
+  /**
+   * Returns the data files of a Paimon table that the statement rewrites, or null if
+   * the statement is not a Paimon OPTIMIZE or is a no-op.
+   */
+  public PaimonCompactionUtil.Selection getPaimonSelection() {
+    Preconditions.checkState(isAnalyzed());
+    return paimonSelection_;
+  }
+
+  /**
+   * Returns the names of the data files of a Paimon table that the scan has to read, or
+   * null if the scan should read the whole table.
+   */
+  public Set<String> getPaimonFilesToScan() {
+    return paimonSelection_ == null ? null : paimonSelection_.getFileNames();
   }
 
   public Set<String> getFilesToReplace() {

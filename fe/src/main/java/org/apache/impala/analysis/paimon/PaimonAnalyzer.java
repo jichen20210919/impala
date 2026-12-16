@@ -403,6 +403,54 @@ public class PaimonAnalyzer {
     analyzeModifyTarget(table, analyzer, "DELETE");
   }
 
+  /**
+   * Check that 'table' is a Paimon table OPTIMIZE TABLE can rewrite: an append-only
+   * table that the writers can write, with unaware bucket or fixed bucket mode. Sorting
+   * the rewritten files ('sort') needs unaware bucket mode. Files that have deletion
+   * vectors are rewritten and the vectors are dropped when the compact snapshot commits.
+   */
+  public static void analyzeOptimizeTarget(FePaimonTable table, Analyzer analyzer,
+      boolean sort) throws AnalysisException {
+    if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
+        || table instanceof PaimonIncrementalTable || table instanceof PaimonBranchTable
+        || table instanceof PaimonSearchTable) {
+      throw new AnalysisException(String.format(
+          "Impala does not support OPTIMIZE on Paimon system, time travel, branch or "
+              + "search table: %s", table.getFullName()));
+    }
+    FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(table);
+    if (fileStoreTable == null) {
+      throw new AnalysisException(String.format(
+          "Impala does not support OPTIMIZE on Paimon table %s: not a file store table",
+          table.getFullName()));
+    }
+    String reason = null;
+    if (!fileStoreTable.primaryKeys().isEmpty()) {
+      reason = "only append-only tables (without a primary key) are supported";
+    } else if (Boolean.parseBoolean(fileStoreTable.options().get("data-evolution.enabled"))
+        || Boolean.parseBoolean(fileStoreTable.options().get("row-tracking.enabled"))) {
+      reason = "tables with data evolution or row tracking are not supported";
+    } else if (fileStoreTable.bucketMode() != BucketMode.BUCKET_UNAWARE
+        && fileStoreTable.bucketMode() != BucketMode.HASH_FIXED) {
+      reason = String.format("bucket mode %s is not supported",
+          fileStoreTable.bucketMode());
+    } else if (sort && fileStoreTable.bucketMode() != BucketMode.BUCKET_UNAWARE) {
+      reason = "SORT BY is only supported for tables with 'bucket' = '-1'";
+    }
+    if (reason != null) {
+      throw new AnalysisException(String.format(
+          "Impala does not support OPTIMIZE on Paimon table %s: %s",
+          table.getFullName(), reason));
+    }
+    try {
+      analyzeInsertStmt(table, analyzer);
+    } catch (AnalysisException e) {
+      throw new AnalysisException(String.format(
+          "Impala does not support OPTIMIZE on Paimon table %s: the rewritten files "
+              + "cannot be written. %s", table.getFullName(), e.getMessage()), e);
+    }
+  }
+
   private static void analyzeModifyTarget(FePaimonTable table, Analyzer analyzer,
       String operation) throws AnalysisException {
     if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable

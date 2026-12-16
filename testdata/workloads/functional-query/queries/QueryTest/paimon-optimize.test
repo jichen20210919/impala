@@ -1,0 +1,310 @@
+====
+---- QUERY
+# Each INSERT writes one data file into the non-partitioned append table.
+CREATE TABLE opt_tbl (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO opt_tbl VALUES (1, 'a');
+INSERT INTO opt_tbl VALUES (2, 'b');
+INSERT INTO opt_tbl VALUES (3, 'c');
+INSERT INTO opt_tbl VALUES (4, 'd');
+INSERT INTO opt_tbl VALUES (5, 'e');
+SELECT count(*) FROM $DATABASE.opt_tbl.`files`;
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+# With one node the rewrite writes a single file.
+OPTIMIZE TABLE opt_tbl;
+SELECT count(*) FROM $DATABASE.opt_tbl.`files`;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT * FROM opt_tbl;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+4,'d'
+5,'e'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# The compaction is committed as a COMPACT snapshot.
+SELECT commit_kind FROM $DATABASE.opt_tbl.snapshots ORDER BY snapshot_id DESC LIMIT 1;
+---- RESULTS
+'COMPACT'
+---- TYPES
+STRING
+====
+---- QUERY
+# A table that has a single file is already optimized.
+OPTIMIZE TABLE opt_tbl;
+---- RESULTS
+'The table is already optimized.'
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.opt_tbl.snapshots;
+---- RESULTS
+6
+---- TYPES
+BIGINT
+====
+---- QUERY
+# A table that has no data is already optimized.
+CREATE TABLE opt_empty (id INT) STORED AS PAIMON;
+OPTIMIZE TABLE opt_empty;
+---- RESULTS
+'The table is already optimized.'
+====
+---- QUERY
+# Tables can still be written after the compaction.
+INSERT INTO opt_tbl VALUES (6, 'f');
+SELECT count(*), sum(id) FROM opt_tbl;
+---- RESULTS
+6,21
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+# Only files smaller than the threshold are rewritten. All files are smaller than 1 MB.
+OPTIMIZE TABLE opt_tbl (FILE_SIZE_THRESHOLD_MB=1);
+SELECT count(*) FROM $DATABASE.opt_tbl.`files`;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+INSERT INTO opt_tbl VALUES (7, 'g');
+INSERT INTO opt_tbl VALUES (8, 'h');
+# No file is smaller than 0 MB.
+OPTIMIZE TABLE opt_tbl (FILE_SIZE_THRESHOLD_MB=0);
+---- RESULTS
+'The table is already optimized.'
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.opt_tbl.`files`;
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Partitioned table.
+CREATE TABLE opt_part (id INT, name STRING) PARTITIONED BY (dt STRING) STORED AS PAIMON;
+INSERT INTO opt_part PARTITION (dt='x1') VALUES (1, 'a');
+INSERT INTO opt_part PARTITION (dt='x1') VALUES (2, 'b');
+INSERT INTO opt_part PARTITION (dt='x1') VALUES (3, 'c');
+INSERT INTO opt_part PARTITION (dt='x2') VALUES (4, 'd');
+INSERT INTO opt_part PARTITION (dt='x2') VALUES (5, 'e');
+INSERT INTO opt_part PARTITION (dt='x2') VALUES (6, 'f');
+SELECT count(*) FROM $DATABASE.opt_part.`files`;
+---- RESULTS
+6
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The PARTITION clause limits the rewrite to the partition.
+OPTIMIZE TABLE opt_part PARTITION (dt='x1');
+SELECT count(*) FROM $DATABASE.opt_part.`files` WHERE `partition` LIKE '%x1%';
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.opt_part.`files` WHERE `partition` LIKE '%x2%';
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT id, name, dt FROM opt_part;
+---- RESULTS
+1,'a','x1'
+2,'b','x1'
+3,'c','x1'
+4,'d','x2'
+5,'e','x2'
+6,'f','x2'
+---- TYPES
+INT,STRING,STRING
+====
+---- QUERY
+# The partition is already optimized.
+OPTIMIZE TABLE opt_part PARTITION (dt='x1');
+---- RESULTS
+'The selected partition(s) are already optimized.'
+====
+---- QUERY
+# Without a PARTITION clause all partitions are rewritten.
+OPTIMIZE TABLE opt_part;
+SELECT count(*) FROM $DATABASE.opt_part.`files`;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*), sum(id) FROM opt_part;
+---- RESULTS
+6,21
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+# SORT BY rewrites the files in the sort order.
+CREATE TABLE opt_sort (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO opt_sort VALUES (3, 'c');
+INSERT INTO opt_sort VALUES (1, 'a');
+INSERT INTO opt_sort VALUES (4, 'd');
+INSERT INTO opt_sort VALUES (2, 'b');
+OPTIMIZE TABLE opt_sort SORT BY (id);
+SELECT count(*) FROM $DATABASE.opt_sort.`files`;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT id FROM opt_sort;
+---- RESULTS: VERIFY_IS_EQUAL
+1
+2
+3
+4
+---- TYPES
+INT
+====
+---- QUERY
+SELECT commit_kind FROM $DATABASE.opt_sort.snapshots ORDER BY snapshot_id DESC LIMIT 1;
+---- RESULTS
+'COMPACT'
+---- TYPES
+STRING
+====
+---- QUERY
+# Sort the old file and the new file again, now by a different column order.
+INSERT INTO opt_sort VALUES (0, 'z');
+OPTIMIZE TABLE opt_sort SORT BY LEXICAL (name, id);
+SELECT count(*) FROM $DATABASE.opt_sort.`files`;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT name FROM opt_sort;
+---- RESULTS: VERIFY_IS_EQUAL
+'a'
+'b'
+'c'
+'d'
+'z'
+---- TYPES
+STRING
+====
+---- QUERY
+# Z-order sort of a partitioned table, restricted to a partition.
+CREATE TABLE opt_zorder (a INT, b INT) PARTITIONED BY (dt STRING) STORED AS PAIMON;
+INSERT INTO opt_zorder PARTITION (dt='p1') VALUES (0, 0), (1, 1);
+INSERT INTO opt_zorder PARTITION (dt='p1') VALUES (0, 1), (1, 0);
+INSERT INTO opt_zorder PARTITION (dt='p2') VALUES (2, 2);
+INSERT INTO opt_zorder PARTITION (dt='p2') VALUES (3, 3);
+OPTIMIZE TABLE opt_zorder PARTITION (dt='p1') SORT BY ZORDER (a, b);
+SELECT count(*) FROM $DATABASE.opt_zorder.`files` WHERE `partition` LIKE '%p1%';
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.opt_zorder.`files` WHERE `partition` LIKE '%p2%';
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT a, b, dt FROM opt_zorder;
+---- RESULTS
+0,0,'p1'
+0,1,'p1'
+1,0,'p1'
+1,1,'p1'
+2,2,'p2'
+3,3,'p2'
+---- TYPES
+INT,INT,STRING
+====
+---- QUERY
+# Fixed bucket table: files are compacted per bucket.
+CREATE TABLE opt_bucket (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='id');
+INSERT INTO opt_bucket VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');
+INSERT INTO opt_bucket VALUES (5, 'e'), (6, 'f'), (7, 'g'), (8, 'h');
+INSERT INTO opt_bucket VALUES (9, 'i'), (10, 'j'), (11, 'k'), (12, 'l');
+OPTIMIZE TABLE opt_bucket;
+SELECT count(*), sum(id) FROM opt_bucket;
+---- RESULTS
+12,78
+---- TYPES
+BIGINT,BIGINT
+====
+---- QUERY
+# At most one file per bucket remains.
+SELECT count(*) <= 2 FROM $DATABASE.opt_bucket.`files`;
+---- RESULTS
+true
+---- TYPES
+BOOLEAN
+====
+---- QUERY
+SELECT commit_kind FROM $DATABASE.opt_bucket.snapshots ORDER BY snapshot_id DESC LIMIT 1;
+---- RESULTS
+'COMPACT'
+---- TYPES
+STRING
+====
+---- QUERY
+# SORT BY is only supported for tables without buckets.
+OPTIMIZE TABLE opt_bucket SORT BY (id);
+---- CATCH
+SORT BY is only supported for tables with 'bucket' = '-1'
+====
+---- QUERY
+CREATE TABLE opt_pk (id INT, name STRING, PRIMARY KEY(id)) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+OPTIMIZE TABLE opt_pk;
+---- CATCH
+only append-only tables (without a primary key) are supported
+====
+---- QUERY
+# A PARTITION clause is not allowed on a table that is not partitioned.
+OPTIMIZE TABLE opt_tbl PARTITION (dt='x1');
+---- CATCH
+Table is not partitioned: $DATABASE.opt_tbl
+====
+---- QUERY
+OPTIMIZE TABLE opt_part PARTITION (dt='nonexistent');
+---- CATCH
+No matching partition(s) found.
+====
+---- QUERY
+OPTIMIZE TABLE opt_tbl SORT BY (nocol);
+---- CATCH
+Could not find SORT BY column 'nocol'
+====
+---- QUERY
+# SORT BY is only supported for Paimon tables.
+OPTIMIZE TABLE functional_parquet.alltypes SORT BY (id);
+---- CATCH
+OPTIMIZE ... SORT BY is only supported for Paimon tables
+====

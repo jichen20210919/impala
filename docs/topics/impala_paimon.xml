@@ -754,6 +754,56 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
     </conbody>
   </concept>
 
+  <concept id="paimon_optimize">
+    <title>Compacting Paimon tables</title>
+    <conbody>
+      <p>
+        Each <codeph>INSERT</codeph> adds new data files, so a table that receives many
+        small inserts accumulates small files. Use <codeph>OPTIMIZE TABLE</codeph> to
+        rewrite them into fewer files:
+      </p>
+      <codeblock>OPTIMIZE TABLE paimon_tbl
+  [PARTITION (partition_predicate)]
+  [(FILE_SIZE_THRESHOLD_MB=n)]
+  [SORT BY [LEXICAL | ZORDER] (col [, col ...])];</codeblock>
+      <p>
+        <codeph>OPTIMIZE TABLE</codeph> supports append-only tables without data
+        evolution or row tracking. The bucket mode must be unaware
+        (<codeph>'bucket'='-1'</codeph>) or fixed. Impala rejects primary key tables.
+        Files that already have deletion vectors are rewritten without the deleted
+        rows, and the compact snapshot drops those vectors. An index of another type
+        in the same bucket, such as a file index, makes the statement fail.
+      </p>
+      <ul>
+        <li>
+          Without a <codeph>SORT BY</codeph> clause, Impala rewrites the files that
+          are smaller than the threshold in the buckets that hold at least two of
+          them. The threshold is <codeph>FILE_SIZE_THRESHOLD_MB</codeph> or, by
+          default, the <codeph>target-file-size</codeph> table option.
+        </li>
+        <li>
+          With a <codeph>SORT BY</codeph> clause, Impala rewrites all files of the
+          selected partitions and sorts the rows by the listed columns, either
+          lexically or in z-order. <codeph>SORT BY</codeph> requires the unaware
+          bucket mode.
+        </li>
+        <li>
+          The <codeph>PARTITION</codeph> clause limits the rewrite to the matching
+          partitions. It accepts <codeph>column = literal</codeph> and
+          <codeph>column IS NULL</codeph> predicates on partition columns.
+        </li>
+      </ul>
+      <p>
+        Impala writes the new files with a distributed query and commits the change as
+        a <codeph>COMPACT</codeph> snapshot that replaces the old files. Concurrent
+        reads keep seeing the old snapshot until the commit. If another statement
+        modified the selected files before the commit, the statement fails and leaves
+        the table unchanged. Run it again. If no file needs a rewrite, the statement
+        returns a message and does not create a snapshot.
+      </p>
+    </conbody>
+  </concept>
+
   <concept id="paimon_update">
     <title>Updating Paimon tables</title>
     <conbody>

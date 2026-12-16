@@ -160,6 +160,7 @@ import org.apache.impala.catalog.local.InconsistentMetadataFetchException;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FeShowFileStmtSupport;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
 import org.apache.impala.catalog.paimon.PaimonNativeHdfsDescriptor;
@@ -231,6 +232,7 @@ import org.apache.impala.thrift.TIcebergDdlExecRequest;
 import org.apache.impala.thrift.TIcebergDmlFinalizeParams;
 import org.apache.impala.thrift.TIcebergDmlFinalizeRequest;
 import org.apache.impala.thrift.TIcebergOperation;
+import org.apache.impala.thrift.TPaimonCompactParams;
 import org.apache.impala.thrift.TPaimonDmlFinalizeParams;
 import org.apache.impala.thrift.TPaimonOperation;
 import org.apache.impala.thrift.TPaimonTableSink;
@@ -3466,8 +3468,14 @@ public class Frontend {
                 updateStmt, TIcebergOperation.UPDATE);
           }
         } else if (analysisResult.isOptimizeStmt()) {
-          addFinalizationParamsForIcebergOptimize(queryCtx, queryExecRequest,
-              analysisResult.getOptimizeStmt());
+          if (analysisResult.getOptimizeStmt().getTargetTable()
+              instanceof FePaimonTable) {
+            addFinalizationParamsForPaimonOptimize(queryCtx, queryExecRequest,
+                analysisResult.getOptimizeStmt());
+          } else {
+            addFinalizationParamsForIcebergOptimize(queryCtx, queryExecRequest,
+                analysisResult.getOptimizeStmt());
+          }
         } else if (analysisResult.isMergeStmt()) {
           addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
               analysisResult.getMergeStmt(), TIcebergOperation.MERGE);
@@ -3638,6 +3646,29 @@ public class Frontend {
   private static void addFinalizationParamsForPaimonModify(TQueryCtx queryCtx,
       TQueryExecRequest queryExecRequest, FePaimonTable table,
       TPaimonOperation operation) {
+    addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest, table, operation,
+        null);
+  }
+
+  /**
+   * Add the finalize params for an OPTIMIZE of a Paimon table. Catalogd replaces the
+   * files the statement read with the files written by the table sinks.
+   */
+  private static void addFinalizationParamsForPaimonOptimize(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, OptimizeStmt optimizeStmt) {
+    PaimonCompactionUtil.Selection selection = optimizeStmt.getPaimonSelection();
+    Preconditions.checkNotNull(selection);
+    TPaimonCompactParams compactParams = new TPaimonCompactParams();
+    compactParams.setInitial_snapshot_id(selection.getSnapshotId());
+    compactParams.setFiles_to_replace(new ArrayList<>(selection.getFileNames()));
+    addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
+        (FePaimonTable) optimizeStmt.getTargetTable(), TPaimonOperation.COMPACT,
+        compactParams);
+  }
+
+  private static void addFinalizationParamsForPaimonModify(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, FePaimonTable table,
+      TPaimonOperation operation, TPaimonCompactParams compactParams) {
     FileStoreTable paimonTable = PaimonWriteUtil.getFileStoreTable(table);
     Preconditions.checkNotNull(paimonTable);
     TFinalizeParams finalizeParams = new TFinalizeParams();
@@ -3652,6 +3683,7 @@ public class Frontend {
     paimonParams.setOperation(operation);
     String commitUser = PrintId(queryCtx.getQuery_id());
     paimonParams.setCommit_user(commitUser);
+    if (compactParams != null) paimonParams.setCompact_params(compactParams);
     finalizeParams.setPaimon_params(paimonParams);
     queryExecRequest.setFinalize_params(finalizeParams);
     setPaimonSinkCommitUser(queryExecRequest, commitUser);

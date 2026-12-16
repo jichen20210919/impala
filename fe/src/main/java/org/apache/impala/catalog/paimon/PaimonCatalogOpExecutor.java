@@ -50,6 +50,7 @@ import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.fs.FileIO;
 import org.apache.paimon.fs.Path;
+import org.apache.paimon.io.DataFileMeta;
 import org.apache.paimon.manifest.PartitionEntry;
 import org.apache.paimon.stats.ColStats;
 import org.apache.paimon.stats.Statistics;
@@ -387,6 +388,24 @@ public class PaimonCatalogOpExecutor {
     List<CommitMessage> messages = deserializeCommitMessages(param);
     catalogTimeline.markEvent(
         "Deserialized " + messages.size() + " Paimon commit messages");
+    if (param.getOperation() == TPaimonOperation.COMPACT) {
+      if (isCompactAlreadyCommitted(table, param)) return 1;
+      List<CommitMessage> sinkMessages = messages;
+      try {
+        messages = buildCompactMessages(table, param, sinkMessages);
+      } catch (ImpalaRuntimeException e) {
+        // Remove the rewritten files, nothing references them.
+        try (TableCommitImpl abortCommit = table.newCommit(param.getCommit_user())) {
+          abortCommit.abort(sinkMessages);
+        } catch (Exception abortEx) {
+          LOG.warn("Failed to abort Paimon compaction for table {}", table.name(),
+              abortEx);
+        }
+        throw e;
+      }
+      catalogTimeline.markEvent(
+          "Built " + messages.size() + " Paimon compact commit messages");
+    }
     FileStoreTable commitTable = table;
     Map<String, String> overwritePartition = null;
     if (param.isIs_overwrite()) {
@@ -423,6 +442,8 @@ public class PaimonCatalogOpExecutor {
         opLabel = "UPDATE";
       } else if (param.getOperation() == TPaimonOperation.DELETE) {
         opLabel = "DELETE";
+      } else if (param.getOperation() == TPaimonOperation.COMPACT) {
+        opLabel = "COMPACT";
       } else {
         opLabel = param.isIs_overwrite() ? "INSERT OVERWRITE" : "INSERT";
       }
@@ -444,6 +465,53 @@ public class PaimonCatalogOpExecutor {
         LOG.warn("Failed to close Paimon commit for table {}", table.name(), e);
       }
     }
+  }
+
+  /**
+   * Returns true if the COMPACT snapshot of 'param' is already in the table, e.g.
+   * because a previous attempt of a retried commit succeeded. The files it replaced are
+   * gone by then, so the files cannot be planned again.
+   */
+  private static boolean isCompactAlreadyCommitted(FileStoreTable table,
+      TPaimonOperationParam param) {
+    long commitId = param.isSetCommit_identifier()
+        ? param.getCommit_identifier()
+        : BatchWriteBuilder.COMMIT_IDENTIFIER;
+    Optional<Snapshot> snapshot =
+        table.snapshotManager().latestSnapshotOfUser(param.getCommit_user());
+    return snapshot.isPresent() && snapshot.get().commitIdentifier() == commitId
+        && snapshot.get().commitKind() == Snapshot.CommitKind.COMPACT;
+  }
+
+  /**
+   * Turns the messages of the table sinks of OPTIMIZE TABLE, which only add files, into
+   * messages that replace the files selected by the statement. Fails if one of the
+   * selected files is not in the table anymore.
+   */
+  private static List<CommitMessage> buildCompactMessages(FileStoreTable table,
+      TPaimonOperationParam param, List<CommitMessage> sinkMessages)
+      throws ImpalaRuntimeException {
+    if (!param.isSetCompact_params()) {
+      throw new ImpalaRuntimeException("Paimon compaction is missing compact_params");
+    }
+    Set<String> names = new HashSet<>(param.getCompact_params().getFiles_to_replace());
+    PaimonCompactionUtil.PlannedFiles planned =
+        PaimonCompactionUtil.planFiles(table, null, names);
+    int found = 0;
+    for (List<DataFileMeta> files : planned.getFiles().values()) found += files.size();
+    if (found != names.size()) {
+      throw new ImpalaRuntimeException(String.format(
+          "Cannot OPTIMIZE Paimon table %s: %d of the %d selected file(s) are not in the "
+              + "table anymore. It was modified concurrently, please retry.",
+          table.name(), names.size() - found, names.size()));
+    }
+    List<CommitMessage> messages = PaimonCommitMessageUtil.toCompactMessages(
+        table, planned.getSnapshot(), sinkMessages, planned);
+    if (messages.isEmpty()) {
+      throw new ImpalaRuntimeException(String.format(
+          "Cannot OPTIMIZE Paimon table %s: no files were rewritten.", table.name()));
+    }
+    return messages;
   }
 
   /**

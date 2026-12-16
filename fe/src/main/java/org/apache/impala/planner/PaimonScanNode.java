@@ -171,6 +171,8 @@ public class PaimonScanNode extends ScanNode {
   // Shared snapshot/split plan. Set during computeScanRangeLocations, or injected by
   // PaimonScanPlanner so eligibility and execution consume one plan.
   private PaimonScanPlanContext planContext_;
+  // If not null, only the data files with these names are scanned (OPTIMIZE TABLE).
+  private Set<String> dataFileNames_ = null;
 
   public PaimonScanNode(PlanNodeId id, TupleDescriptor desc, List<Expr> conjuncts,
       MultiAggregateInfo aggInfo, FePaimonTable table) {
@@ -720,6 +722,15 @@ public class PaimonScanNode extends ScanNode {
     planContext_ = Preconditions.checkNotNull(planContext);
   }
 
+  /**
+   * Restricts the scan to the data files with the given names, as OPTIMIZE TABLE reads
+   * exactly the files it rewrites. Ignored if a plan context was set. Must be called
+   * before {@link #init(Analyzer)}.
+   */
+  public void setDataFileNames(Set<String> dataFileNames) {
+    dataFileNames_ = dataFileNames;
+  }
+
   public PaimonScanPlanContext getPlanContext() { return planContext_; }
 
   /**
@@ -745,7 +756,7 @@ public class PaimonScanNode extends ScanNode {
         // One shared ReadBuilder plan: filters, optional TopN, else optional limit.
         planContext_ = PaimonScanPlanContext.plan(paimonApiTable_,
             getEffectiveReadFilters(), conjuncts_, pushedTopN_, getLimit(),
-            canPushLimitToPaimon());
+            canPushLimitToPaimon(), dataFileNames_);
       }
     }
     splits_ = planContext_.getSplits();

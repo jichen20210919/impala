@@ -1824,6 +1824,9 @@ Status ClientRequestState::UpdateCatalog() {
           cat_paimon_op.__set_static_overwrite_partition(
               paimon_params.static_overwrite_partition);
         }
+        if (paimon_params.__isset.compact_params) {
+          cat_paimon_op.__set_compact_params(paimon_params.compact_params);
+        }
         cat_paimon_op.__set_commit_message_version(
             dml_exec_state->GetPaimonCommitMessageVersion());
         cat_paimon_op.__set_commit_messages(dml_exec_state->GetPaimonCommitMessages());

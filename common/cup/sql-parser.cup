@@ -1168,16 +1168,17 @@ merge_delete ::= KW_DELETE
   {: RESULT = new MergeDelete(); :};
 
 optimize_stmt ::=
-  KW_OPTIMIZE KW_TABLE table_name:table
-  {: RESULT = new OptimizeStmt(table); :}
+  KW_OPTIMIZE KW_TABLE table_name:table opt_sort_cols:sort_cols
+  {: RESULT = new OptimizeStmt(table, null, -1, sort_cols); :}
   | KW_OPTIMIZE KW_TABLE table_name:table LPAREN KW_FILE_SIZE_THRESHOLD_MB EQUAL
-    INTEGER_LITERAL:size RPAREN
-  {: RESULT = new OptimizeStmt(table, size.intValue()); :}
-  | KW_OPTIMIZE KW_TABLE table_name:table partition_set:parts
-  {: RESULT = new OptimizeStmt(table, parts); :}
+    INTEGER_LITERAL:size RPAREN opt_sort_cols:sort_cols
+  {: RESULT = new OptimizeStmt(table, null, size.intValue(), sort_cols); :}
+  | KW_OPTIMIZE KW_TABLE table_name:table partition_set:parts opt_sort_cols:sort_cols
+  {: RESULT = new OptimizeStmt(table, parts, -1, sort_cols); :}
   | KW_OPTIMIZE KW_TABLE table_name:table partition_set:parts LPAREN
     KW_FILE_SIZE_THRESHOLD_MB EQUAL INTEGER_LITERAL:size RPAREN
-  {: RESULT = new OptimizeStmt(table, parts, size.intValue()); :}
+    opt_sort_cols:sort_cols
+  {: RESULT = new OptimizeStmt(table, parts, size.intValue(), sort_cols); :}
   ;
 
 opt_query_stmt ::=

@@ -386,6 +386,7 @@ assigner loads snapshot index for scoped conflicts without KEY_PART union. INSER
 
 | Gap | Why not covered here | Suggested follow-up |
 |---|---|---|
+| Paimon compaction (OPTIMIZE TABLE, sort and z-order) | **Closed:** append-only tables, including files that already have deletion vectors; partition scope; unaware and fixed bucket | `test_paimon_optimize`, `test_paimon_optimize_deletion_vectors`, `test_paimon_optimize_concurrent_compaction`, `PaimonCommitMessageUtilTest` | Primary-key and data-evolution tables are still rejected |
 | Impala automatic commit-conflict retry | SUPPORTED (partial) | Catalogd bounded IO retry in `PaimonCatalogOpExecutor`; Paimon core handles manifest CAS | PIC-* still tolerates some harness races |
 | full-compaction changelog emission on INSERT | **Closed (plan 08):** JNI `writeAndReturn` + pre-commit `compact(..., true)` when delta-commits > 0 | `test_paimon_insert_full_compaction_changelog` |
 | Stale docs claim “Impala doesn't write changelog files” | **Closed** | `PI-CHANGELOG-LOOKUP*`; incremental section documents lookup/full-compaction emission |

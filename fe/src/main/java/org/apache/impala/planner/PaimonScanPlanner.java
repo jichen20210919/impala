@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * ScanNode factory for Paimon. JNI and paimon-cpp keep {@link PaimonScanNode}.
@@ -147,6 +148,8 @@ public class PaimonScanPlanner {
   private MultiAggregateInfo aggInfo_;
 
   private FePaimonTable table_;
+  // If not null, only the data files with these names are scanned (OPTIMIZE TABLE).
+  private Set<String> dataFileNames_ = null;
 
   public PaimonScanPlanner(Analyzer analyzer, PlannerContext ctx, TableRef paimonTblRef,
       List<Expr> conjuncts, MultiAggregateInfo aggInfo) throws ImpalaException {
@@ -157,6 +160,10 @@ public class PaimonScanPlanner {
     conjuncts_ = conjuncts;
     aggInfo_ = aggInfo;
     table_ = (FePaimonTable) paimonTblRef.getTable();
+    // OPTIMIZE TABLE reads exactly the files it rewrites.
+    if (ctx_.isOptimize()) {
+      dataFileNames_ = ctx_.getAnalysisResult().getOptimizeStmt().getPaimonFilesToScan();
+    }
   }
 
   public PlanNode createPaimonScanPlan() throws ImpalaException {
@@ -174,6 +181,7 @@ public class PaimonScanPlanner {
     }
     PaimonScanNode ret = new PaimonScanNode(
         ctx_.getNextNodeId(), tblRef_.getDesc(), conjuncts_, aggInfo_, table_);
+    ret.setDataFileNames(dataFileNames_);
     ret.init(analyzer_);
     Preconditions.checkNotNull(ret.getPlanContext(),
         "PaimonScanNode must publish a shared PaimonScanPlanContext");
@@ -194,7 +202,7 @@ public class PaimonScanPlanner {
     Table apiTable = table_.getPaimonApiTable();
     PaimonScanPlanContext planCtx = PaimonScanPlanContext.plan(apiTable,
         PaimonJniReadFilter.empty(), Collections.emptyList(), /* topN */ null,
-        /* limit */ -1, /* canPushLimit */ false);
+        /* limit */ -1, /* canPushLimit */ false, dataFileNames_);
     Result eligibility = PaimonNativeHdfsReadEligibility.evaluate(
         (DataTable) apiTable, planCtx.getPaimonSplits());
     String block = executionBlockReason(

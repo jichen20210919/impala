@@ -317,6 +317,17 @@ enum TPaimonOperation {
   INSERT = 0
   UPDATE = 1
   DELETE = 2
+  // OPTIMIZE TABLE: the new files replace 'files_to_replace' in a COMPACT snapshot.
+  COMPACT = 3
+}
+
+// Describes the files an OPTIMIZE TABLE statement of a Paimon table replaces.
+struct TPaimonCompactParams {
+  // Id of the snapshot the files were selected from.
+  1: required i64 initial_snapshot_id
+  // Names of the data files that were read by the statement. Catalogd removes exactly
+  // these files from the table when it commits the rewritten files.
+  2: required list<string> files_to_replace
 }
 
 // Paimon-specific part of TFinalizeParams.
@@ -328,6 +339,8 @@ struct TPaimonDmlFinalizeParams {
   // unpartitioned table. Empty map means the whole table. Not set means dynamic
   // partition overwrite (only partitions receiving data are replaced).
   3: optional map<string, string> static_overwrite_partition
+  // Set iff 'operation' is COMPACT.
+  4: optional TPaimonCompactParams compact_params
 }
 
 // Paimon operation sent to catalogd for committing the DML.
@@ -347,4 +360,6 @@ struct TPaimonOperationParam {
   8: optional i64 commit_identifier
   // Hex digest of serialized commit_messages for duplicate-retry validation.
   9: optional string commit_messages_digest
+  // Set iff 'operation' is COMPACT. See TPaimonDmlFinalizeParams.compact_params.
+  10: optional TPaimonCompactParams compact_params
 }
