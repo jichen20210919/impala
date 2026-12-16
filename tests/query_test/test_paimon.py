@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import json
 import pytest
 import re
+import subprocess
 
 from tests.common.impala_test_suite import ImpalaTestSuite
 from tests.common.parametrize import UniqueDatabase
@@ -26,6 +28,7 @@ from tests.common.test_dimensions import (
     add_mandatory_exec_option,
 )
 from tests.util.cancel_util import cancel_query_and_validate_state
+from tests.util.event_processor_utils import EventProcessorUtils
 
 @SkipIf.not_hdfs
 class TestCreatingPaimonTable(ImpalaTestSuite):
@@ -55,6 +58,126 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
     for table in tables:
       result = self.client.execute("show files in functional_parquet." + table)
       assert len(result.data) == 5, "Expected 5 files"
+
+  def test_paimon_alter_show_files(self, unique_database):
+    """SHOW FILES lists the data files of both formats after SET FILEFORMAT."""
+    tbl = "{0}.alter_show_files".format(unique_database)
+    self.execute_query("create table {0} (id int, name string) stored as paimon"
+        .format(tbl))
+    self.execute_query("insert into {0} values (1, 'a')".format(tbl))
+    self.execute_query("alter table {0} set fileformat orc".format(tbl))
+    self.execute_query("insert into {0} values (2, 'b')".format(tbl))
+    files = [line.split("\t")[0] for line in
+        self.execute_query("show files in " + tbl).data]
+    assert len(files) == 2, files
+    assert len([f for f in files if f.endswith(".parquet")]) == 1, files
+    assert len([f for f in files if f.endswith(".orc")]) == 1, files
+
+  def test_paimon_alter_concurrent_session(self, unique_database):
+    """Another session sees the table after REPLACE COLUMNS and SET COLUMN STATS, and
+    a session with stale metadata can still read and insert."""
+    tbl = "{0}.alter_concurrent".format(unique_database)
+    other = self.create_client_for_nth_impalad(0)
+    try:
+      self.execute_query("create table {0} (id int, name string) stored as paimon"
+          .format(tbl))
+      self.execute_query("insert into {0} values (1, 'a')".format(tbl))
+      assert other.execute("select count(*) from " + tbl).data == ["1"]
+      self.execute_query("alter table {0} replace columns (id int, name string, "
+          "extra double)".format(tbl))
+      self.execute_query("alter table {0} set column stats id ('numDVs'='10')"
+          .format(tbl))
+      assert other.execute("select count(*) from " + tbl).data == ["1"]
+      other.execute("insert into {0} values (2, 'b', 1.5)".format(tbl))
+      rows = self.execute_query("select * from {0} order by id".format(tbl)).data
+      assert rows == ["1\ta\tNULL", "2\tb\t1.5"], rows
+      stats = self.execute_query("show column stats " + tbl).data
+      assert stats[0].split("\t")[2] == "10", stats
+    finally:
+      other.close()
+
+  def _paimon_table_location(self, tbl):
+    """Returns the HDFS path of a Paimon table, without the scheme and host."""
+    for row in self.client.execute("describe formatted " + tbl).data:
+      if row.startswith("Location:"):
+        return re.search(r"hdfs://[^/\t]+(/[^\t]*)", row).group(1)
+    assert False, "No location for " + tbl
+
+  def _read_paimon_file(self, path):
+    return subprocess.check_output(["hdfs", "dfs", "-cat", path]).decode().strip()
+
+  def test_paimon_alter_metadata_files(self, unique_database):
+    """SET FILEFORMAT, SET COLUMN STATS and REPLACE COLUMNS write schema and statistics
+    files that match the snapshots referring to them."""
+    tbl = "{0}.alter_meta_files".format(unique_database)
+    self.execute_query("create table {0} (id int, name string) stored as paimon"
+        .format(tbl))
+    self.execute_query("insert into {0} values (1, 'a'), (2, 'b')".format(tbl))
+    self.execute_query("alter table {0} set fileformat orc".format(tbl))
+    self.execute_query("alter table {0} set column stats id ('numDVs'='5')".format(tbl))
+    self.execute_query("alter table {0} replace columns (id int, name string, x double)"
+        .format(tbl))
+    loc = self._paimon_table_location(tbl)
+
+    # Schema files are numbered from 0 without gaps, and each file holds its own id.
+    schema_ids = sorted(int(n.split("-")[1])
+        for n in self.filesystem_client.ls(loc + "/schema"))
+    assert schema_ids == list(range(len(schema_ids))), schema_ids
+    schemas = {}
+    for sid in schema_ids:
+      schema = json.loads(self._read_paimon_file("%s/schema/schema-%d" % (loc, sid)))
+      assert schema["id"] == sid, schema
+      schemas[sid] = schema
+    latest = schemas[schema_ids[-1]]
+    assert [f["name"] for f in latest["fields"]] == ["id", "name", "x"], latest
+    assert latest["options"]["file.format"] == "orc", latest
+
+    # Every snapshot refers to an existing schema. The latest snapshot refers to the
+    # statistics file that holds the column stats, which the later REPLACE COLUMNS keeps.
+    snap_ids = sorted(int(n.split("-")[1])
+        for n in self.filesystem_client.ls(loc + "/snapshot")
+        if n.startswith("snapshot-"))
+    for snap_id in snap_ids:
+      snap = json.loads(
+          self._read_paimon_file("%s/snapshot/snapshot-%d" % (loc, snap_id)))
+      assert snap["schemaId"] in schemas, snap
+    latest_id = int(self._read_paimon_file(loc + "/snapshot/LATEST"))
+    assert latest_id == snap_ids[-1], (latest_id, snap_ids)
+    latest_snap = json.loads(
+        self._read_paimon_file("%s/snapshot/snapshot-%d" % (loc, latest_id)))
+    stat_name = latest_snap["statistics"]
+    assert stat_name in self.filesystem_client.ls(loc + "/statistics"), stat_name
+    stats = json.loads(self._read_paimon_file(loc + "/statistics/" + stat_name))
+    assert stats["colStats"]["id"]["distinctCount"] == 5, stats
+    assert "name" not in stats["colStats"], stats
+
+  def _assert_alter_table_event(self, events, db, tbl):
+    matches = [e for e in events
+        if e.eventType == "ALTER_TABLE" and e.dbName == db and e.tableName == tbl]
+    assert len(matches) >= 1, [(e.eventType, e.dbName, e.tableName) for e in events]
+
+  def test_paimon_alter_hms_events(self, unique_database):
+    """SET OWNER and REPLACE COLUMNS on a Paimon table are recorded as ALTER_TABLE
+    events in the Hive Metastore, and the owner is stored in the HMS table."""
+    tbl = "alter_hms_events"
+    fq_tbl = "{0}.{1}".format(unique_database, tbl)
+    self.execute_query("create table {0} (id int, name string) stored as paimon"
+        .format(fq_tbl))
+    last_id = EventProcessorUtils.get_current_notification_id(self.hive_client)
+    self.execute_query("alter table {0} set owner user paimon_owner".format(fq_tbl))
+    events = EventProcessorUtils.get_next_notification(self.hive_client, last_id)
+    self._assert_alter_table_event(events, unique_database, tbl)
+    hms_tbl = self.hive_client.get_table(unique_database, tbl)
+    assert hms_tbl.owner == "paimon_owner", hms_tbl.owner
+
+    last_id = EventProcessorUtils.get_current_notification_id(self.hive_client)
+    self.execute_query("alter table {0} replace columns (id int, name string, "
+        "x double)".format(fq_tbl))
+    events = EventProcessorUtils.get_next_notification(self.hive_client, last_id)
+    self._assert_alter_table_event(events, unique_database, tbl)
+    hms_cols = [c.name for c in
+        self.hive_client.get_table(unique_database, tbl).sd.cols]
+    assert hms_cols == ["id", "name", "x"], hms_cols
 
   def test_create_paimon_ddl_negative(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-ddl-negative',
@@ -184,6 +307,30 @@ class TestPaimonScan(ImpalaTestSuite):
     """ALTER TABLE on columns and table properties. Reads data files written with the
     old schema."""
     self.run_test_case('QueryTest/paimon-alter', vector, unique_database)
+
+  def test_paimon_alter_file_format(self, vector, unique_database):
+    """ALTER TABLE SET FILEFORMAT on append, partitioned and primary-key tables. Data
+    files of different formats are read together."""
+    self.run_test_case('QueryTest/paimon-alter-fileformat', vector, unique_database)
+
+  def test_paimon_alter_column_stats(self, vector, unique_database):
+    """ALTER TABLE SET COLUMN STATS merges column stats into the statistics file."""
+    self.run_test_case('QueryTest/paimon-alter-colstats', vector, unique_database)
+
+  def test_paimon_alter_owner(self, vector, unique_database):
+    """ALTER TABLE SET OWNER through the HMS table of a Paimon table."""
+    self.run_test_case('QueryTest/paimon-alter-owner', vector, unique_database)
+
+  def test_paimon_alter_replace_columns(self, vector, unique_database):
+    """ALTER TABLE REPLACE COLUMNS on append, partitioned and primary-key tables, reading
+    the data files that were written with the old schema."""
+    self.run_test_case('QueryTest/paimon-alter-replace-cols', vector, unique_database)
+
+  def test_paimon_alter_partition_clause(self, vector, unique_database):
+    """ALTER TABLE with a PARTITION clause and ADD PARTITION are rejected, and the table
+    is left unchanged."""
+    self.run_test_case('QueryTest/paimon-alter-partition-clause', vector,
+                       unique_database)
 
   def test_paimon_rename(self, vector, unique_database):
     """ALTER TABLE RENAME TO, including reading and writing the renamed table."""

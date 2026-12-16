@@ -516,7 +516,8 @@ public class PaimonUtil {
   }
 
   /**
-   * Convert paimon column stats to HMS ColumnStatisticsData.
+   * Convert paimon column stats to HMS ColumnStatisticsData. Stats that are not set in
+   * the Paimon statistics are -1, i.e. unknown, as the HMS defaults would be 0.
    */
   public static Optional<ColumnStatisticsData> convertColStats(
       ColStats<?> colStats, DataField dataField) {
@@ -530,6 +531,8 @@ public class PaimonUtil {
         LongColumnStatsData longColumnStatsData = new LongColumnStatsData();
         if (colStats.nullCount().isPresent()) {
           longColumnStatsData.setNumNulls(colStats.nullCount().getAsLong());
+        } else {
+          longColumnStatsData.setNumNulls(-1);
         }
         if (dataField.type() instanceof BigIntType) {
           if (colStats.min().isPresent()) {
@@ -567,6 +570,8 @@ public class PaimonUtil {
 
         if (colStats.distinctCount().isPresent()) {
           longColumnStatsData.setNumDVs(colStats.distinctCount().getAsLong());
+        } else {
+          longColumnStatsData.setNumDVs(-1);
         }
         columnStatisticsData.setLongStats(longColumnStatsData);
         return Optional.of(columnStatisticsData);
@@ -575,6 +580,8 @@ public class PaimonUtil {
         DoubleColumnStatsData doubleColumnStatsData = new DoubleColumnStatsData();
         if (colStats.nullCount().isPresent()) {
           doubleColumnStatsData.setNumNulls(colStats.nullCount().getAsLong());
+        } else {
+          doubleColumnStatsData.setNumNulls(-1);
         }
         if (dataField.type() instanceof DoubleType) {
           if (colStats.min().isPresent()) {
@@ -597,6 +604,8 @@ public class PaimonUtil {
         }
         if (colStats.distinctCount().isPresent()) {
           doubleColumnStatsData.setNumDVs(colStats.distinctCount().getAsLong());
+        } else {
+          doubleColumnStatsData.setNumDVs(-1);
         }
         columnStatisticsData.setDoubleStats(doubleColumnStatsData);
         return Optional.of(columnStatisticsData);
@@ -611,15 +620,23 @@ public class PaimonUtil {
       StringColumnStatsData stringColumnStatsData = new StringColumnStatsData();
       if (colStats.nullCount().isPresent()) {
         stringColumnStatsData.setNumNulls(colStats.nullCount().getAsLong());
+      } else {
+        stringColumnStatsData.setNumNulls(-1);
       }
       if (colStats.avgLen().isPresent()) {
         stringColumnStatsData.setAvgColLen(colStats.avgLen().getAsLong());
+      } else {
+        stringColumnStatsData.setAvgColLen(-1);
       }
       if (colStats.maxLen().isPresent()) {
         stringColumnStatsData.setMaxColLen(colStats.maxLen().getAsLong());
+      } else {
+        stringColumnStatsData.setMaxColLen(-1);
       }
       if (colStats.distinctCount().isPresent()) {
         stringColumnStatsData.setNumDVs(colStats.distinctCount().getAsLong());
+      } else {
+        stringColumnStatsData.setNumDVs(-1);
       }
       columnStatisticsData.setStringStats(stringColumnStatsData);
       return Optional.of(columnStatisticsData);
@@ -629,12 +646,18 @@ public class PaimonUtil {
       BinaryColumnStatsData binaryColumnStatsData = new BinaryColumnStatsData();
       if (colStats.nullCount().isPresent()) {
         binaryColumnStatsData.setNumNulls(colStats.nullCount().getAsLong());
+      } else {
+        binaryColumnStatsData.setNumNulls(-1);
       }
       if (colStats.avgLen().isPresent()) {
         binaryColumnStatsData.setAvgColLen(colStats.avgLen().getAsLong());
+      } else {
+        binaryColumnStatsData.setAvgColLen(-1);
       }
       if (colStats.maxLen().isPresent()) {
         binaryColumnStatsData.setMaxColLen(colStats.maxLen().getAsLong());
+      } else {
+        binaryColumnStatsData.setMaxColLen(-1);
       }
       columnStatisticsData.setBinaryStats(binaryColumnStatsData);
       return Optional.of(columnStatisticsData);
@@ -644,7 +667,12 @@ public class PaimonUtil {
       BooleanColumnStatsData booleanColumnStatsData = new BooleanColumnStatsData();
       if (colStats.nullCount().isPresent()) {
         booleanColumnStatsData.setNumNulls(colStats.nullCount().getAsLong());
+      } else {
+        booleanColumnStatsData.setNumNulls(-1);
       }
+      // Paimon has no number of true and false values.
+      booleanColumnStatsData.setNumTrues(-1);
+      booleanColumnStatsData.setNumFalses(-1);
       columnStatisticsData.setBooleanStats(booleanColumnStatsData);
       return Optional.of(columnStatisticsData);
 
@@ -886,6 +914,8 @@ public class PaimonUtil {
       return HdfsFileFormat.PARQUET;
     } else if ("ORC".equalsIgnoreCase(format)) {
       return HdfsFileFormat.ORC;
+    } else if ("AVRO".equalsIgnoreCase(format)) {
+      return HdfsFileFormat.AVRO;
     }
     return null;
   }

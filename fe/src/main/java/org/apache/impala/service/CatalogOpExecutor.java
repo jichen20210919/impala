@@ -1607,6 +1607,8 @@ public class CatalogOpExecutor {
         || type == TAlterTableType.UNSET_TBL_PROPERTIES
         || type == TAlterTableType.DROP_PARTITION
         || type == TAlterTableType.UPDATE_STATS
+        || type == TAlterTableType.SET_FILE_FORMAT
+        || type == TAlterTableType.REPLACE_COLUMNS
         || type == TAlterTableType.EXECUTE;
   }
 
@@ -1648,6 +1650,8 @@ public class CatalogOpExecutor {
         break;
       case DROP_COLUMN: summary = "Column has been dropped."; break;
       case ALTER_COLUMN: summary = "Column has been altered."; break;
+      case REPLACE_COLUMNS: summary = "Table columns have been replaced."; break;
+      case SET_FILE_FORMAT: summary = "Updated table."; break;
       case SET_TBL_PROPERTIES:
         msTbl.getParameters().putAll(
             params.getSet_tbl_properties_params().getProperties());
@@ -1712,7 +1716,8 @@ public class CatalogOpExecutor {
   }
 
   /**
-   * Executes the update stats step of COMPUTE STATS for a Paimon table. The stats are
+   * Executes the update stats step of COMPUTE STATS, or ALTER TABLE SET COLUMN STATS
+   * (column stats only), for a Paimon table. The stats are
    * stored in a Paimon statistics file, as Spark's ANALYZE TABLE does, and nothing is
    * written to HMS. Committing the statistics creates a new Paimon snapshot, so the
    * table metadata is reloaded afterwards.
@@ -1723,10 +1728,6 @@ public class CatalogOpExecutor {
       InProgressTableModification modification) throws ImpalaException {
     Preconditions.checkState(params.isSetUpdate_stats_params());
     TAlterTableUpdateStatsParams statsParams = params.getUpdate_stats_params();
-    if (!statsParams.isSetTable_stats()) {
-      throw new UnsupportedOperationException(
-          "Updating only column stats is not supported for Paimon tables.");
-    }
     String summary = PaimonCatalogOpExecutor.updateStatistics(
         (FileStoreTable) tbl.getPaimonApiTable(), statsParams, debugAction,
         catalogTimeline);

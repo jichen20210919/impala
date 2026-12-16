@@ -19,8 +19,10 @@ package org.apache.impala.analysis;
 
 import java.util.Map;
 
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.ColumnStats;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TAlterTableParams;
 import org.apache.impala.thrift.TAlterTableType;
@@ -67,8 +69,10 @@ public class AlterTableSetColumnStats extends AlterTableStmt {
               colName_, getTargetTable().getFullName()));
     }
     // Cannot update stats on partition columns because the HMS has no entries
-    // for them, and the stats can be computed directly from the metadata.
-    if (col.getPosition() < getTargetTable().getNumClusteringCols()) {
+    // for them, and the stats can be computed directly from the metadata. Paimon
+    // keeps the stats in its own statistics file, which has entries for all columns.
+    if (!(getTargetTable() instanceof FePaimonTable)
+        && col.getPosition() < getTargetTable().getNumClusteringCols()) {
       throw new AnalysisException(
           "Updating the stats of a partition column is not allowed: " + colName_);
     }
@@ -77,6 +81,11 @@ public class AlterTableSetColumnStats extends AlterTableStmt {
       throw new AnalysisException(String.format(
           "Statistics for column '%s' are not supported because " +
           "it has type '%s'.", col.getName(), col.getType().toSql()));
+    }
+
+    if (getTargetTable() instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableSetColumnStats(
+          (FePaimonTable) getTargetTable(), col, statsMap_.keySet());
     }
 
     // Copy the existing stats and then change the values according to the

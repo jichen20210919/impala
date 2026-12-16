@@ -125,7 +125,15 @@ public abstract class AlterTableStmt extends StatementBase implements SingleTabl
   }
 
   private void analyzePaimonTable() throws AnalysisException {
+    // Paimon partitions are implicit in the data, they have no properties of their own.
+    if (this instanceof AlterTableSetStmt
+        && ((AlterTableSetStmt) this).getPartitionSet() != null) {
+      throw new AnalysisException(PaimonAnalyzer.PARTITION_CLAUSE_NOT_SUPPORTED);
+    }
     if (!(this instanceof AlterTableAddColsStmt
+        || this instanceof AlterTableReplaceColsStmt
+        || this instanceof AlterTableSetFileFormatStmt
+        || this instanceof AlterTableSetColumnStats
         || this instanceof AlterTableDropColStmt
         || this instanceof AlterTableAlterColStmt
         || this instanceof AlterTableSetTblProperties
@@ -137,11 +145,6 @@ public abstract class AlterTableStmt extends StatementBase implements SingleTabl
       throw new AnalysisException(String.format(
           "ALTER TABLE %s not allowed on PAIMON table: %s", getOperation(),
           table_.getFullName()));
-    }
-    if (this instanceof AlterTableSetStmt
-        && ((AlterTableSetStmt) this).getPartitionSet() != null) {
-      throw new AnalysisException(
-          "Partition clause is not supported for ALTER TABLE on Paimon tables.");
     }
     PaimonAnalyzer.analyzeAlterTableTarget((FePaimonTable) table_);
   }

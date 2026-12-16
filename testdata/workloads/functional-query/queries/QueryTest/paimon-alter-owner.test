@@ -1,0 +1,178 @@
+====
+---- QUERY
+# ALTER TABLE SET OWNER changes the owner of the HMS table of a Paimon table.
+CREATE TABLE own_tbl (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO own_tbl VALUES (1, 'a'), (2, 'b');
+ALTER TABLE own_tbl SET OWNER USER paimon_user1;
+---- RESULTS
+'Updated table/view.'
+---- TYPES
+STRING
+====
+---- QUERY
+DESCRIBE FORMATTED own_tbl;
+---- RESULTS: VERIFY_IS_SUBSET
+'OwnerType:          ','USER                ','NULL'
+'Owner:              ','paimon_user1        ','NULL'
+---- TYPES
+string, string, string
+====
+---- QUERY
+ALTER TABLE own_tbl SET OWNER ROLE paimon_role1;
+DESCRIBE FORMATTED own_tbl;
+---- RESULTS: VERIFY_IS_SUBSET
+'OwnerType:          ','ROLE                ','NULL'
+'Owner:              ','paimon_role1        ','NULL'
+---- TYPES
+string, string, string
+====
+---- QUERY
+ALTER TABLE own_tbl SET OWNER USER paimon_user2;
+DESCRIBE FORMATTED own_tbl;
+---- RESULTS: VERIFY_IS_SUBSET
+'OwnerType:          ','USER                ','NULL'
+'Owner:              ','paimon_user2        ','NULL'
+---- TYPES
+string, string, string
+====
+---- QUERY
+# The table can still be read and written.
+INSERT INTO own_tbl VALUES (3, 'c');
+SELECT * FROM own_tbl ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# The owner is persistent.
+INVALIDATE METADATA own_tbl;
+DESCRIBE FORMATTED own_tbl;
+---- RESULTS: VERIFY_IS_SUBSET
+'OwnerType:          ','USER                ','NULL'
+'Owner:              ','paimon_user2        ','NULL'
+---- TYPES
+string, string, string
+====
+---- QUERY
+# The owner is not lost by the other ALTER statements, and the other table metadata
+# are not lost by SET OWNER.
+ALTER TABLE own_tbl SET TBLPROPERTIES ('snapshot.num-retained.max'='20');
+ALTER TABLE own_tbl ADD COLUMNS (extra INT);
+ALTER TABLE own_tbl SET FILEFORMAT ORC;
+ALTER TABLE own_tbl SET COLUMN STATS id ('numDVs'='3');
+DESCRIBE FORMATTED own_tbl;
+---- RESULTS: VERIFY_IS_SUBSET
+'OwnerType:          ','USER                ','NULL'
+'Owner:              ','paimon_user2        ','NULL'
+row_regex:'','snapshot.num-retained.max\s*','20\s*'
+row_regex:'','file.format\s*','orc\s*'
+---- TYPES
+string, string, string
+====
+---- QUERY
+ALTER TABLE own_tbl SET OWNER USER paimon_user3;
+SELECT key, value FROM $DATABASE.own_tbl.options
+WHERE key IN ('snapshot.num-retained.max', 'file.format') ORDER BY key;
+---- RESULTS
+'file.format','orc'
+'snapshot.num-retained.max','20'
+---- TYPES
+STRING, STRING
+====
+---- QUERY
+SELECT * FROM own_tbl ORDER BY id;
+---- RESULTS
+1,'a',NULL
+2,'b',NULL
+3,'c',NULL
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+SHOW COLUMN STATS own_tbl;
+---- RESULTS
+'id','INT',3,-1,4,4.0,-1,-1
+'name','STRING',-1,-1,-1,-1.0,-1,-1
+'extra','INT',-1,-1,4,4.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# SET OWNER does not create a Paimon snapshot or schema.
+SELECT count(*) FROM $DATABASE.own_tbl.snapshots;
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.own_tbl.`schemas`;
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Partitioned table.
+CREATE TABLE own_part (id INT, name STRING) PARTITIONED BY (dt STRING)
+STORED AS PAIMON;
+INSERT INTO own_part PARTITION (dt='d1') VALUES (1, 'a');
+ALTER TABLE own_part SET OWNER USER paimon_user1;
+INSERT INTO own_part PARTITION (dt='d2') VALUES (2, 'b');
+DESCRIBE FORMATTED own_part;
+---- RESULTS: VERIFY_IS_SUBSET
+'OwnerType:          ','USER                ','NULL'
+'Owner:              ','paimon_user1        ','NULL'
+---- TYPES
+string, string, string
+====
+---- QUERY
+SELECT id, name, dt FROM own_part ORDER BY id;
+---- RESULTS
+1,'a','d1'
+2,'b','d2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# Primary-key table.
+CREATE TABLE own_pk (id INT, name STRING, PRIMARY KEY (id)) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO own_pk VALUES (1, 'a'), (2, 'b');
+ALTER TABLE own_pk SET OWNER ROLE paimon_role2;
+INSERT INTO own_pk VALUES (2, 'b2'), (3, 'c');
+DESCRIBE FORMATTED own_pk;
+---- RESULTS: VERIFY_IS_SUBSET
+'OwnerType:          ','ROLE                ','NULL'
+'Owner:              ','paimon_role2        ','NULL'
+---- TYPES
+string, string, string
+====
+---- QUERY
+SELECT * FROM own_pk ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b2'
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# The statement for a view does not work on a Paimon table.
+ALTER VIEW own_tbl SET OWNER USER paimon_user1;
+---- CATCH
+AnalysisException: ALTER VIEW not allowed on a table: $DATABASE.own_tbl
+====
+---- QUERY
+ALTER TABLE own_tbl SET OWNER USER;
+---- CATCH
+ParseException: Syntax error
+====
+---- QUERY
+ALTER TABLE nonexistent_tbl SET OWNER USER paimon_user1;
+---- CATCH
+AnalysisException: Could not resolve table reference: '$DATABASE.nonexistent_tbl'
+====

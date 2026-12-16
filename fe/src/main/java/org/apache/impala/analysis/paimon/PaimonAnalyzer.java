@@ -94,6 +94,13 @@ import javax.annotation.Nullable;
 public class PaimonAnalyzer {
 
   /**
+   * Error of every ALTER TABLE statement with a PARTITION clause on a Paimon table.
+   */
+  public static final String PARTITION_CLAUSE_NOT_SUPPORTED =
+      "Partition clause is not supported for ALTER TABLE on Paimon tables. " +
+      "Paimon partitions have no separate properties.";
+
+  /**
    *  Check Paimon Create Table statement.
    * @param stmt
    * @param analyzer
@@ -643,6 +650,109 @@ public class PaimonAnalyzer {
   }
 
   /**
+   * Check ALTER TABLE SET FILEFORMAT. It changes the 'file.format' option of the table,
+   * so only the formats that Paimon tables are read and written with are allowed.
+   * Existing data files keep their format.
+   */
+  public static void analyzeAlterTableSetFileFormat(FePaimonTable table,
+      THdfsFileFormat fileFormat) throws AnalysisException {
+    if (!isSupportedFileFormat(fileFormat)) {
+      throw new AnalysisException(String.format("ALTER TABLE SET FILEFORMAT %s is " +
+          "not supported on Paimon tables: %s. Supported formats are PARQUET, ORC " +
+          "and AVRO.", fileFormat, table.getFullName()));
+    }
+  }
+
+  /**
+   * Check ALTER TABLE SET COLUMN STATS of 'col'. The stats are stored in the Paimon
+   * statistics file, which has no number of true and false values. Impala also only
+   * reads the stats of boolean, integer, floating point and string columns from it.
+   */
+  public static void analyzeAlterTableSetColumnStats(FePaimonTable table, Column col,
+      Collection<String> statsKeys) throws AnalysisException {
+    Type type = col.getType();
+    if (!(type.isBoolean() || type.isIntegerType() || type.isFloatingPointType()
+        || type.isString() || type.isVarchar() || type.isChar())) {
+      throw new AnalysisException(String.format("Setting the stats of column '%s' " +
+          "with type '%s' is not supported for Paimon tables.", col.getName(),
+          type.toSql()));
+    }
+    for (String key : statsKeys) {
+      if (key.equalsIgnoreCase("numTrues") || key.equalsIgnoreCase("numFalses")) {
+        throw new AnalysisException(String.format("Setting the '%s' stats is not " +
+            "supported for Paimon tables: the Paimon statistics don't have them.",
+            key));
+      }
+    }
+  }
+
+  private static boolean isSupportedFileFormat(THdfsFileFormat fileFormat) {
+    return fileFormat == THdfsFileFormat.PARQUET || fileFormat == THdfsFileFormat.ORC
+        || fileFormat == THdfsFileFormat.AVRO;
+  }
+
+  /**
+   * Check ALTER TABLE REPLACE COLUMNS. 'newCols' are the new non-partition columns of
+   * the table. The statement is turned into drops of the columns that are missing,
+   * widening of the type of the others and additions of the new columns, so:
+   * - primary key columns can't be dropped or have their type changed,
+   * - type changes must be allowed by {@link #isAllowedTypeChange},
+   * - the columns that are kept must stay in their order, and the new columns must
+   *   come after them, since Paimon appends new columns to the schema.
+   */
+  public static void analyzeAlterTableReplaceColumns(FePaimonTable table,
+      List<ColumnDef> newCols) throws AnalysisException {
+    List<Column> oldCols = new ArrayList<>();
+    Map<String, Integer> oldIndex = new LinkedHashMap<>();
+    for (Column col : table.getColumns()) {
+      if (col.getPosition() < table.getNumClusteringCols()) continue;
+      oldIndex.put(col.getName().toLowerCase(), oldCols.size());
+      oldCols.add(col);
+    }
+    Set<String> newNames = new HashSet<>();
+    for (ColumnDef newCol : newCols) newNames.add(newCol.getColName().toLowerCase());
+    for (Column oldCol : oldCols) {
+      if (!newNames.contains(oldCol.getName().toLowerCase())
+          && isPrimaryKeyColumn(table, oldCol.getName())) {
+        throw new AnalysisException("Cannot drop primary key column: "
+            + oldCol.getName());
+      }
+    }
+    int lastKept = -1;
+    boolean seenNew = false;
+    for (ColumnDef newCol : newCols) {
+      throwIfColumnTypeIsNotSupported(newCol);
+      Integer idx = oldIndex.get(newCol.getColName().toLowerCase());
+      if (idx == null) {
+        seenNew = true;
+        continue;
+      }
+      if (seenNew || idx < lastKept) {
+        throw new AnalysisException(String.format("Cannot reorder columns of a " +
+            "Paimon table with REPLACE COLUMNS. The existing columns must keep their " +
+            "order and the new columns must be listed after them: %s",
+            newCol.getColName()));
+      }
+      lastKept = idx;
+      Column oldCol = oldCols.get(idx);
+      if (!oldCol.getType().equals(newCol.getType())) {
+        if (isPrimaryKeyColumn(table, oldCol.getName())) {
+          throw new AnalysisException(String.format(
+              "Cannot rename or change the type of primary key column: %s",
+              oldCol.getName()));
+        }
+        if (!isAllowedTypeChange(oldCol.getType(), newCol.getType())) {
+          throw new AnalysisException(String.format(
+              "Cannot change the type of column '%s' from %s to %s in a Paimon " +
+              "table. Only widening of integer, FLOAT, DECIMAL, CHAR and VARCHAR " +
+              "types is supported.", oldCol.getName(), oldCol.getType().toSql(),
+              newCol.getType().toSql()));
+        }
+      }
+    }
+  }
+
+  /**
    * Check the table property keys set or unset by ALTER TABLE SET/UNSET TBLPROPERTIES.
    * 'props' holds the new values for SET and is null for UNSET.
    */
@@ -650,8 +760,7 @@ public class PaimonAnalyzer {
       @Nullable Map<String, String> props, PartitionSet partitionSet,
       TTablePropertyType target) throws AnalysisException {
     if (partitionSet != null) {
-      throw new AnalysisException(
-          "Partition clause is not supported for ALTER TABLE on Paimon tables.");
+      throw new AnalysisException(PARTITION_CLAUSE_NOT_SUPPORTED);
     }
     if (target != TTablePropertyType.TBL_PROPERTY) {
       throw new AnalysisException(

@@ -1,0 +1,384 @@
+====
+---- QUERY
+# ALTER TABLE SET COLUMN STATS merges the stats of one column into the Paimon
+# statistics file. Each statement commits a snapshot of kind ANALYZE.
+CREATE TABLE cs_tbl (id INT, big BIGINT, name STRING, score DOUBLE, flag BOOLEAN)
+STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# There is nothing to attach the statistics to when the table has no snapshot.
+ALTER TABLE cs_tbl SET COLUMN STATS id ('numDVs'='3');
+---- CATCH
+ImpalaRuntimeException: Cannot set column stats of Paimon table cs_tbl: the table has no data.
+====
+---- QUERY
+INSERT INTO cs_tbl VALUES
+  (1, 10, 'a', 1.5, true), (2, 20, 'bb', 2.5, false), (3, NULL, 'ccc', NULL, NULL),
+  (4, 40, NULL, 4.5, true), (5, 50, 'a', 5.5, false);
+SELECT commit_kind, count(*) FROM $DATABASE.cs_tbl.snapshots GROUP BY commit_kind;
+---- RESULTS
+'APPEND',1
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+SHOW COLUMN STATS cs_tbl;
+---- LABELS
+Column,Type,#Distinct Values,#Nulls,Max Size,Avg Size,#Trues,#Falses
+---- RESULTS
+'id','INT',-1,-1,4,4.0,-1,-1
+'big','BIGINT',-1,-1,8,8.0,-1,-1
+'name','STRING',-1,-1,-1,-1.0,-1,-1
+'score','DOUBLE',-1,-1,8,8.0,-1,-1
+'flag','BOOLEAN',-1,-1,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS id ('numDVs'='500');
+---- RESULTS
+'Updated 1 column(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+# The stats that were not set stay unknown. The row count is unknown as well.
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',500,-1,4,4.0,-1,-1
+'big','BIGINT',-1,-1,8,8.0,-1,-1
+'name','STRING',-1,-1,-1,-1.0,-1,-1
+'score','DOUBLE',-1,-1,8,8.0,-1,-1
+'flag','BOOLEAN',-1,-1,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+SHOW TABLE STATS cs_tbl;
+---- RESULTS
+-1,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+# A later statement keeps the stats of the earlier ones, also for the same column.
+ALTER TABLE cs_tbl SET COLUMN STATS id ('numNulls'='0');
+ALTER TABLE cs_tbl SET COLUMN STATS big ('numDVs'='40', 'numNulls'='1');
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',500,0,4,4.0,-1,-1
+'big','BIGINT',40,1,8,8.0,-1,-1
+'name','STRING',-1,-1,-1,-1.0,-1,-1
+'score','DOUBLE',-1,-1,8,8.0,-1,-1
+'flag','BOOLEAN',-1,-1,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# The size stats can be set for variable-length columns. Paimon keeps the average
+# size as an integer.
+ALTER TABLE cs_tbl SET COLUMN STATS name
+  ('numDVs'='30', 'numNulls'='1', 'maxSize'='3', 'avgSize'='2');
+ALTER TABLE cs_tbl SET COLUMN STATS score ('numDVs'='40', 'numNulls'='1');
+ALTER TABLE cs_tbl SET COLUMN STATS flag ('numNulls'='0');
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',500,0,4,4.0,-1,-1
+'big','BIGINT',40,1,8,8.0,-1,-1
+'name','STRING',30,1,3,2.0,-1,-1
+'score','DOUBLE',40,1,8,8.0,-1,-1
+'flag','BOOLEAN',2,0,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# -1 sets a stat back to unknown, the others of the column are kept.
+ALTER TABLE cs_tbl SET COLUMN STATS id ('numDVs'='-1');
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',-1,0,4,4.0,-1,-1
+'big','BIGINT',40,1,8,8.0,-1,-1
+'name','STRING',30,1,3,2.0,-1,-1
+'score','DOUBLE',40,1,8,8.0,-1,-1
+'flag','BOOLEAN',2,0,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# Each statement committed one ANALYZE snapshot. The data snapshot is not changed.
+SELECT commit_kind, count(*) FROM $DATABASE.cs_tbl.snapshots
+GROUP BY commit_kind ORDER BY commit_kind;
+---- RESULTS
+'ANALYZE',7
+'APPEND',1
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+SELECT count(*), sum(id), count(big), count(flag) FROM cs_tbl;
+---- RESULTS
+5,15,4,4
+---- TYPES
+BIGINT, BIGINT, BIGINT, BIGINT
+====
+---- QUERY
+# The stats are persistent.
+INVALIDATE METADATA cs_tbl;
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',-1,0,4,4.0,-1,-1
+'big','BIGINT',40,1,8,8.0,-1,-1
+'name','STRING',30,1,3,2.0,-1,-1
+'score','DOUBLE',40,1,8,8.0,-1,-1
+'flag','BOOLEAN',2,0,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# COMPUTE STATS replaces all the stats, including the ones that were set.
+COMPUTE STATS cs_tbl;
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',5,0,4,4.0,-1,-1
+'big','BIGINT',4,1,8,8.0,-1,-1
+'name','STRING',3,1,3,2.0,-1,-1
+'score','DOUBLE',3,1,8,8.0,-1,-1
+'flag','BOOLEAN',3,1,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+SHOW TABLE STATS cs_tbl;
+---- RESULTS
+5,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+# The row count and the stats of the other columns are kept. The value that is set is
+# not limited by the row count.
+ALTER TABLE cs_tbl SET COLUMN STATS id ('numDVs'='100');
+SHOW TABLE STATS cs_tbl;
+---- RESULTS
+5,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',100,0,4,4.0,-1,-1
+'big','BIGINT',4,1,8,8.0,-1,-1
+'name','STRING',3,1,3,2.0,-1,-1
+'score','DOUBLE',3,1,8,8.0,-1,-1
+'flag','BOOLEAN',3,1,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# DROP STATS removes everything, and SET COLUMN STATS starts again from nothing.
+DROP STATS cs_tbl;
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',-1,-1,4,4.0,-1,-1
+'big','BIGINT',-1,-1,8,8.0,-1,-1
+'name','STRING',-1,-1,-1,-1.0,-1,-1
+'score','DOUBLE',-1,-1,8,8.0,-1,-1
+'flag','BOOLEAN',-1,-1,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS name ('numDVs'='2');
+SHOW COLUMN STATS cs_tbl;
+---- RESULTS
+'id','INT',-1,-1,4,4.0,-1,-1
+'big','BIGINT',-1,-1,8,8.0,-1,-1
+'name','STRING',2,-1,-1,-1.0,-1,-1
+'score','DOUBLE',-1,-1,8,8.0,-1,-1
+'flag','BOOLEAN',-1,-1,1,1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# Data written after the stats are set doesn't remove them.
+INSERT INTO cs_tbl VALUES (6, 60, 'f', 6.5, true);
+SELECT count(*) FROM cs_tbl;
+---- RESULTS
+6
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT commit_kind, count(*) FROM $DATABASE.cs_tbl.snapshots
+GROUP BY commit_kind ORDER BY commit_kind;
+---- RESULTS
+'ANALYZE',11
+'APPEND',2
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+# Partitioned table: the stats of the partition columns can be set as well.
+CREATE TABLE cs_part (id INT, name STRING) PARTITIONED BY (dt STRING, hh INT)
+STORED AS PAIMON;
+INSERT INTO cs_part PARTITION (dt='d1', hh=1) VALUES (1, 'a'), (2, 'b');
+INSERT INTO cs_part PARTITION (dt='d2', hh=2) VALUES (3, 'c');
+ALTER TABLE cs_part SET COLUMN STATS dt ('numDVs'='2', 'numNulls'='0', 'maxSize'='2');
+ALTER TABLE cs_part SET COLUMN STATS hh ('numDVs'='2', 'numNulls'='0');
+ALTER TABLE cs_part SET COLUMN STATS name ('numDVs'='3');
+SHOW COLUMN STATS cs_part;
+---- RESULTS
+'id','INT',-1,-1,4,4.0,-1,-1
+'name','STRING',3,-1,-1,-1.0,-1,-1
+'dt','STRING',2,0,2,-1.0,-1,-1
+'hh','INT',2,0,4,4.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+SELECT id, name, dt, hh FROM cs_part ORDER BY id;
+---- RESULTS
+1,'a','d1',1
+2,'b','d1',1
+3,'c','d2',2
+---- TYPES
+INT, STRING, STRING, INT
+====
+---- QUERY
+COMPUTE STATS cs_part;
+SHOW COLUMN STATS cs_part;
+---- RESULTS
+'id','INT',3,0,4,4.0,-1,-1
+'name','STRING',3,0,1,1.0,-1,-1
+'dt','STRING',2,0,2,2.0,-1,-1
+'hh','INT',2,0,4,4.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# Primary-key table.
+CREATE TABLE cs_pk (id INT, name STRING, PRIMARY KEY (id)) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO cs_pk VALUES (1, 'a'), (2, 'b'), (3, 'c');
+ALTER TABLE cs_pk SET COLUMN STATS id ('numDVs'='3', 'numNulls'='0');
+ALTER TABLE cs_pk SET COLUMN STATS name ('numDVs'='3');
+SHOW COLUMN STATS cs_pk;
+---- RESULTS
+'id','INT',3,0,4,4.0,-1,-1
+'name','STRING',3,-1,-1,-1.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# The stats are not lost by a schema change.
+ALTER TABLE cs_pk ADD COLUMNS (extra INT);
+SHOW COLUMN STATS cs_pk;
+---- RESULTS
+'id','INT',3,0,4,4.0,-1,-1
+'name','STRING',3,-1,-1,-1.0,-1,-1
+'extra','INT',-1,-1,4,4.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+ALTER TABLE cs_pk SET COLUMN STATS extra ('numNulls'='3');
+SHOW COLUMN STATS cs_pk;
+---- RESULTS
+'id','INT',3,0,4,4.0,-1,-1
+'name','STRING',3,-1,-1,-1.0,-1,-1
+'extra','INT',-1,3,4,4.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# Negative tests.
+ALTER TABLE cs_tbl SET COLUMN STATS nocol ('numDVs'='3');
+---- CATCH
+AnalysisException: Column 'nocol' does not exist in table: $DATABASE.cs_tbl
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS id ('badKey'='3');
+---- CATCH
+AnalysisException: Invalid column stats key: badKey
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS id ('numDVs'='abc');
+---- CATCH
+AnalysisException: Invalid stats value 'abc' for column stats key: numDVs
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS id ('numNulls'='-5');
+---- CATCH
+AnalysisException: Invalid stats value '-5' for column stats key: numNulls
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS name ('avgSize'='NaN');
+---- CATCH
+AnalysisException: Invalid stats value 'NaN' for column stats key: avgSize
+====
+---- QUERY
+# The size stats are only for variable-length columns.
+ALTER TABLE cs_tbl SET COLUMN STATS id ('maxSize'='8');
+---- CATCH
+AnalysisException: Cannot update the 'maxSize' stats of column 'id' with type 'INT'.
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS score ('avgSize'='8');
+---- CATCH
+AnalysisException: Cannot update the 'avgSize' stats of column 'score' with type 'DOUBLE'.
+====
+---- QUERY
+# The Paimon statistics don't have the number of true and false values.
+ALTER TABLE cs_tbl SET COLUMN STATS flag ('numTrues'='3');
+---- CATCH
+AnalysisException: Setting the 'numTrues' stats is not supported for Paimon tables: the Paimon statistics don't have them.
+====
+---- QUERY
+ALTER TABLE cs_tbl SET COLUMN STATS flag ('numFalses'='3');
+---- CATCH
+AnalysisException: Setting the 'numFalses' stats is not supported for Paimon tables: the Paimon statistics don't have them.
+====
+---- QUERY
+# Paimon only keeps the stats of boolean, numeric and string columns that Impala reads.
+CREATE TABLE cs_types (id INT, d DECIMAL(10,2), ts TIMESTAMP, dt DATE) STORED AS PAIMON;
+INSERT INTO cs_types VALUES (1, 1.10, '2024-01-01 00:00:00', '2024-01-01');
+ALTER TABLE cs_types SET COLUMN STATS d ('numNulls'='0');
+---- CATCH
+AnalysisException: Setting the stats of column 'd' with type 'DECIMAL(10,2)' is not supported for Paimon tables.
+====
+---- QUERY
+ALTER TABLE cs_types SET COLUMN STATS ts ('numNulls'='0');
+---- CATCH
+AnalysisException: Setting the stats of column 'ts' with type 'TIMESTAMP' is not supported for Paimon tables.
+====
+---- QUERY
+ALTER TABLE cs_types SET COLUMN STATS dt ('numNulls'='0');
+---- CATCH
+AnalysisException: Setting the stats of column 'dt' with type 'DATE' is not supported for Paimon tables.
+====
+---- QUERY
+ALTER TABLE cs_types SET COLUMN STATS id ('numNulls'='0');
+---- RESULTS
+'Updated 1 column(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+# A rejected statement doesn't commit a snapshot.
+SELECT commit_kind, count(*) FROM $DATABASE.cs_types.snapshots
+GROUP BY commit_kind ORDER BY commit_kind;
+---- RESULTS
+'ANALYZE',1
+'APPEND',1
+---- TYPES
+STRING, BIGINT
+====
+---- QUERY
+# SET COLUMN STATS has no PARTITION clause.
+ALTER TABLE cs_part PARTITION (dt='d1', hh=1) SET COLUMN STATS id ('numDVs'='3');
+---- CATCH
+ParseException: Syntax error
+====

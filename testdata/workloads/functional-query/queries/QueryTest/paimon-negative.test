@@ -23,14 +23,14 @@ CREATE TABLE paimon_test_like LIKE functional_parquet.paimon_non_partitioned STO
 AnalysisException: CREATE TABLE LIKE is not supported for creating PARQUET table from Paimon table functional_parquet.paimon_non_partitioned.
 ====
 ---- QUERY
-ALTER TABLE paimon_test REPLACE COLUMNS (level STRING)
+ALTER TABLE paimon_test REPLACE COLUMNS (level INT)
 ---- CATCH
-AnalysisException: ALTER TABLE REPLACE COLUMNS not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: Cannot change the type of column 'level' from STRING to INT in a Paimon table. Only widening of integer, FLOAT, DECIMAL, CHAR and VARCHAR types is supported.
 ====
 ---- QUERY
-ALTER TABLE paimon_test SET FILEFORMAT PARQUET
+ALTER TABLE paimon_test SET FILEFORMAT TEXTFILE
 ---- CATCH
-AnalysisException: ALTER TABLE SET FILEFORMAT not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: ALTER TABLE SET FILEFORMAT TEXT is not supported on Paimon tables: $DATABASE.paimon_test. Supported formats are PARQUET, ORC and AVRO.
 ====
 ---- QUERY
 ALTER TABLE paimon_test SET LOCATION '/new/location/path'
@@ -55,12 +55,12 @@ AnalysisException: Table is not partitioned: $DATABASE.paimon_test
 ---- QUERY
 ALTER TABLE paimon_test PARTITION (dt='2023-01-01') SET FILEFORMAT TEXTFILE
 ---- CATCH
-AnalysisException: ALTER TABLE SET FILEFORMAT not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
 ====
 ---- QUERY
 ALTER TABLE paimon_test PARTITION (dt='2023-01-01') SET LOCATION '/specific/partition/path'
 ---- CATCH
-AnalysisException: ALTER TABLE SET LOCATION not allowed on PAIMON table: $DATABASE.paimon_test
+AnalysisException: Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
 ====
 ---- QUERY
 ALTER TABLE paimon_test SET CACHED IN 'pool_name'

@@ -20,11 +20,13 @@ package org.apache.impala.analysis;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeHBaseTable;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TAlterTableParams;
 import org.apache.impala.thrift.TAlterTableReplaceColsParams;
@@ -102,6 +104,9 @@ public class AlterTableReplaceColsStmt extends AlterTableStmt {
       if (!colNames.add(colName)) {
         throw new AnalysisException("Duplicate column name: " + colName);
       }
+    }
+    if (t instanceof FePaimonTable) {
+      PaimonAnalyzer.analyzeAlterTableReplaceColumns((FePaimonTable) t, columnDefs_);
     }
   }
 

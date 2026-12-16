@@ -21,9 +21,11 @@ import java.util.ArrayList;
 import java.util.Map;
 
 import org.apache.hadoop.hive.metastore.api.StorageDescriptor;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.thrift.TAlterTableParams;
 import org.apache.impala.thrift.TAlterTableSetFileFormatParams;
@@ -73,6 +75,13 @@ public class AlterTableSetFileFormatStmt extends AlterTableSetStmt {
     if (tbl instanceof FeIcebergTable) {
       throw new AnalysisException("ALTER TABLE SET FILEFORMAT is not supported " +
           "on Iceberg tables: " + tbl.getFullName());
+    }
+
+    if (tbl instanceof FePaimonTable) {
+      // The format is stored in the 'file.format' option of the Paimon table. The Avro
+      // schema of the data files comes from the Paimon schema, not from a schema URL.
+      PaimonAnalyzer.analyzeAlterTableSetFileFormat((FePaimonTable) tbl, fileFormat_);
+      return;
     }
 
     // When switching to AVRO format, if the table already has avro.schema.url as the

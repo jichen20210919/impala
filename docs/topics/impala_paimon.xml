@@ -626,6 +626,10 @@ ALTER TABLE paimon_tbl CHANGE [COLUMN] col_name new_name new_type [COMMENT 'comm
 ALTER TABLE paimon_tbl ALTER [COLUMN] col_name SET COMMENT 'comment';
 ALTER TABLE paimon_tbl SET TBLPROPERTIES ('key'='value', ...);
 ALTER TABLE paimon_tbl UNSET TBLPROPERTIES [IF EXISTS] ('key', ...);
+ALTER TABLE paimon_tbl REPLACE COLUMNS (col_name data_type [COMMENT 'comment'], ...);
+ALTER TABLE paimon_tbl SET FILEFORMAT {PARQUET | ORC | AVRO};
+ALTER TABLE paimon_tbl SET COLUMN STATS col_name ('key'='value', ...);
+ALTER TABLE paimon_tbl SET OWNER {USER | ROLE} name;
         </codeblock>
       </p>
       <p>
@@ -689,11 +693,51 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
         snapshots that reference them expire.
       </p>
       <p>
-        Other <codeph>ALTER TABLE</codeph> statements, such as <codeph>REPLACE
-        COLUMNS</codeph>, <codeph>ADD PARTITION</codeph>, <codeph>SET LOCATION</codeph>,
-        <codeph>SET FILEFORMAT</codeph>, <codeph>SET SERDEPROPERTIES</codeph> and other
-        statements with a <codeph>PARTITION</codeph> clause, are not supported. <codeph>ALTER TABLE</codeph> is also not supported on metadata
-        tables.
+        <codeph>REPLACE COLUMNS</codeph> lists the non-partition columns of the table. It
+        is a shortcut for a series of <codeph>DROP COLUMN</codeph>, <codeph>CHANGE
+        COLUMN</codeph> and <codeph>ADD COLUMNS</codeph> statements that are committed
+        as one operation: columns that are not in the new list are dropped, columns with
+        a different type or comment are updated using the type changes listed above, and
+        columns that are not in the table are added at the end. The existing columns must
+        keep their names and order, the new columns must be listed after them, and the
+        partition columns and primary key columns can't be dropped or retyped. Data files
+        written with the old schema are still readable.
+      </p>
+      <p>
+        <codeph>SET FILEFORMAT</codeph> sets the <codeph>file.format</codeph> option of the
+        table to <codeph>PARQUET</codeph>, <codeph>ORC</codeph> or <codeph>AVRO</codeph>.
+        Data files that already exist keep their format, and the files written
+        afterwards, by Impala and by other engines, use the new format. The statement
+        doesn't commit a new schema version when the option has the value already.
+        Other file formats are rejected.
+      </p>
+      <p>
+        <codeph>SET COLUMN STATS</codeph> stores the given column statistics in the Paimon
+        statistics file of the latest snapshot, and keeps the statistics of the other
+        columns. The table must have at least one snapshot. The supported keys are
+        <codeph>numDVs</codeph>, <codeph>numNulls</codeph>, <codeph>avgSize</codeph> and
+        <codeph>maxSize</codeph>. Paimon doesn't store <codeph>numTrues</codeph> and
+        <codeph>numFalses</codeph>, so these keys are rejected. <codeph>avgSize</codeph>
+        is stored as an integer, so it is rounded. Only columns of the types
+        <codeph>BOOLEAN</codeph>, integer, <codeph>FLOAT</codeph>, <codeph>DOUBLE</codeph>,
+        <codeph>STRING</codeph>, <codeph>VARCHAR</codeph> and <codeph>CHAR</codeph> are
+        supported. A later <codeph>COMPUTE STATS</codeph> replaces the values, and
+        <codeph>DROP STATS</codeph> removes them.
+      </p>
+      <p>
+        <codeph>SET OWNER</codeph> changes the owner of the table in the Hive Metastore.
+        It doesn't change the Paimon schema.
+      </p>
+      <p>
+        Other <codeph>ALTER TABLE</codeph> statements, such as <codeph>ADD
+        PARTITION</codeph>, <codeph>SET LOCATION</codeph>, <codeph>RECOVER
+        PARTITIONS</codeph>, <codeph>SET CACHED</codeph>, <codeph>SET ROW FORMAT</codeph>,
+        <codeph>SET SERDEPROPERTIES</codeph> and <codeph>SORT BY</codeph>, are not
+        supported. Paimon creates partitions when data is written, so
+        <codeph>ADD PARTITION</codeph> is rejected as it is for Iceberg tables. All
+        statements with a <codeph>PARTITION</codeph> clause are rejected too, because the
+        Paimon partitions have no properties of their own.
+        <codeph>ALTER TABLE</codeph> is also not supported on metadata tables.
       </p>
     </conbody>
   </concept>
@@ -1000,8 +1044,8 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         <li><codeph>MERGE</codeph></li>
         <li><codeph>CREATE TABLE AS SELECT</codeph> and
           <codeph>CREATE TABLE LIKE</codeph></li>
-        <li><codeph>ALTER TABLE</codeph>, including
-          <codeph>ALTER TABLE RENAME</codeph></li>
+        <li><codeph>ALTER TABLE</codeph> statements other than the ones listed in
+          <xref href="#impala_paimon/paimon_alter">Altering Paimon tables</xref></li>
       </ul>
       <p>
         Impala also does not provide HDFS caching or a JDBC catalog for Paimon

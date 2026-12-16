@@ -1,0 +1,286 @@
+====
+---- QUERY
+# ALTER TABLE ... PARTITION (...) statements and ADD PARTITION are rejected on Paimon
+# tables, as on Iceberg tables. The table must be left untouched.
+CREATE TABLE pc_part (id INT, name STRING) PARTITIONED BY (dt STRING, hh INT)
+STORED AS PAIMON;
+INSERT INTO pc_part PARTITION (dt='d1', hh=1) VALUES (1, 'a');
+INSERT INTO pc_part PARTITION (dt='d2', hh=2) VALUES (2, 'b');
+CREATE TABLE pc_flat (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO pc_flat VALUES (1, 'a');
+SELECT count(*) FROM pc_flat;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.pc_part.snapshots;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1', hh=1) SET FILEFORMAT ORC;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1', hh=1) SET LOCATION '/tmp/pc_loc';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1', hh=1) SET TBLPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1', hh=1) SET SERDEPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1', hh=1) SET CACHED IN 'pool';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1', hh=1) SET UNCACHED;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1', hh=1) SET ROW FORMAT DELIMITED FIELDS TERMINATED BY ',';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1') SET FILEFORMAT ORC;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1') SET LOCATION '/tmp/pc_loc';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1') SET TBLPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1') SET SERDEPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1') SET CACHED IN 'pool';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1') SET UNCACHED;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='d1') SET ROW FORMAT DELIMITED FIELDS TERMINATED BY ',';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='zz', hh=9) SET FILEFORMAT ORC;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='zz', hh=9) SET LOCATION '/tmp/pc_loc';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='zz', hh=9) SET TBLPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='zz', hh=9) SET SERDEPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='zz', hh=9) SET CACHED IN 'pool';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='zz', hh=9) SET UNCACHED;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part PARTITION (dt='zz', hh=9) SET ROW FORMAT DELIMITED FIELDS TERMINATED BY ',';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_flat PARTITION (dt='d1') SET FILEFORMAT ORC;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_flat PARTITION (dt='d1') SET LOCATION '/tmp/pc_loc';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_flat PARTITION (dt='d1') SET TBLPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_flat PARTITION (dt='d1') SET SERDEPROPERTIES ('k'='v');
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_flat PARTITION (dt='d1') SET CACHED IN 'pool';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_flat PARTITION (dt='d1') SET UNCACHED;
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_flat PARTITION (dt='d1') SET ROW FORMAT DELIMITED FIELDS TERMINATED BY ',';
+---- CATCH
+Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon partitions have no separate properties.
+====
+---- QUERY
+ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3);
+---- CATCH
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part ADD IF NOT EXISTS PARTITION (dt='d1', hh=1);
+---- CATCH
+ALTER TABLE ADD IF NOT EXISTS PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) PARTITION (dt='d4', hh=4);
+---- CATCH
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) LOCATION '/tmp/pc_loc';
+---- CATCH
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) CACHED IN 'pool';
+---- CATCH
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) SET FILEFORMAT ORC;
+---- CATCH
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_flat ADD PARTITION (dt='d3');
+---- CATCH
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_flat
+====
+---- QUERY
+ALTER TABLE pc_part SET LOCATION '/tmp/pc_loc';
+---- CATCH
+ALTER TABLE SET LOCATION not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part RECOVER PARTITIONS;
+---- CATCH
+ALTER TABLE RECOVER PARTITIONS not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part SET CACHED IN 'pool';
+---- CATCH
+ALTER TABLE SET CACHED not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part SET UNCACHED;
+---- CATCH
+ALTER TABLE SET UNCACHED not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_part SORT BY (id);
+---- CATCH
+ALTER TABLE SORT BY not allowed on PAIMON table: $DATABASE.pc_part
+====
+---- QUERY
+ALTER TABLE pc_flat SET LOCATION '/tmp/pc_loc';
+---- CATCH
+ALTER TABLE SET LOCATION not allowed on PAIMON table: $DATABASE.pc_flat
+====
+---- QUERY
+ALTER TABLE pc_flat RECOVER PARTITIONS;
+---- CATCH
+ALTER TABLE RECOVER PARTITIONS not allowed on PAIMON table: $DATABASE.pc_flat
+====
+---- QUERY
+ALTER TABLE pc_flat SET CACHED IN 'pool';
+---- CATCH
+ALTER TABLE SET CACHED not allowed on PAIMON table: $DATABASE.pc_flat
+====
+---- QUERY
+ALTER TABLE pc_flat SET UNCACHED;
+---- CATCH
+ALTER TABLE SET UNCACHED not allowed on PAIMON table: $DATABASE.pc_flat
+====
+---- QUERY
+ALTER TABLE pc_flat SORT BY (id);
+---- CATCH
+ALTER TABLE SORT BY not allowed on PAIMON table: $DATABASE.pc_flat
+====
+---- QUERY
+# Nothing changed: no new snapshot or schema, same partitions and data.
+SELECT count(*) FROM $DATABASE.pc_part.snapshots;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.pc_part.`schemas`;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.pc_flat.snapshots;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+SELECT * FROM pc_part ORDER BY id;
+---- RESULTS
+1,'a','d1',1
+2,'b','d2',2
+---- TYPES
+INT,STRING,STRING,INT
+====
+---- QUERY
+SHOW PARTITIONS pc_part;
+---- RESULTS
+'dt=d1/hh=1',1,1,regex:\d+,regex:\d+
+'dt=d2/hh=2',1,1,regex:\d+,regex:\d+
+---- TYPES
+STRING, BIGINT, BIGINT, BIGINT, BIGINT
+====

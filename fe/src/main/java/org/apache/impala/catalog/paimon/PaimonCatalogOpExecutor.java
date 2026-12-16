@@ -85,6 +85,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -566,23 +567,44 @@ public class PaimonCatalogOpExecutor {
   }
 
   /**
-   * Persists the results of COMPUTE STATS as a Paimon statistics file by committing a
-   * new snapshot of kind ANALYZE, in the same way as Spark's ANALYZE TABLE does. The
+   * Persists column and table statistics as a Paimon statistics file by committing a
+   * new snapshot of kind ANALYZE, in the same way as Spark's ANALYZE TABLE does.
+   *
+   * COMPUTE STATS passes the table stats and replaces the whole statistics object: the
    * row count comes from the table stats and the per-column stats from the column stats
-   * of 'params'. Impala does not collect min/max values, so they stay unset. Does
-   * nothing if the table has no snapshot yet. Returns a summary message.
+   * of 'params'. Impala does not collect min/max values, so they stay unset.
+   *
+   * ALTER TABLE SET COLUMN STATS passes only column stats. They are merged into the
+   * existing statistics, which keep their row count, size and the other columns.
+   * Fails if the table has no snapshot, as there is nothing to attach the statistics to.
+   *
+   * Does nothing for COMPUTE STATS if the table has no snapshot yet. Returns a summary
+   * message.
    */
   public static String updateStatistics(FileStoreTable table,
       TAlterTableUpdateStatsParams params, @Nullable String debugAction,
       EventSequence catalogTimeline) throws ImpalaRuntimeException {
-    Preconditions.checkState(params.isSetTable_stats());
+    boolean merge = !params.isSetTable_stats();
     Optional<Snapshot> latest = table.latestSnapshot();
     if (!latest.isPresent()) {
+      if (merge) {
+        throw new ImpalaRuntimeException(String.format("Cannot set column stats of " +
+            "Paimon table %s: the table has no data.", table.name()));
+      }
       return "The table has no data, no statistics have been written.";
     }
     Snapshot snapshot = latest.get();
-    long numRows = params.getTable_stats().getNum_rows();
+    Optional<Statistics> existing = merge ? table.statistics() : Optional.empty();
+    long numRows;
     Map<String, ColStats<?>> colStatsMap = new HashMap<>();
+    if (merge) {
+      numRows = existing.isPresent() ?
+          existing.get().mergedRecordCount().orElse(-1) : -1;
+      if (existing.isPresent()) colStatsMap.putAll(existing.get().colStats());
+    } else {
+      numRows = params.getTable_stats().getNum_rows();
+    }
+    int numCols = 0;
     if (params.isSetColumn_stats()) {
       for (DataField field : table.schema().fields()) {
         TColumnStats colStats = null;
@@ -593,10 +615,36 @@ public class PaimonCatalogOpExecutor {
           }
         }
         if (colStats == null) continue;
-        colStatsMap.put(field.name(), toPaimonColStats(field, colStats, numRows));
+        // Values that the user sets are stored as they are, without the cap by the
+        // number of rows that COMPUTE STATS applies to its own estimates.
+        colStatsMap.put(field.name(),
+            toPaimonColStats(field, colStats, merge ? -1 : numRows));
+        ++numCols;
       }
     }
-    Long mergedRecordSize = null;
+    Long mergedRecordCount = numRows >= 0 ? numRows : null;
+    Long mergedRecordSize;
+    if (merge && existing.isPresent() && existing.get().mergedRecordSize().isPresent()) {
+      mergedRecordSize = existing.get().mergedRecordSize().getAsLong();
+    } else {
+      mergedRecordSize = computeMergedRecordSize(table, snapshot, numRows);
+    }
+    Statistics stats = new Statistics(snapshot.id(), table.schema().id(),
+        mergedRecordCount, mergedRecordSize, colStatsMap);
+    commitStatistics(table, stats, debugAction);
+    catalogTimeline.markEvent("Committed Paimon statistics");
+    if (merge) return "Updated " + numCols + " column(s).";
+    return "Updated 1 partition(s) and " + colStatsMap.size() + " column(s).";
+  }
+
+  /**
+   * Returns the data size that goes into the statistics file of 'snapshot', scaled to
+   * 'numRows' if that is lower than the number of records of the snapshot. Returns
+   * null if the size can't be determined.
+   */
+  @Nullable
+  private static Long computeMergedRecordSize(FileStoreTable table, Snapshot snapshot,
+      long numRows) {
     try {
       long totalSize = 0;
       for (PartitionEntry entry :
@@ -607,16 +655,12 @@ public class PaimonCatalogOpExecutor {
       if (totalRecordCount > 0 && numRows >= 0 && numRows < totalRecordCount) {
         totalSize = (long) ((double) totalSize * numRows / totalRecordCount);
       }
-      mergedRecordSize = totalSize;
+      return totalSize;
     } catch (Exception e) {
       LOG.warn("Failed to compute the merged record size of Paimon table {}",
           table.name(), e);
+      return null;
     }
-    Statistics stats = new Statistics(snapshot.id(), table.schema().id(),
-        numRows >= 0 ? numRows : null, mergedRecordSize, colStatsMap);
-    commitStatistics(table, stats, debugAction);
-    catalogTimeline.markEvent("Committed Paimon statistics");
-    return "Updated 1 partition(s) and " + colStatsMap.size() + " column(s).";
   }
 
   /**
@@ -749,6 +793,20 @@ public class PaimonCatalogOpExecutor {
         }
         break;
       }
+      case SET_FILE_FORMAT: {
+        String format =
+            params.getSet_file_format_params().getFile_format().name().toLowerCase();
+        // Don't commit a new schema version if the option already has the value.
+        if (!format.equalsIgnoreCase(
+                table.options().get(CoreOptions.FILE_FORMAT.key()))) {
+          changes.add(SchemaChange.setOption(CoreOptions.FILE_FORMAT.key(), format));
+        }
+        break;
+      }
+      case REPLACE_COLUMNS:
+        buildReplaceColumnsChanges(table,
+            params.getReplace_cols_params().getColumns(), changes);
+        break;
       case SET_TBL_PROPERTIES:
         for (Map.Entry<String, String> e :
             params.getSet_tbl_properties_params().getProperties().entrySet()) {
@@ -776,6 +834,46 @@ public class PaimonCatalogOpExecutor {
             params.getAlter_type());
     }
     return changes;
+  }
+
+  /**
+   * Turns ALTER TABLE REPLACE COLUMNS into schema changes. 'newCols' are the new
+   * non-partition columns. Columns of the table that are not in 'newCols' are dropped,
+   * the type and comment of the others are updated, and the columns that don't exist
+   * yet are added.
+   */
+  private static void buildReplaceColumnsChanges(FileStoreTable table,
+      List<TColumn> newCols, List<SchemaChange> changes) throws ImpalaRuntimeException {
+    RowType rowType = table.rowType();
+    Set<String> partitionKeys = new HashSet<>(lowerCase(table.partitionKeys()));
+    Set<String> newNames = new HashSet<>();
+    for (TColumn col : newCols) newNames.add(col.getColumnName().toLowerCase());
+    for (DataField field : rowType.getFields()) {
+      String lowerName = field.name().toLowerCase();
+      if (partitionKeys.contains(lowerName) || newNames.contains(lowerName)) continue;
+      changes.add(SchemaChange.dropColumn(field.name()));
+    }
+    for (TColumn col : newCols) {
+      String name = col.getColumnName().toLowerCase();
+      int idx = PaimonUtil.getFieldIndexByNameIgnoreCase(rowType, name);
+      Type newType = Type.fromThrift(col.getColumnType());
+      String newComment = col.isSetComment() ? col.getComment() : null;
+      if (idx < 0) {
+        changes.add(SchemaChange.addColumn(name,
+            PaimonImpalaTypeUtils.fromImpalaType(newType).copy(true), newComment));
+        continue;
+      }
+      DataField field = rowType.getFields().get(idx);
+      // Compare Impala types, so the Paimon type of an unchanged column is kept even
+      // if Impala maps it back differently, e.g. the precision of TIMESTAMP(3).
+      if (!PaimonImpalaTypeUtils.toImpalaType(field.type()).equals(newType)) {
+        changes.add(SchemaChange.updateColumnType(
+            field.name(), PaimonImpalaTypeUtils.fromImpalaType(newType), true));
+      }
+      if (!Objects.equals(field.description(), newComment)) {
+        changes.add(SchemaChange.updateColumnComment(field.name(), newComment));
+      }
+    }
   }
 
   private static int getFieldIndex(RowType rowType, String colName)

@@ -1,0 +1,450 @@
+====
+---- QUERY
+# ALTER TABLE REPLACE COLUMNS is turned into drop, type change and add column changes
+# of the Paimon schema. All the changes of a statement are one new schema version.
+CREATE TABLE rc_tbl (id INT, name STRING, small_val SMALLINT, f FLOAT, vc VARCHAR(5))
+STORED AS PAIMON;
+INSERT INTO rc_tbl VALUES
+  (1, 'a', 10, 1.5, CAST('v1' AS VARCHAR(5))),
+  (2, 'b', 20, 2.5, CAST('v2' AS VARCHAR(5)));
+SELECT count(*) FROM $DATABASE.rc_tbl.`schemas`;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The same columns: nothing changes and no schema version is committed.
+ALTER TABLE rc_tbl REPLACE COLUMNS
+  (id INT, name STRING, small_val SMALLINT, f FLOAT, vc VARCHAR(5));
+---- RESULTS
+'Table columns have been replaced.'
+---- TYPES
+STRING
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.rc_tbl.`schemas`;
+---- RESULTS
+1
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Add columns only. The rows written before the change return NULL for them.
+ALTER TABLE rc_tbl REPLACE COLUMNS (id INT, name STRING, small_val SMALLINT, f FLOAT,
+  vc VARCHAR(5), c1 INT COMMENT 'new int', c2 STRING);
+SELECT * FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,'a',10,1.5,'v1',NULL,'NULL'
+2,'b',20,2.5,'v2',NULL,'NULL'
+---- TYPES
+INT, STRING, SMALLINT, FLOAT, VARCHAR, INT, STRING
+====
+---- QUERY
+DESCRIBE rc_tbl;
+---- RESULTS
+'id','int',''
+'name','string',''
+'small_val','smallint',''
+'f','float',''
+'vc','varchar(5)',''
+'c1','int','new int'
+'c2','string',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.rc_tbl.`schemas`;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+INSERT INTO rc_tbl VALUES
+  (3, 'c', 30, 3.5, CAST('v3' AS VARCHAR(5)), 300, 'x');
+SELECT id, c1, c2 FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,NULL,'NULL'
+2,NULL,'NULL'
+3,300,'x'
+---- TYPES
+INT, INT, STRING
+====
+---- QUERY
+# Drop columns only. The data files still have the dropped column.
+ALTER TABLE rc_tbl REPLACE COLUMNS (id INT, name STRING, f FLOAT, vc VARCHAR(5),
+  c1 INT COMMENT 'new int', c2 STRING);
+SELECT * FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,'a',1.5,'v1',NULL,'NULL'
+2,'b',2.5,'v2',NULL,'NULL'
+3,'c',3.5,'v3',300,'x'
+---- TYPES
+INT, STRING, FLOAT, VARCHAR, INT, STRING
+====
+---- QUERY
+# Widen the types only.
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, name STRING, f DOUBLE, vc VARCHAR(10),
+  c1 BIGINT COMMENT 'new int', c2 STRING);
+SELECT * FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,'a',1.5,'v1',NULL,'NULL'
+2,'b',2.5,'v2',NULL,'NULL'
+3,'c',3.5,'v3',300,'x'
+---- TYPES
+BIGINT, STRING, DOUBLE, VARCHAR, BIGINT, STRING
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, name STRING, f DOUBLE, vc STRING,
+  c1 BIGINT COMMENT 'new int', c2 STRING);
+SELECT id, vc FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,'v1'
+2,'v2'
+3,'v3'
+---- TYPES
+BIGINT, STRING
+====
+---- QUERY
+# Drop, widen and add in one statement, which commits one new schema version.
+SELECT count(*) FROM $DATABASE.rc_tbl.`schemas`;
+---- RESULTS
+5
+---- TYPES
+BIGINT
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, f DOUBLE, c1 BIGINT, c2 STRING,
+  c3 DOUBLE COMMENT 'a double', c4 STRING);
+SELECT * FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,1.5,NULL,'NULL',NULL,'NULL'
+2,2.5,NULL,'NULL',NULL,'NULL'
+3,3.5,300,'x',NULL,'NULL'
+---- TYPES
+BIGINT, DOUBLE, BIGINT, STRING, DOUBLE, STRING
+====
+---- QUERY
+SELECT count(*) FROM $DATABASE.rc_tbl.`schemas`;
+---- RESULTS
+6
+---- TYPES
+BIGINT
+====
+---- QUERY
+DESCRIBE rc_tbl;
+---- RESULTS
+'id','bigint',''
+'f','double',''
+'c1','bigint',''
+'c2','string',''
+'c3','double','a double'
+'c4','string',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+# The comment of a column that is kept is replaced, and removed if it is not given.
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT COMMENT 'the id', f DOUBLE, c1 BIGINT,
+  c2 STRING COMMENT 'the c2', c3 DOUBLE, c4 STRING);
+DESCRIBE rc_tbl;
+---- RESULTS
+'id','bigint','the id'
+'f','double',''
+'c1','bigint',''
+'c2','string','the c2'
+'c3','double',''
+'c4','string',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+# New rows after the changes, read together with the old ones.
+INSERT INTO rc_tbl VALUES (4, 4.5, 400, 'y', 4.25, 'z');
+SELECT * FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,1.5,NULL,'NULL',NULL,'NULL'
+2,2.5,NULL,'NULL',NULL,'NULL'
+3,3.5,300,'x',NULL,'NULL'
+4,4.5,400,'y',4.25,'z'
+---- TYPES
+BIGINT, DOUBLE, BIGINT, STRING, DOUBLE, STRING
+====
+---- QUERY
+SELECT count(*), sum(id), sum(f), count(c1), count(c3) FROM rc_tbl WHERE id >= 2;
+---- RESULTS
+3,9,10.5,2,1
+---- TYPES
+BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# A dropped column can be added again, it is a new column without data.
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, f DOUBLE, c1 BIGINT, c2 STRING,
+  c3 DOUBLE, c4 STRING, name STRING);
+SELECT id, name, c4 FROM rc_tbl ORDER BY id;
+---- RESULTS
+1,'NULL','NULL'
+2,'NULL','NULL'
+3,'NULL','NULL'
+4,'NULL','z'
+---- TYPES
+BIGINT, STRING, STRING
+====
+---- QUERY
+# The changes survive a metadata reload, and other statements work.
+INVALIDATE METADATA rc_tbl;
+COMPUTE STATS rc_tbl (id, c1, c2, c3, c4, name);
+SHOW TABLE STATS rc_tbl;
+---- RESULTS
+4,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SHOW COLUMN STATS rc_tbl;
+---- RESULTS
+'id','BIGINT',4,0,8,8.0,-1,-1
+'f','DOUBLE',-1,-1,8,8.0,-1,-1
+'c1','BIGINT',2,2,8,8.0,-1,-1
+'c2','STRING',2,2,1,1.0,-1,-1
+'c3','DOUBLE',1,3,8,8.0,-1,-1
+'c4','STRING',1,3,1,1.0,-1,-1
+'name','STRING',0,4,0,0.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# Partitioned table. The columns of the statement are the non-partition columns.
+CREATE TABLE rc_part (id INT, v SMALLINT, name STRING)
+PARTITIONED BY (dt STRING, hh INT) STORED AS PAIMON;
+INSERT INTO rc_part PARTITION (dt='d1', hh=1) VALUES (1, 10, 'a'), (2, 20, 'b');
+INSERT INTO rc_part PARTITION (dt='d2', hh=2) VALUES (3, 30, 'c');
+ALTER TABLE rc_part REPLACE COLUMNS (id BIGINT, name STRING, extra INT);
+SELECT id, name, extra, dt, hh FROM rc_part ORDER BY id;
+---- RESULTS
+1,'a',NULL,'d1',1
+2,'b',NULL,'d1',1
+3,'c',NULL,'d2',2
+---- TYPES
+BIGINT, STRING, INT, STRING, INT
+====
+---- QUERY
+DESCRIBE rc_part;
+---- RESULTS
+'id','bigint',''
+'name','string',''
+'extra','int',''
+'dt','string',''
+'hh','int',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+INSERT INTO rc_part PARTITION (dt='d1', hh=1) VALUES (4, 'd', 40);
+INSERT INTO rc_part PARTITION (dt, hh) VALUES (5, 'e', 50, 'd3', NULL);
+SELECT id, name, extra, dt, hh FROM rc_part ORDER BY id;
+---- RESULTS
+1,'a',NULL,'d1',1
+2,'b',NULL,'d1',1
+3,'c',NULL,'d2',2
+4,'d',40,'d1',1
+5,'e',50,'d3',NULL
+---- TYPES
+BIGINT, STRING, INT, STRING, INT
+====
+---- QUERY
+SELECT id FROM rc_part WHERE dt = 'd1' AND hh = 1 ORDER BY id;
+---- RESULTS
+1
+2
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+ALTER TABLE rc_part DROP PARTITION (dt = 'd2');
+ALTER TABLE rc_part REPLACE COLUMNS (id BIGINT, extra BIGINT);
+SELECT id, extra, dt, hh FROM rc_part ORDER BY id;
+---- RESULTS
+1,NULL,'d1',1
+2,NULL,'d1',1
+4,40,'d1',1
+5,50,'d3',NULL
+---- TYPES
+BIGINT, BIGINT, STRING, INT
+====
+---- QUERY
+# Primary-key table. The key columns are kept, the other columns can change.
+CREATE TABLE rc_pk (id INT, name STRING, amount DECIMAL(5,2), PRIMARY KEY (id))
+STORED AS PAIMON TBLPROPERTIES ('bucket'='2');
+INSERT INTO rc_pk VALUES (1, 'a', 1.10), (2, 'b', 2.20);
+DELETE FROM rc_pk WHERE id = 2;
+INSERT INTO rc_pk VALUES (3, 'c', 3.30);
+ALTER TABLE rc_pk REPLACE COLUMNS (id INT, amount DECIMAL(10,2), note STRING);
+SELECT * FROM rc_pk ORDER BY id;
+---- RESULTS
+1,1.10,'NULL'
+3,3.30,'NULL'
+---- TYPES
+INT, DECIMAL, STRING
+====
+---- QUERY
+INSERT INTO rc_pk VALUES (3, 30.30, 'n3'), (4, 4.40, 'n4');
+SELECT * FROM rc_pk ORDER BY id;
+---- RESULTS
+1,1.10,'NULL'
+3,30.30,'n3'
+4,4.40,'n4'
+---- TYPES
+INT, DECIMAL, STRING
+====
+---- QUERY
+DELETE FROM rc_pk WHERE id = 1;
+UPDATE rc_pk SET note = 'u4' WHERE id = 4;
+SELECT * FROM rc_pk ORDER BY id;
+---- RESULTS
+3,30.30,'n3'
+4,4.40,'u4'
+---- TYPES
+INT, DECIMAL, STRING
+====
+---- QUERY
+# The primary key is not changed by a statement that keeps it.
+SELECT primary_keys FROM $DATABASE.rc_pk.`schemas` ORDER BY schema_id DESC LIMIT 1;
+---- RESULTS
+'["id"]'
+---- TYPES
+STRING
+====
+---- QUERY
+# Negative tests: a primary key column can't be dropped or changed.
+ALTER TABLE rc_pk REPLACE COLUMNS (amount DECIMAL(10,2), note STRING);
+---- CATCH
+AnalysisException: Cannot drop primary key column: id
+====
+---- QUERY
+ALTER TABLE rc_pk REPLACE COLUMNS (id BIGINT, amount DECIMAL(10,2), note STRING);
+---- CATCH
+AnalysisException: Cannot rename or change the type of primary key column: id
+====
+---- QUERY
+# A partition column can't be part of the list.
+ALTER TABLE rc_part REPLACE COLUMNS (id BIGINT, extra BIGINT, dt STRING);
+---- CATCH
+AnalysisException: Column name conflicts with existing partition column: dt
+====
+---- QUERY
+ALTER TABLE rc_part REPLACE COLUMNS (id BIGINT, extra BIGINT, hh INT);
+---- CATCH
+AnalysisException: Column name conflicts with existing partition column: hh
+====
+---- QUERY
+# Only widening of the types is supported.
+ALTER TABLE rc_tbl REPLACE COLUMNS (id INT, f DOUBLE, c1 BIGINT, c2 STRING,
+  c3 DOUBLE, c4 STRING, name STRING);
+---- CATCH
+AnalysisException: Cannot change the type of column 'id' from BIGINT to INT in a Paimon table. Only widening of integer, FLOAT, DECIMAL, CHAR and VARCHAR types is supported.
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, f DOUBLE, c1 STRING, c2 STRING,
+  c3 DOUBLE, c4 STRING, name STRING);
+---- CATCH
+AnalysisException: Cannot change the type of column 'c1' from BIGINT to STRING in a Paimon table.
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, f FLOAT, c1 BIGINT, c2 STRING,
+  c3 DOUBLE, c4 STRING, name STRING);
+---- CATCH
+AnalysisException: Cannot change the type of column 'f' from DOUBLE to FLOAT in a Paimon table.
+====
+---- QUERY
+ALTER TABLE rc_pk REPLACE COLUMNS (id INT, amount DECIMAL(10,3), note STRING);
+---- CATCH
+AnalysisException: Cannot change the type of column 'amount' from DECIMAL(10,2) to DECIMAL(10,3) in a Paimon table.
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, f DOUBLE, c1 BIGINT, c2 STRING,
+  c3 DOUBLE, c4 STRING, name STRING, arr ARRAY<INT>);
+---- CATCH
+AnalysisException: Tables stored by Paimon do not support the column arr type: ARRAY<INT>
+====
+---- QUERY
+# Duplicate column names.
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, f DOUBLE, id BIGINT);
+---- CATCH
+AnalysisException: Duplicate column name: id
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, f DOUBLE, F DOUBLE);
+---- CATCH
+AnalysisException: Duplicate column name: f
+====
+---- QUERY
+# The existing columns must keep their order, and the new columns come last.
+ALTER TABLE rc_tbl REPLACE COLUMNS (f DOUBLE, id BIGINT, c1 BIGINT, c2 STRING,
+  c3 DOUBLE, c4 STRING, name STRING);
+---- CATCH
+AnalysisException: Cannot reorder columns of a Paimon table with REPLACE COLUMNS. The existing columns must keep their order and the new columns must be listed after them: id
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS (id BIGINT, new_col INT, f DOUBLE, c1 BIGINT,
+  c2 STRING, c3 DOUBLE, c4 STRING, name STRING);
+---- CATCH
+AnalysisException: Cannot reorder columns of a Paimon table with REPLACE COLUMNS. The existing columns must keep their order and the new columns must be listed after them: f
+====
+---- QUERY
+ALTER TABLE rc_tbl REPLACE COLUMNS ();
+---- CATCH
+ParseException: Syntax error
+====
+---- QUERY
+# The rejected statements did not change the tables.
+SELECT count(*) FROM $DATABASE.rc_tbl.`schemas`;
+---- RESULTS
+8
+---- TYPES
+BIGINT
+====
+---- QUERY
+DESCRIBE rc_tbl;
+---- RESULTS
+'id','bigint',''
+'f','double',''
+'c1','bigint',''
+'c2','string',''
+'c3','double',''
+'c4','string',''
+'name','string',''
+---- TYPES
+STRING, STRING, STRING
+====
+---- QUERY
+SELECT count(*) FROM rc_tbl;
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The bucket key columns can't be dropped. The error comes from Paimon.
+CREATE TABLE rc_bk (id INT, k INT, v STRING) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='k');
+INSERT INTO rc_bk VALUES (1, 1, 'a');
+ALTER TABLE rc_bk REPLACE COLUMNS (id INT, v STRING);
+---- CATCH
+Failed to ALTER Paimon table rc_bk
+====
+---- QUERY
+SELECT * FROM rc_bk;
+---- RESULTS
+1,1,'a'
+---- TYPES
+INT, INT, STRING
+====
+---- QUERY
+# REPLACE COLUMNS does not work on Paimon system tables.
+ALTER TABLE $DATABASE.rc_tbl.options REPLACE COLUMNS (key STRING);
+---- CATCH
+ParseException: Syntax error
+====
