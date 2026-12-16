@@ -2312,10 +2312,10 @@ public class AnalyzeDDLTest extends FrontendTestBase {
       AnalysisError(
           "compute stats functional.alltypes_datasource tablesample system (3)",
           "TABLESAMPLE is only supported on file-based tables.");
-      // Cannot COMPUTE STATS for PAIMON tables.
-      AnalysisError("compute stats functional_parquet.paimon_partitioned",
-          "COMPUTE STATS not supported for PAIMON table: " +
-              "functional_parquet.paimon_partitioned");
+      // TABLESAMPLE is not supported for PAIMON tables.
+      AnalysisError("compute stats functional_parquet.paimon_partitioned " +
+          "tablesample system (10)",
+          "TABLESAMPLE is only supported on file-based tables.");
       // Test different COMPUTE_STATS_MIN_SAMPLE_BYTES.
       TQueryOptions queryOpts = new TQueryOptions();
 
@@ -2441,10 +2441,30 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "compute incremental stats functional.alltypes partition(year=2009, month<12)");
 
     BackendConfig.INSTANCE.getBackendCfg().setInc_stats_size_limit_bytes(bytes);
-    // Cannot COMPUTE INCREMENTAL STATS for PAIMON tables.
-    AnalysisError("compute incremental stats functional_parquet.paimon_partitioned",
-        "COMPUTE STATS not supported for PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+    // COMPUTE INCREMENTAL STATS ... PARTITION is not supported for PAIMON tables.
+    AnalysisError("compute incremental stats functional_parquet.paimon_partitioned " +
+            "partition(userid=10)",
+        "COMPUTE INCREMENTAL STATS ... PARTITION not supported for " +
+            "non-filesystem-based table functional_parquet.paimon_partitioned");
+  }
+
+  @Test
+  public void TestComputeStatsPaimon() throws AnalysisException {
+    // COMPUTE STATS is supported for PAIMON tables. The partition columns are
+    // regular data columns of a Paimon table, so stats are computed for them as well.
+    ComputeStatsStmt stmt =
+        checkComputeStatsStmt("compute stats functional_parquet.paimon_partitioned");
+    Assert.assertTrue(stmt.getColStatsQuery().contains("NDV(userid) AS userid"));
+    Assert.assertTrue(stmt.getColStatsQuery().contains("NDV(movieid) AS movieid"));
+    Assert.assertFalse(stmt.isIncremental());
+    checkComputeStatsStmt("compute stats functional_parquet.paimon_non_partitioned");
+    checkComputeStatsStmt(
+        "compute stats functional_parquet.paimon_partitioned (userid, movieid)",
+        Lists.newArrayList("userid", "movieid"));
+    // INCREMENTAL falls back to a regular COMPUTE STATS, as for other non-HDFS tables.
+    stmt = checkComputeStatsStmt(
+        "compute incremental stats functional_parquet.paimon_partitioned");
+    Assert.assertFalse(stmt.isIncremental());
   }
 
 
@@ -2466,8 +2486,8 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     // Cannot DROP INCREMENTAL STATS for PAIMON tables.
     AnalysisError("drop incremental stats functional_parquet.paimon_partitioned" +
             " partition(userid=10)",
-        "DROP STATS not allowed on a PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+        "DROP INCREMENTAL STATS ... PARTITION not supported for " +
+            "non-filesystem-based table functional_parquet.paimon_partitioned");
   }
 
 
@@ -2486,10 +2506,9 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "Syntax error");
     AnalysisError("drop stats functional.alltypes partition(year, month)",
         "Syntax error");
-    // Cannot DROP  STATS for PAIMON tables.
-    AnalysisError("drop stats functional_parquet.paimon_partitioned",
-        "DROP STATS not allowed on a PAIMON table: " +
-            "functional_parquet.paimon_partitioned");
+    // DROP STATS is supported for PAIMON tables.
+    AnalyzesOk("drop stats functional_parquet.paimon_partitioned");
+    AnalyzesOk("drop stats functional_parquet.paimon_non_partitioned");
   }
 
   @Test

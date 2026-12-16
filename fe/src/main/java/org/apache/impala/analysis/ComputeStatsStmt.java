@@ -242,9 +242,12 @@ public class ComputeStatsStmt extends StatementBase implements SingleTableStmt {
     List<String> columnStatsSelectList = new ArrayList<>();
     // For Hdfs tables, exclude partition columns from stats gathering because Hive
     // cannot store them as part of the non-partition column stats. For HBase tables,
-    // include the single clustering column (the row key).
-    int startColIdx = (table_ instanceof FeHBaseTable) ? 0 :
-        table_.getNumClusteringCols();
+    // include the single clustering column (the row key). For Paimon tables, the
+    // partition columns are regular data columns stored in the data files, and the
+    // Paimon statistics file can hold stats for them, so include them as well.
+    boolean includePartCols =
+        table_ instanceof FeHBaseTable || table_ instanceof FePaimonTable;
+    int startColIdx = includePartCols ? 0 : table_.getNumClusteringCols();
 
     // Verify that the table is Parquet.
     boolean computeMinMax = analyzer.getQueryCtx()
@@ -406,10 +409,6 @@ public class ComputeStatsStmt extends StatementBase implements SingleTableStmt {
     if (tableRef instanceof SystemTableRef) {
       throw new AnalysisException(String.format(
           "COMPUTE STATS not supported for system table: %s", tableName_));
-    }
-    if (tableRef.getTable() instanceof FePaimonTable) {
-      throw new AnalysisException(String.format(
-          "COMPUTE STATS not supported for PAIMON table: %s", tableName_));
     }
     table_ = analyzer.getTable(tableName_, Privilege.ALTER, Privilege.SELECT);
 

@@ -489,6 +489,13 @@ Returned 2 row(s) in 0.01s</codeblock>
       partition level row counts are not available.
     </p>
 
+    <p>
+      For Paimon tables, <codeph>COMPUTE STATS</codeph> stores the statistics in
+      a Paimon statistics file instead of the metastore. You cannot use
+      <codeph>TABLESAMPLE</codeph> or <codeph>COMPUTE INCREMENTAL STATS ...
+      PARTITION</codeph>. See <xref href="impala_paimon.xml#impala_paimon"/>.
+    </p>
+
     <p conref="../shared/impala_common.xml#common/related_info"/>
 
     <p>

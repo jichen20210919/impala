@@ -46,6 +46,10 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
   def test_paimon_show_stats(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-show-stats', vector, unique_database)
 
+  def test_paimon_compute_stats(self, vector, unique_database):
+    """COMPUTE STATS and DROP STATS write and remove the Paimon statistics file."""
+    self.run_test_case('QueryTest/paimon-compute-stats', vector, unique_database)
+
   def test_paimon_show_file_stats(self):
     tables = ["paimon_non_partitioned", "paimon_partitioned"]
     for table in tables:

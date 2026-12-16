@@ -1,0 +1,203 @@
+====
+---- QUERY
+# Unpartitioned table. Statistics are written to a Paimon statistics file.
+CREATE TABLE stats_tbl (id INT, name STRING, score BIGINT) STORED AS PAIMON;
+INSERT INTO stats_tbl VALUES
+  (1, 'a', 10), (2, 'bb', NULL), (3, 'ccc', 30), (4, NULL, 40), (5, 'a', 50);
+---- RUNTIME_PROFILE
+NumModifiedRows: 5
+====
+---- QUERY
+SHOW TABLE STATS stats_tbl;
+---- LABELS
+Number Of Rows,Number Of Bytes
+---- RESULTS
+-1,-1
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+COMPUTE STATS stats_tbl;
+---- RESULTS
+'Updated 1 partition(s) and 3 column(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+SHOW TABLE STATS stats_tbl;
+---- LABELS
+Number Of Rows,Number Of Bytes
+---- RESULTS
+5,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SHOW COLUMN STATS stats_tbl;
+---- LABELS
+Column,Type,#Distinct Values,#Nulls,Max Size,Avg Size,#Trues,#Falses
+---- RESULTS
+'id','INT',5,0,4,4.0,-1,-1
+'name','STRING',3,1,3,2.0,-1,-1
+'score','BIGINT',4,1,8,8.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# The statistics survive a metadata reload.
+INVALIDATE METADATA stats_tbl;
+SHOW TABLE STATS stats_tbl;
+---- RESULTS
+5,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+# COMPUTE STATS can be repeated after the table has changed.
+INSERT INTO stats_tbl VALUES (6, 'dddd', 60), (7, 'a', 70), (8, NULL, NULL);
+COMPUTE STATS stats_tbl;
+---- RESULTS
+'Updated 1 partition(s) and 3 column(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+SHOW TABLE STATS stats_tbl;
+---- RESULTS
+8,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SHOW COLUMN STATS stats_tbl;
+---- RESULTS
+'id','INT',8,0,4,4.0,-1,-1
+'name','STRING',4,2,4,2.0,-1,-1
+'score','BIGINT',6,2,8,8.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# Stats of a subset of the columns.
+COMPUTE STATS stats_tbl (id);
+---- RESULTS
+'Updated 1 partition(s) and 1 column(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+SHOW COLUMN STATS stats_tbl;
+---- RESULTS
+'id','INT',8,0,4,4.0,-1,-1
+'name','STRING',-1,-1,-1,-1.0,-1,-1
+'score','BIGINT',-1,-1,8,8.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+DROP STATS stats_tbl;
+---- RESULTS
+'Stats have been dropped.'
+---- TYPES
+STRING
+====
+---- QUERY
+SHOW TABLE STATS stats_tbl;
+---- RESULTS
+-1,-1
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SHOW COLUMN STATS stats_tbl;
+---- RESULTS
+'id','INT',-1,-1,4,4.0,-1,-1
+'name','STRING',-1,-1,-1,-1.0,-1,-1
+'score','BIGINT',-1,-1,8,8.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+# DROP STATS on a table without stats.
+DROP STATS stats_tbl;
+SELECT count(*) FROM stats_tbl;
+---- RESULTS
+8
+---- TYPES
+BIGINT
+====
+---- QUERY
+# Partitioned table. The partition columns get column stats as well.
+CREATE TABLE stats_part_tbl (id INT, name STRING)
+PARTITIONED BY (dt STRING, hh INT)
+STORED AS PAIMON;
+INSERT INTO stats_part_tbl PARTITION (dt, hh) VALUES
+  (1, 'a', 'd1', 1), (2, 'b', 'd1', 2), (3, 'c', 'd2', 1), (4, 'd', 'd2', 2),
+  (5, 'e', 'd3', 1), (6, 'f', NULL, NULL);
+COMPUTE STATS stats_part_tbl;
+---- RESULTS
+'Updated 1 partition(s) and 4 column(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+SHOW TABLE STATS stats_part_tbl;
+---- RESULTS
+6,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SHOW COLUMN STATS stats_part_tbl;
+---- RESULTS
+'id','INT',6,0,4,4.0,-1,-1
+'name','STRING',6,0,1,1.0,-1,-1
+'dt','STRING',3,1,2,2.0,-1,-1
+'hh','INT',2,1,4,4.0,-1,-1
+---- TYPES
+STRING, STRING, BIGINT, BIGINT, BIGINT, DOUBLE, BIGINT, BIGINT
+====
+---- QUERY
+DROP STATS stats_part_tbl;
+SHOW TABLE STATS stats_part_tbl;
+---- RESULTS
+-1,-1
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+# An empty table has no snapshot, so there is nothing to write.
+CREATE TABLE stats_empty_tbl (id INT, name STRING) STORED AS PAIMON;
+COMPUTE STATS stats_empty_tbl;
+---- RESULTS
+'The table has no data, no statistics have been written.'
+---- TYPES
+STRING
+====
+---- QUERY
+SELECT count(*) FROM stats_empty_tbl;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# A Paimon table with a primary key counts the merged rows.
+CREATE TABLE stats_pk_tbl (id INT, name STRING, PRIMARY KEY(id))
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+INSERT INTO stats_pk_tbl VALUES (1, 'a'), (2, 'b'), (3, 'c');
+INSERT INTO stats_pk_tbl VALUES (2, 'bb'), (3, 'cc'), (4, 'd');
+COMPUTE STATS stats_pk_tbl;
+---- RESULTS
+'Updated 1 partition(s) and 2 column(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+SHOW TABLE STATS stats_pk_tbl;
+---- RESULTS
+4,regex:[1-9]\d*
+---- TYPES
+BIGINT, BIGINT
+====

@@ -538,12 +538,36 @@ FROM paimon_fulltext_search(db.txt_t, 'hello world', 10,
       </p>
       <p>
         <codeph>SHOW TABLE STATS</codeph>, <codeph>SHOW COLUMN STATS</codeph>,
-        and <codeph>SHOW PARTITIONS</codeph> display statistics already stored
-        with the Paimon table. Impala does not compute new statistics.
-        <codeph>COMPUTE STATS</codeph> and <codeph>DROP STATS</codeph> are
-        rejected. <codeph>SHOW PARTITIONS</codeph> requires a partitioned table.
-        Column statistics for <codeph>DECIMAL</codeph>, <codeph>DATE</codeph>,
-        and <codeph>TIMESTAMP</codeph> columns are not imported.
+        and <codeph>SHOW PARTITIONS</codeph> display statistics stored with the
+        Paimon table. <codeph>SHOW PARTITIONS</codeph> requires a partitioned
+        table. Column statistics for <codeph>DECIMAL</codeph>,
+        <codeph>DATE</codeph>, and <codeph>TIMESTAMP</codeph> columns are not
+        imported.
+      </p>
+      <p>
+        <codeph>COMPUTE STATS</codeph> computes the row count and the number of
+        distinct values, the number of nulls, and the average and maximum length
+        of the columns, including the partition columns. Impala stores the
+        result in a Paimon statistics file by committing a new Paimon snapshot,
+        in the same way as <codeph>ANALYZE TABLE ... COMPUTE STATISTICS</codeph>
+        in Spark, so other engines can read it. Nothing is written to HMS.
+        Impala does not compute minimum and maximum values. Each statement
+        replaces the previous statistics, so
+        <codeph>COMPUTE STATS <varname>tbl</varname>(<varname>col</varname>)</codeph>
+        leaves the other columns without statistics. The statistics are not
+        updated by later changes to the table, so run
+        <codeph>COMPUTE STATS</codeph> again after loading or modifying a large
+        amount of data. A table with no data has no snapshot, and
+        <codeph>COMPUTE STATS</codeph> does not write statistics for it.
+        <codeph>COMPUTE STATS ... TABLESAMPLE</codeph> and
+        <codeph>COMPUTE INCREMENTAL STATS ... PARTITION</codeph> are rejected,
+        and <codeph>COMPUTE INCREMENTAL STATS</codeph> without a partition is
+        run as a regular <codeph>COMPUTE STATS</codeph>.
+      </p>
+      <p>
+        <codeph>DROP STATS</codeph> removes the statistics from HMS, if any, and
+        commits an empty Paimon statistics file. <codeph>DROP INCREMENTAL
+        STATS ... PARTITION</codeph> is rejected.
       </p>
       <p>
         <codeph>SHOW METADATA TABLES</codeph> lists Paimon system tables such as
@@ -978,7 +1002,6 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           <codeph>CREATE TABLE LIKE</codeph></li>
         <li><codeph>ALTER TABLE</codeph>, including
           <codeph>ALTER TABLE RENAME</codeph></li>
-        <li><codeph>COMPUTE STATS</codeph> and <codeph>DROP STATS</codeph></li>
       </ul>
       <p>
         Impala also does not provide HDFS caching or a JDBC catalog for Paimon

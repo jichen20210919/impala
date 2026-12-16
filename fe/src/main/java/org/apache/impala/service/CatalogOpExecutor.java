@@ -1606,6 +1606,7 @@ public class CatalogOpExecutor {
         || type == TAlterTableType.SET_TBL_PROPERTIES
         || type == TAlterTableType.UNSET_TBL_PROPERTIES
         || type == TAlterTableType.DROP_PARTITION
+        || type == TAlterTableType.UPDATE_STATS
         || type == TAlterTableType.EXECUTE;
   }
 
@@ -1627,6 +1628,11 @@ public class CatalogOpExecutor {
     }
     if (params.getAlter_type() == TAlterTableType.DROP_PARTITION) {
       alterPaimonTableDropPartition(params, response, tbl, wantMinimalResult,
+          debugAction, catalogTimeline, modification);
+      return;
+    }
+    if (params.getAlter_type() == TAlterTableType.UPDATE_STATS) {
+      alterPaimonTableUpdateStats(params, response, tbl, wantMinimalResult,
           debugAction, catalogTimeline, modification);
       return;
     }
@@ -1701,6 +1707,31 @@ public class CatalogOpExecutor {
     catalogTimeline.markEvent("Executed Paimon ALTER TABLE EXECUTE");
     loadTableMetadata(tbl, modification.newVersionNumber(), true, false,
         "ALTER Paimon TABLE EXECUTE", debugAction, catalogTimeline);
+    addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
+    addSummary(response, summary);
+  }
+
+  /**
+   * Executes the update stats step of COMPUTE STATS for a Paimon table. The stats are
+   * stored in a Paimon statistics file, as Spark's ANALYZE TABLE does, and nothing is
+   * written to HMS. Committing the statistics creates a new Paimon snapshot, so the
+   * table metadata is reloaded afterwards.
+   */
+  private void alterPaimonTableUpdateStats(TAlterTableParams params,
+      TDdlExecResponse response, PaimonTable tbl, boolean wantMinimalResult,
+      @Nullable String debugAction, EventSequence catalogTimeline,
+      InProgressTableModification modification) throws ImpalaException {
+    Preconditions.checkState(params.isSetUpdate_stats_params());
+    TAlterTableUpdateStatsParams statsParams = params.getUpdate_stats_params();
+    if (!statsParams.isSetTable_stats()) {
+      throw new UnsupportedOperationException(
+          "Updating only column stats is not supported for Paimon tables.");
+    }
+    String summary = PaimonCatalogOpExecutor.updateStatistics(
+        (FileStoreTable) tbl.getPaimonApiTable(), statsParams, debugAction,
+        catalogTimeline);
+    loadTableMetadata(tbl, modification.newVersionNumber(), true, false,
+        "ALTER Paimon TABLE UPDATE_STATS", debugAction, catalogTimeline);
     addTableToCatalogUpdate(tbl, wantMinimalResult, response.result);
     addSummary(response, summary);
   }
@@ -2989,6 +3020,17 @@ public class CatalogOpExecutor {
           catalogTimeline.markEvent("Committed Iceberg transaction");
         } else {
           dropTableStats(table, catalogTimeline);
+        }
+        if (table instanceof PaimonTable) {
+          // Also remove the statistics file written by COMPUTE STATS, otherwise it
+          // would still be applied when the table is loaded.
+          PaimonTable paimonTbl = (PaimonTable) table;
+          PaimonCatalogOpExecutor.dropStatistics(
+              (FileStoreTable) paimonTbl.getPaimonApiTable(), debugAction,
+              catalogTimeline);
+          // The HMS stats were modified, so do not skip reloading the stats even if the
+          // Paimon snapshot and schema did not change.
+          paimonTbl.forceFullReloadOnNextLoad();
         }
       } else {
         HdfsTable hdfsTbl = (HdfsTable) table;

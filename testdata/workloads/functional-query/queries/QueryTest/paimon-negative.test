@@ -98,19 +98,14 @@ ALTER TABLE paimon_test CHANGE COLUMN level level INT
 AnalysisException: Cannot change the type of column 'level' from STRING to INT in a Paimon table. Only widening of integer, FLOAT, DECIMAL, CHAR and VARCHAR types is supported.
 ====
 ---- QUERY
-COMPUTE STATS paimon_test;
+COMPUTE STATS paimon_test TABLESAMPLE SYSTEM (10);
 ---- CATCH
-AnalysisException: COMPUTE STATS not supported for PAIMON table: paimon_test
+AnalysisException: TABLESAMPLE is only supported on file-based tables.
 ====
 ---- QUERY
-COMPUTE INCREMENTAL STATS paimon_test(userid) ;
+COMPUTE INCREMENTAL STATS paimon_test PARTITION (userid=1);
 ---- CATCH
-AnalysisException: COMPUTE STATS not supported for PAIMON table: paimon_test
-====
----- QUERY
-COMPUTE INCREMENTAL STATS paimon_test(userid) ;
----- CATCH
-AnalysisException: COMPUTE STATS not supported for PAIMON table: paimon_test
+AnalysisException: COMPUTE INCREMENTAL STATS ... PARTITION not supported for non-filesystem-based table
 ====
 ---- QUERY
 DELETE FROM functional_parquet.paimon_non_partitioned WHERE userid = 101;

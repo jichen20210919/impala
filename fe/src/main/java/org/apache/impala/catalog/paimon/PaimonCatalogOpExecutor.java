@@ -32,6 +32,8 @@ import org.apache.impala.thrift.TAlterTableExecuteExpireSnapshotsParams;
 import org.apache.impala.thrift.TAlterTableExecuteRemoveOrphanFilesParams;
 import org.apache.impala.thrift.TAlterTableExecuteRollbackParams;
 import org.apache.impala.thrift.TAlterTableParams;
+import org.apache.impala.thrift.TAlterTableUpdateStatsParams;
+import org.apache.impala.thrift.TColumnStats;
 import org.apache.impala.thrift.TRollbackType;
 import org.apache.impala.thrift.TColumn;
 import org.apache.impala.thrift.TCreateTableLikeParams;
@@ -48,6 +50,9 @@ import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.fs.FileIO;
 import org.apache.paimon.fs.Path;
+import org.apache.paimon.manifest.PartitionEntry;
+import org.apache.paimon.stats.ColStats;
+import org.apache.paimon.stats.Statistics;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.FileSystemSchemaManager;
 import org.apache.paimon.schema.SchemaChange;
@@ -66,6 +71,7 @@ import org.apache.paimon.table.sink.CommitMessageSerializer;
 import org.apache.paimon.table.sink.TableCommitImpl;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataType;
+import org.apache.paimon.types.DataTypeFamily;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.utils.StringUtils;
 import org.slf4j.Logger;
@@ -557,6 +563,118 @@ public class PaimonCatalogOpExecutor {
           partitions == null ? "truncate" : "drop partitions of", table.name(),
           e.getMessage()), e);
     }
+  }
+
+  /**
+   * Persists the results of COMPUTE STATS as a Paimon statistics file by committing a
+   * new snapshot of kind ANALYZE, in the same way as Spark's ANALYZE TABLE does. The
+   * row count comes from the table stats and the per-column stats from the column stats
+   * of 'params'. Impala does not collect min/max values, so they stay unset. Does
+   * nothing if the table has no snapshot yet. Returns a summary message.
+   */
+  public static String updateStatistics(FileStoreTable table,
+      TAlterTableUpdateStatsParams params, @Nullable String debugAction,
+      EventSequence catalogTimeline) throws ImpalaRuntimeException {
+    Preconditions.checkState(params.isSetTable_stats());
+    Optional<Snapshot> latest = table.latestSnapshot();
+    if (!latest.isPresent()) {
+      return "The table has no data, no statistics have been written.";
+    }
+    Snapshot snapshot = latest.get();
+    long numRows = params.getTable_stats().getNum_rows();
+    Map<String, ColStats<?>> colStatsMap = new HashMap<>();
+    if (params.isSetColumn_stats()) {
+      for (DataField field : table.schema().fields()) {
+        TColumnStats colStats = null;
+        for (Map.Entry<String, TColumnStats> e : params.getColumn_stats().entrySet()) {
+          if (e.getKey().equalsIgnoreCase(field.name())) {
+            colStats = e.getValue();
+            break;
+          }
+        }
+        if (colStats == null) continue;
+        colStatsMap.put(field.name(), toPaimonColStats(field, colStats, numRows));
+      }
+    }
+    Long mergedRecordSize = null;
+    try {
+      long totalSize = 0;
+      for (PartitionEntry entry :
+          table.newReadBuilder().newScan().listPartitionEntries()) {
+        totalSize += entry.fileSizeInBytes();
+      }
+      long totalRecordCount = snapshot.totalRecordCount();
+      if (totalRecordCount > 0 && numRows >= 0 && numRows < totalRecordCount) {
+        totalSize = (long) ((double) totalSize * numRows / totalRecordCount);
+      }
+      mergedRecordSize = totalSize;
+    } catch (Exception e) {
+      LOG.warn("Failed to compute the merged record size of Paimon table {}",
+          table.name(), e);
+    }
+    Statistics stats = new Statistics(snapshot.id(), table.schema().id(),
+        numRows >= 0 ? numRows : null, mergedRecordSize, colStatsMap);
+    commitStatistics(table, stats, debugAction);
+    catalogTimeline.markEvent("Committed Paimon statistics");
+    return "Updated 1 partition(s) and " + colStatsMap.size() + " column(s).";
+  }
+
+  /**
+   * Removes the statistics of 'table' by committing an empty Paimon statistics file, if
+   * the table has statistics. Returns true if a new snapshot was committed.
+   */
+  public static boolean dropStatistics(FileStoreTable table,
+      @Nullable String debugAction, EventSequence catalogTimeline)
+      throws ImpalaRuntimeException {
+    if (!table.statistics().isPresent()) return false;
+    Optional<Snapshot> latest = table.latestSnapshot();
+    if (!latest.isPresent()) return false;
+    Statistics stats = new Statistics(latest.get().id(), table.schema().id(), null,
+        null, new HashMap<String, ColStats<?>>());
+    commitStatistics(table, stats, debugAction);
+    catalogTimeline.markEvent("Dropped Paimon statistics");
+    return true;
+  }
+
+  private static void commitStatistics(FileStoreTable table, Statistics stats,
+      @Nullable String debugAction) throws ImpalaRuntimeException {
+    try (BatchTableCommit commit = table.newBatchWriteBuilder().newCommit()) {
+      if (debugAction != null) {
+        DebugUtils.executeDebugAction(debugAction, DebugUtils.PAIMON_COMMIT);
+      }
+      commit.updateStatistics(stats);
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(String.format(
+          "Failed to update statistics of Paimon table %s: %s", table.name(),
+          e.getMessage()), e);
+    }
+  }
+
+  /**
+   * Converts the Impala column stats of 'field' to Paimon column stats. Values that
+   * Impala did not compute are left unset.
+   */
+  private static ColStats<?> toPaimonColStats(DataField field, TColumnStats stats,
+      long numRows) {
+    Long ndv = stats.getNum_distinct_values() >= 0 ?
+        Long.valueOf(stats.getNum_distinct_values()) : null;
+    if (ndv != null && numRows >= 0) ndv = Math.min(ndv, numRows);
+    Long numNulls = stats.getNum_nulls() >= 0 ?
+        Long.valueOf(stats.getNum_nulls()) : null;
+    Long avgLen = stats.getAvg_size() >= 0 ?
+        Long.valueOf(Math.round(stats.getAvg_size())) : null;
+    Long maxLen = stats.getMax_size() >= 0 ?
+        Long.valueOf(stats.getMax_size()) : null;
+    Set<DataTypeFamily> families = field.type().getTypeRoot().getFamilies();
+    if (!families.contains(DataTypeFamily.CHARACTER_STRING)
+        && !families.contains(DataTypeFamily.BINARY_STRING)) {
+      // Impala only computes the max length of variable-length columns. For the other
+      // columns the length is the fixed slot size, which is also in the average.
+      maxLen = avgLen;
+    }
+    return ColStats.newColStats(
+        field.id(), ndv, (Comparable<Object>) null, (Comparable<Object>) null, numNulls,
+        avgLen, maxLen);
   }
 
   /**

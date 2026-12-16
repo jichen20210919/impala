@@ -618,6 +618,9 @@ public class PaimonUtil {
       if (colStats.maxLen().isPresent()) {
         stringColumnStatsData.setMaxColLen(colStats.maxLen().getAsLong());
       }
+      if (colStats.distinctCount().isPresent()) {
+        stringColumnStatsData.setNumDVs(colStats.distinctCount().getAsLong());
+      }
       columnStatisticsData.setStringStats(stringColumnStatsData);
       return Optional.of(columnStatisticsData);
 

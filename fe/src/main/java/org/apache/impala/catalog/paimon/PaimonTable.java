@@ -386,6 +386,15 @@ public class PaimonTable extends Table implements FePaimonTable {
         && loadedSchemaId_ == catalogSchemaId_;
   }
 
+  /**
+   * Makes the next load() reload schema, stats and file metadata even if the Paimon
+   * snapshot and schema ids did not change, e.g. after the HMS stats were modified.
+   */
+  public void forceFullReloadOnNextLoad() {
+    loadedSnapshotId_ = -1;
+    loadedSchemaId_ = -1;
+  }
+
   private void updateLoadedState() {
     loadedSnapshotId_ = catalogSnapshotId_;
     loadedSchemaId_ = catalogSchemaId_;
