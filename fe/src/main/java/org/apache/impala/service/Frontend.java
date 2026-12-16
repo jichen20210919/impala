@@ -1075,10 +1075,13 @@ public class Frontend {
         String.format("load table data %s.%s", tableName.db_name, tableName.table_name));
     while (true) {
       try {
-        if (!request.iceberg_tbl)
-          return doLoadTableData(request);
-        else
+        if (request.isSetPaimon_tbl() && request.paimon_tbl) {
+          return doLoadPaimonTableData(request);
+        } else if (request.iceberg_tbl) {
           return doLoadIcebergTableData(request);
+        } else {
+          return doLoadTableData(request);
+        }
       } catch(InconsistentMetadataFetchException e) {
         retries.handleRetryOrThrow(e);
       }
@@ -1167,18 +1170,44 @@ public class Frontend {
 
   private TLoadDataResp doLoadIcebergTableData(TLoadDataReq request)
       throws ImpalaException, IOException {
-    TLoadDataResp response = new TLoadDataResp();
     TableName tableName = TableName.fromThrift(request.getTable_name());
-    FeCatalog catalog = getCatalog();
-    String destPathString = catalog.getTable(tableName.getDb(), tableName.getTbl())
+    String destPathString = getCatalog().getTable(tableName.getDb(), tableName.getTbl())
         .getMetaStoreTable().getSd().getLocation();
-    Path destPath = new Path(destPathString);
+    return stageFilesForLoadQueries(request, new Path(destPathString));
+  }
+
+  /**
+   * Stages the source files of a LOAD DATA into a Paimon table. The files are not
+   * moved into the table: the Paimon writer rewrites them by an INSERT from a temporary
+   * table over the staged files. The staging directory is created next to the source
+   * data, i.e. inside the source directory or in the parent directory of the source
+   * file, so that the files never appear in the table directory that Paimon manages and
+   * the move is a rename in the same filesystem (analysis checked the permissions).
+   */
+  private TLoadDataResp doLoadPaimonTableData(TLoadDataReq request)
+      throws ImpalaException, IOException {
+    Path sourcePath = new Path(request.source_path);
+    FileSystem sourceFs = sourcePath.getFileSystem(FileSystemUtil.getConfiguration());
+    Path stagingBase = sourceFs.isDirectory(sourcePath) ? sourcePath :
+        sourcePath.getParent();
+    return stageFilesForLoadQueries(request, stagingBase);
+  }
+
+  /**
+   * Moves the source files of a LOAD DATA, for tables that are loaded by child queries,
+   * into a new temporary subdirectory of 'stagingBase'. Returns a response that has the
+   * moved files, the CREATE TABLE query for the temporary table over them and the
+   * location to delete once the load is done.
+   */
+  private TLoadDataResp stageFilesForLoadQueries(TLoadDataReq request,
+      Path stagingBase) throws ImpalaException, IOException {
+    TLoadDataResp response = new TLoadDataResp();
     Path sourcePath = new Path(request.source_path);
     FileSystem sourceFs = sourcePath.getFileSystem(FileSystemUtil.getConfiguration());
 
-    // Create a temporary directory within the final destination directory to stage the
+    // Create a temporary directory within the staging base directory to stage the
     // file move.
-    Path tmpDestPath = FileSystemUtil.makeTmpSubdirectory(destPath);
+    Path tmpDestPath = FileSystemUtil.makeTmpSubdirectory(stagingBase);
 
     int numFilesLoaded = 0;
     List<Path> filesLoaded = new ArrayList<>();

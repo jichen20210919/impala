@@ -86,6 +86,77 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
   def test_paimon_delete(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-delete', vector, unique_database)
 
+  def _stage_load_source(self, db, name, columns, rows, file_format='PARQUET',
+      num_files=1):
+    """Creates the directory /tmp/<db>/<name>/ with 'num_files' data files of the given
+    format that hold 'rows' (a list of SQL VALUES tuples, split over the files). The
+    files are produced through a helper table in 'db' and copied to HDFS. Impala cannot
+    write ORC, so those files are inserted through Hive."""
+    src_tbl = "{0}.src_{1}".format(db, name)
+    self.execute_query("create table {0} ({1}) stored as {2}".format(
+        src_tbl, columns, file_format))
+    chunk = (len(rows) + num_files - 1) // num_files
+    for i in range(0, len(rows), chunk):
+      stmt = "insert into {0} values {1}".format(
+          src_tbl, ", ".join(rows[i:i + chunk]))
+      if file_format.upper() == 'ORC':
+        self.run_stmt_in_hive(stmt)
+      else:
+        self.execute_query(stmt)
+    if file_format.upper() == 'ORC':
+      self.execute_query("invalidate metadata " + src_tbl)
+    dst_dir = "/tmp/{0}/{1}/".format(db, name)
+    self.filesystem_client.make_dir(dst_dir, permission=777)
+    files = self.execute_query("show files in " + src_tbl).data
+    for i, line in enumerate(files):
+      ext = file_format.lower()
+      self.filesystem_client.copy(line.split("\t")[0],
+          "{0}file{1}.{2}".format(dst_dir, i, ext), overwrite=True)
+    return dst_dir
+
+  def test_paimon_load(self, vector, unique_database):
+    """Tests LOAD DATA INPATH for Paimon tables. The source files of each case are
+    created here, the cases are in QueryTest/paimon-load."""
+    db = unique_database
+    # The database name is stable across runs, so a failed run can leave files behind.
+    self.filesystem_client.delete_file_dir("/tmp/{0}".format(db), True)
+    id_name = "id int, name string"
+    self._stage_load_source(db, "single_pq", id_name, ["(10, 'x')"])
+    self._stage_load_source(db, "dir_pq", id_name,
+        ["(1, 'a')", "(2, 'b')", "(3, 'c')"], num_files=2)
+    self._stage_load_source(db, "dir_orc", id_name, ["(20, 'o')"], "ORC")
+    self._stage_load_source(db, "overwrite_pq", id_name, ["(30, 'w')"])
+    self._stage_load_source(db, "pk1", id_name, ["(1, 'a')", "(2, 'b')"])
+    self._stage_load_source(db, "pk2", id_name, ["(2, 'bb')", "(3, 'c')"])
+    self._stage_load_source(db, "bad_schema", "a string, b string, c string",
+        ["('1', '2', '3')"])
+    self._stage_load_source(db, "neg_dir", id_name, ["(0, 'neg')"])
+    self._stage_load_source(db, "static1", id_name, ["(1, 'a')", "(2, 'b')"])
+    self._stage_load_source(db, "static2", id_name, ["(3, 'c')"])
+    self._stage_load_source(db, "static3", id_name, ["(4, 'd')"])
+    self._stage_load_source(db, "dyn1", "name string, hh int, id int, dt string",
+        ["('a', 1, 1, '2024-01-01')", "('b', 2, 2, '2024-01-02')"])
+    self._stage_load_source(db, "dyn_orc", "dt string, id int, hh int, name string",
+        ["('2024-01-03', 3, 3, 'c')"], "ORC")
+    self._stage_load_source(db, "dyn_overwrite", "id int, name string, dt string, hh int",
+        ["(10, 'aa', '2024-01-01', 1)"])
+    self._stage_load_source(db, "dyn_missing", "id int, name string, dt string",
+        ["(1, 'a', '2024-01-01')"])
+    self._stage_load_source(db, "dyn_extra", "id int, name string, dt string, hh int, "
+        "extra int", ["(1, 'a', '2024-01-01', 1, 0)"])
+    self._stage_load_source(db, "cross_pk", id_name, ["(1, 'a')"])
+    # A directory that has a hidden file next to a data file, and a non-data file.
+    hidden_dir = self._stage_load_source(db, "hidden", id_name, ["(40, 'h')"])
+    self.filesystem_client.create_file(hidden_dir + "_hidden.1", "Test data 123")
+    self.filesystem_client.create_file(hidden_dir + ".hidden_2", "Test data 123")
+    bad_dir = "/tmp/{0}/bad_magic/".format(db)
+    self.filesystem_client.make_dir(bad_dir, permission=777)
+    self.filesystem_client.create_file(bad_dir + "file.txt", "Test data 123")
+    try:
+      self.run_test_case('QueryTest/paimon-load', vector, use_db=db)
+    finally:
+      self.filesystem_client.delete_file_dir("/tmp/{0}".format(db), True)
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):

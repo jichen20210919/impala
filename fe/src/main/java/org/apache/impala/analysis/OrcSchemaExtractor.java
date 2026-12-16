@@ -185,8 +185,13 @@ public class OrcSchemaExtractor {
    * parsing the ORC schema, or if the ORC types cannot be represented in Impala.
    */
   static public List<ColumnDef> extract(HdfsUri location) throws AnalysisException {
+    return extract(location.getPath());
+  }
+
+  /** Same as extract(HdfsUri), for a path of an ORC file. */
+  static public List<ColumnDef> extract(Path pathToFile) throws AnalysisException {
     List<ColumnDef> schema = new ArrayList<>();
-    TypeDescription orcSchema = loadOrcSchema(location.getPath()); // Returns a STRUCT.
+    TypeDescription orcSchema = loadOrcSchema(pathToFile); // Returns a STRUCT.
     List<TypeDescription> subTypes = orcSchema.getChildren();
     List<String> fieldNames = orcSchema.getFieldNames();
     Preconditions.checkState(subTypes.size() == fieldNames.size());

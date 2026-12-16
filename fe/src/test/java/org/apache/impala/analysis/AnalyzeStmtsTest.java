@@ -4227,6 +4227,60 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
   }
 
   @Test
+  public void TestPaimonLoadData() throws AnalysisException {
+    String root = "/test-warehouse/paimon_test/paimon_catalog/warehouse/functional.db";
+    String unpart = root + "/paimon_non_partitioned/bucket-0";
+    String part = root + "/paimon_partitioned/userId=1/bucket-0";
+    String unpartTbl = "functional_parquet.paimon_non_partitioned";
+    String partTbl = "functional_parquet.paimon_partitioned";
+    for (String overwrite : new String[] {"", "overwrite"}) {
+      // Unpartitioned table.
+      AnalyzesOk(String.format("load data inpath '%s' %s into table %s",
+          unpart, overwrite, unpartTbl));
+      // Partitioned table with a full static partition spec.
+      AnalyzesOk(String.format("load data inpath '%s' %s into table %s "
+          + "partition (userid=1)", part, overwrite, partTbl));
+      // Partition values that do not exist yet are fine.
+      AnalyzesOk(String.format("load data inpath '%s' %s into table %s "
+          + "partition (userid=12345)", part, overwrite, partTbl));
+      // Without a PARTITION clause the files are written to dynamic partitions, the
+      // columns of the files are matched by name.
+      AnalyzesOk(String.format("load data inpath '%s' %s into table %s",
+          part, overwrite, partTbl));
+    }
+    // A file as the source.
+    AnalyzesOk(String.format("load data inpath '%s/%s' into table %s", unpart,
+        "data-0ca8873e-4b8c-4a80-ac31-3cd5bd95ae01-0.parquet", unpartTbl));
+
+    // PARTITION clause errors.
+    AnalysisError(String.format("load data inpath '%s' into table %s "
+        + "partition (userid=1)", unpart, unpartTbl),
+        "Table is not partitioned: " + unpartTbl);
+    AnalysisError(String.format("load data inpath '%s' into table %s "
+        + "partition (userid=1, userid=2)", part, partTbl),
+        "Duplicate partition key name: userid");
+    AnalysisError(String.format("load data inpath '%s' into table %s "
+        + "partition (userid=1, foo=2)", part, partTbl),
+        "Partition column 'foo' not found in table: " + partTbl);
+    AnalysisError(String.format("load data inpath '%s' into table %s "
+        + "partition (movieid=1)", part, partTbl),
+        "Column 'movieid' is not a partition column in table: " + partTbl);
+    AnalysisError(String.format("load data inpath '%s' into table %s "
+        + "partition (userid='a')", part, partTbl),
+        "Value of partition spec (column=userid) has incompatible type: 'STRING'. "
+        + "Expected type: 'INT'.");
+    AnalysisError(String.format("load data inpath '%s' into table %s "
+        + "partition (userid=12345678901)", part, partTbl),
+        "Partition key value may result in loss of precision.");
+
+    // Dynamic partition load: the columns of the file must match the table columns by
+    // name. The files of the unpartitioned table have 'timestamp' instead of 'ts'.
+    AnalysisError(String.format("load data inpath '%s' into table %s", unpart, partTbl),
+        "The source file of LOAD DATA has no column(s) [ts] of Paimon table "
+        + partTbl);
+  }
+
+  @Test
   public void TestInsert() throws AnalysisException {
     for (String qualifier: ImmutableList.of("INTO", "OVERWRITE")) {
       testInsertStatic(qualifier);

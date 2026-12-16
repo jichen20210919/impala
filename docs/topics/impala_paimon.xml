@@ -725,6 +725,48 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
     </conbody>
   </concept>
 
+  <concept id="paimon_load">
+    <title>Loading data into Paimon tables</title>
+    <conbody>
+      <p>
+        The <codeph>LOAD DATA</codeph> statement loads a single file or all files
+        of a directory into an existing Paimon table. Like for Iceberg tables, the
+        files are not added to the table as they are. Impala moves them to a hidden
+        staging directory next to the source files, creates a temporary table over
+        them, runs an <codeph>INSERT</codeph> (or <codeph>INSERT OVERWRITE</codeph>
+        if <codeph>OVERWRITE</codeph> is specified) into the Paimon table that reads
+        the temporary table, and drops the temporary table and the staged files. The
+        Paimon writer rewrites the data and commits a snapshot. If the load fails,
+        the files are moved back to the source location.
+      </p>
+      <ul>
+        <li>Only Parquet or ORC files can be loaded.</li>
+        <li>The checks and restrictions of <codeph>INSERT</codeph> apply, for example
+          the table properties and the
+          <codeph>PAIMON_CROSS_PARTITION_INSERT_MODE</codeph> query option. They are
+          checked before the files are moved.</li>
+        <li>For a primary-key table, loading works as an upsert: the loaded rows
+          replace the rows that have the same key.</li>
+        <li>For an unpartitioned table, the columns of the files are matched to the
+          columns of the table by position, like
+          <codeph>INSERT ... SELECT *</codeph>.</li>
+        <li>For a partitioned table, specify a value for every partition column in
+          the <codeph>PARTITION</codeph> clause, for example
+          <codeph>PARTITION (dt='2024-01-01', hh=1)</codeph>. The files must contain
+          only the non-partition columns, matched by position. The partition does not
+          have to exist. With <codeph>OVERWRITE</codeph>, only this partition is
+          replaced. A partial partition spec and dynamic partition keys in the
+          clause are not supported.</li>
+        <li>For a partitioned table without a <codeph>PARTITION</codeph> clause, the
+          files must contain all columns of the table, including the partition
+          columns. The columns are matched by name, and the rows are written to the
+          partitions that their partition column values specify. With
+          <codeph>OVERWRITE</codeph>, the partitions that are written are replaced.
+          The files must not have columns that are not in the table.</li>
+      </ul>
+    </conbody>
+  </concept>
+
   <concept id="paimon_incremental">
     <title>Incremental reads of Paimon tables</title>
     <conbody>
@@ -931,10 +973,7 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         Impala rejects the following statements on a Paimon table:
       </p>
       <ul>
-        <li><codeph>INSERT</codeph> and <codeph>INSERT OVERWRITE</codeph></li>
-        <li><codeph>UPDATE</codeph>, <codeph>DELETE</codeph>, and
-          <codeph>MERGE</codeph></li>
-        <li><codeph>TRUNCATE TABLE</codeph> and <codeph>LOAD DATA</codeph></li>
+        <li><codeph>MERGE</codeph></li>
         <li><codeph>CREATE TABLE AS SELECT</codeph> and
           <codeph>CREATE TABLE LIKE</codeph></li>
         <li><codeph>ALTER TABLE</codeph>, including

@@ -1,0 +1,312 @@
+====
+---- QUERY
+# Unpartitioned append-only table.
+create table append_tbl (id int, name string) stored as paimon;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# Load a single Parquet file.
+load data inpath '/tmp/$DATABASE/single_pq/file0.parquet' into table append_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select id, name from append_tbl order by id;
+---- RESULTS
+10,'x'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# Load a directory with two Parquet files, existing data is kept.
+load data inpath '/tmp/$DATABASE/dir_pq/' into table append_tbl;
+---- RESULTS
+'Loaded 2 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select id, name from append_tbl order by id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+10,'x'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# Load a directory with an ORC file. Hidden files in a source directory are ignored.
+load data inpath '/tmp/$DATABASE/dir_orc/' into table append_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/hidden/' into table append_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select id, name from append_tbl order by id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+10,'x'
+20,'o'
+40,'h'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# OVERWRITE replaces the content of the table.
+load data inpath '/tmp/$DATABASE/overwrite_pq/' overwrite into table append_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select id, name from append_tbl order by id;
+---- RESULTS
+30,'w'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# A failed load restores the source files, so it fails the same way when repeated.
+load data inpath '/tmp/$DATABASE/bad_schema/' into table append_tbl;
+---- CATCH
+row_regex:.*AnalysisException: Target table .* has fewer columns \(2\) than the SELECT / VALUES clause returns \(3\).*
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/bad_schema/' into table append_tbl;
+---- CATCH
+row_regex:.*AnalysisException: Target table .* has fewer columns \(2\) than the SELECT / VALUES clause returns \(3\).*
+====
+---- QUERY
+select id, name from append_tbl order by id;
+---- RESULTS
+30,'w'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# Files that are not Parquet or ORC are rejected.
+load data inpath '/tmp/$DATABASE/bad_magic/' into table append_tbl;
+---- CATCH
+row_regex:.*INPATH contains unsupported LOAD format, file .* has .* magic string.*
+====
+---- QUERY
+# Primary key table: loaded rows are upserted.
+create table pk_tbl (id int, name string, primary key(id)) stored as paimon
+tblproperties ('bucket'='2');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/pk1/' into table pk_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/pk2/' into table pk_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select id, name from pk_tbl order by id;
+---- RESULTS
+1,'a'
+2,'bb'
+3,'c'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# Partitioned table, the PARTITION clause names all the partition columns. The source
+# files hold the non-partition columns only.
+create table part_tbl (id int, name string) partitioned by (dt string, hh int)
+stored as paimon;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/static1/' into table part_tbl
+partition (dt='2024-01-01', hh=1);
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+# The order of the partition keys does not matter.
+load data inpath '/tmp/$DATABASE/static2/' into table part_tbl
+partition (hh=2, dt='2024-01-02');
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select dt, hh, id, name from part_tbl order by id;
+---- RESULTS
+'2024-01-01',1,1,'a'
+'2024-01-01',1,2,'b'
+'2024-01-02',2,3,'c'
+---- TYPES
+STRING,INT,INT,STRING
+====
+---- QUERY
+# OVERWRITE replaces only the given partition.
+load data inpath '/tmp/$DATABASE/static3/' overwrite into table part_tbl
+partition (dt='2024-01-01', hh=1);
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select dt, hh, id, name from part_tbl order by id;
+---- RESULTS
+'2024-01-02',2,3,'c'
+'2024-01-01',1,4,'d'
+---- TYPES
+STRING,INT,INT,STRING
+====
+---- QUERY
+# Without a PARTITION clause the files must contain all columns, they are matched by
+# name and written to dynamic partitions.
+create table dyn_tbl (id int, name string) partitioned by (dt string, hh int)
+stored as paimon;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/dyn1/' into table dyn_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/dyn_orc/' into table dyn_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select dt, hh, id, name from dyn_tbl order by id;
+---- RESULTS
+'2024-01-01',1,1,'a'
+'2024-01-02',2,2,'b'
+'2024-01-03',3,3,'c'
+---- TYPES
+STRING,INT,INT,STRING
+====
+---- QUERY
+# OVERWRITE with dynamic partitions replaces the partitions that are written.
+load data inpath '/tmp/$DATABASE/dyn_overwrite/' overwrite into table dyn_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====
+---- QUERY
+select dt, hh, id, name from dyn_tbl order by id;
+---- RESULTS
+'2024-01-02',2,2,'b'
+'2024-01-03',3,3,'c'
+'2024-01-01',1,10,'aa'
+---- TYPES
+STRING,INT,INT,STRING
+====
+---- QUERY
+# The source file must have all the columns of the table.
+load data inpath '/tmp/$DATABASE/dyn_missing/' into table dyn_tbl;
+---- CATCH
+row_regex:.*The source file of LOAD DATA has no column\(s\) \[hh\] of Paimon table .*
+====
+---- QUERY
+# The source file must not have other columns.
+load data inpath '/tmp/$DATABASE/dyn_extra/' into table dyn_tbl;
+---- CATCH
+row_regex:.*The source file of LOAD DATA has column\(s\) \[extra\] that are not columns of Paimon table .*
+====
+---- QUERY
+# PARTITION clause on an unpartitioned table.
+load data inpath '/tmp/$DATABASE/neg_dir/' into table append_tbl partition (dt='a');
+---- CATCH
+row_regex:.*Table is not partitioned: .*append_tbl.*
+====
+---- QUERY
+# The PARTITION clause must have all the partition columns.
+load data inpath '/tmp/$DATABASE/neg_dir/' into table part_tbl partition (dt='a');
+---- CATCH
+row_regex:.*Items in partition spec must exactly match the partition columns in the table definition: .*
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/neg_dir/' into table part_tbl
+partition (dt='a', hh=1, zz=2);
+---- CATCH
+row_regex:.*Partition column 'zz' not found in table: .*
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/neg_dir/' into table part_tbl
+partition (dt='a', hh=1, id=2);
+---- CATCH
+row_regex:.*Column 'id' is not a partition column in table: .*
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/neg_dir/' into table part_tbl
+partition (dt='a', dt='b');
+---- CATCH
+row_regex:.*Duplicate partition key name: dt.*
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/neg_dir/' into table part_tbl
+partition (dt='a', hh='b');
+---- CATCH
+row_regex:.*(Partition key value may result in loss of precision|has incompatible type).*
+====
+---- QUERY
+# A partitioned primary-key table without a fixed bucket is KEY_DYNAMIC. INSERT
+# rejects that bucket mode before any source file is moved.
+create table cross_part_tbl (id int, name string, primary key(id))
+partitioned by (dt string) stored as paimon;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/cross_pk/' into table cross_part_tbl
+partition (dt='a');
+---- CATCH
+row_regex:.*LOAD DATA into a Paimon table is executed as an INSERT\. .*bucket mode KEY_DYNAMIC is not supported.*
+====
+---- QUERY
+# Nothing was loaded by the failed statements, and the source files are still there.
+select count(id) from part_tbl;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+load data inpath '/tmp/$DATABASE/neg_dir/' into table append_tbl;
+---- RESULTS
+'Loaded 1 file(s).'
+---- TYPES
+STRING
+====

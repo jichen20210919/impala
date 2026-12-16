@@ -59,6 +59,25 @@ public class PartitionSpec extends PartitionSpecBase {
     return partitionSpec_;
   }
 
+  /**
+   * Returns the key/values exactly as parsed. Only meant for statements that analyze
+   * the spec themselves because the target table is not an FeFsTable, e.g. Paimon.
+   */
+  public List<PartitionKeyValue> getUnanalyzedKeyValues() {
+    Preconditions.checkState(!analyzed_);
+    return partitionSpec_;
+  }
+
+  /**
+   * Marks this spec as analyzed after the caller has analyzed 'keyValues' on its own.
+   * Used for tables that PartitionSpec.analyze() cannot handle, e.g. Paimon tables.
+   */
+  public void setAnalyzedExternally(List<PartitionKeyValue> keyValues) {
+    Preconditions.checkState(!analyzed_);
+    partitionSpec_ = ImmutableList.copyOf(keyValues);
+    analyzed_ = true;
+  }
+
   @Override
   public void analyze(Analyzer analyzer) throws AnalysisException {
     super.analyze(analyzer);

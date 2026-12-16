@@ -909,8 +909,10 @@ class ClientRequestState {
   /// Core logic of executing a load data statement.
   void ExecLoadDataRequestImpl(bool exec_in_worker_thread);
 
-  /// Executes LOAD DATA related sub-queries for Iceberg tables.
-  void ExecLoadIcebergDataRequestImpl(TLoadDataResp response);
+  /// Executes the LOAD DATA sub-queries (create temporary table, insert, drop) of
+  /// Iceberg and Paimon tables. On success, removes the staging directory. On failure,
+  /// moves the staged files back to the source path. Returns the first error.
+  Status ExecLoadChildQueriesImpl(const TLoadDataResp& response) WARN_UNUSED_RESULT;
 
   /// Executes a shut down request.
   Status ExecShutdownRequest() WARN_UNUSED_RESULT;

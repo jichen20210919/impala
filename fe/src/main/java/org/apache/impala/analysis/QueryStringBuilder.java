@@ -114,6 +114,7 @@ public class QueryStringBuilder {
   public static class Insert {
     private String tableName_;
     private boolean overwrite_;
+    private String partitionClause_;
     private Select select_;
 
     public static Insert builder() {
@@ -130,6 +131,12 @@ public class QueryStringBuilder {
       return this;
     }
 
+    /** Sets a full PARTITION clause, e.g. "PARTITION (a=1, b)". Optional. */
+    public Insert partition(String partitionClause) {
+      partitionClause_ = partitionClause;
+      return this;
+    }
+
     public Insert select(Select select) {
       select_ = select;
       return this;
@@ -143,6 +150,7 @@ public class QueryStringBuilder {
         builder.append("INSERT INTO ");
       }
       builder.append(tableName_);
+      if (partitionClause_ != null) builder.append(partitionClause_ + " ");
       builder.append(select_.build());
       return builder.toString();
     }

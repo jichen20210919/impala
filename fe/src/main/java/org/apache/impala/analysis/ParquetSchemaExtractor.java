@@ -328,8 +328,12 @@ class ParquetSchemaExtractor {
    * parsing the Parquet schema, or if the Parquet types cannot be represented in Impala.
    */
   static List<ColumnDef> extract(HdfsUri location) throws AnalysisException {
-    org.apache.parquet.schema.MessageType parquetSchema =
-        loadParquetSchema(location.getPath());
+    return extract(location.getPath());
+  }
+
+  /** Same as extract(HdfsUri), for a path of a Parquet file. */
+  static List<ColumnDef> extract(Path pathToFile) throws AnalysisException {
+    org.apache.parquet.schema.MessageType parquetSchema = loadParquetSchema(pathToFile);
     List<org.apache.parquet.schema.Type> fields = parquetSchema.getFields();
     List<ColumnDef> schema = new ArrayList<>();
 

@@ -980,16 +980,27 @@ void ClientRequestState::ExecLoadDataRequestImpl(bool exec_in_worker_thread) {
 
   TLoadDataResp response;
   Status status = frontend_->LoadData(exec_req.load_data_request, &response);
-  if (exec_req.load_data_request.iceberg_tbl) {
-    ExecLoadIcebergDataRequestImpl(response);
-  }
   {
     lock_guard<mutex> l(lock_);
     RETURN_VOID_IF_ERROR(UpdateQueryStatus(status, exec_in_worker_thread));
   }
+  const bool paimon_tbl = exec_req.load_data_request.__isset.paimon_tbl
+      && exec_req.load_data_request.paimon_tbl;
+  if (exec_req.load_data_request.iceberg_tbl || paimon_tbl) {
+    status = ExecLoadChildQueriesImpl(response);
+    {
+      lock_guard<mutex> l(lock_);
+      RETURN_VOID_IF_ERROR(UpdateQueryStatus(status, exec_in_worker_thread));
+    }
+  }
 
   request_result_set_.reset(new vector<TResultRow>);
   request_result_set_->push_back(response.load_summary);
+
+  // The INSERT child query that loads a Paimon table commits a new snapshot and
+  // refreshes the table in the catalog. The Paimon table is not an HDFS table, so
+  // there are no partition files to report to the catalog.
+  if (paimon_tbl) return;
 
   // We use TUpdateCatalogRequest to refresh the table metadata so that it will
   // fire an insert event just like an insert statement.
@@ -1036,8 +1047,8 @@ void ClientRequestState::ExecLoadDataRequestImpl(bool exec_in_worker_thread) {
   }
 }
 
-void ClientRequestState::ExecLoadIcebergDataRequestImpl(TLoadDataResp response) {
-  TLoadDataReq load_data_req = exec_request().load_data_request;
+Status ClientRequestState::ExecLoadChildQueriesImpl(const TLoadDataResp& response) {
+  const TLoadDataReq& load_data_req = exec_request().load_data_request;
   RuntimeProfile* child_profile =
       RuntimeProfile::Create(&profile_pool_, "Child Queries");
   profile_->AddChild(child_profile);
@@ -1062,7 +1073,7 @@ void ClientRequestState::ExecLoadIcebergDataRequestImpl(TLoadDataResp response) 
   child_queries.emplace_back(load_data_req.drop_tmp_tbl_query, this,
       parent_server_, drop_profile, &profile_pool_);
   // Execute queries
-  RETURN_VOID_IF_ERROR(child_query_executor_->ExecAsync(move(child_queries)));
+  RETURN_IF_ERROR(child_query_executor_->ExecAsync(move(child_queries)));
   vector<ChildQuery*> completed_queries;
   Status query_status = child_query_executor_->WaitForAll(&completed_queries);
   if (query_status.ok()) {
@@ -1071,41 +1082,35 @@ void ClientRequestState::ExecLoadIcebergDataRequestImpl(TLoadDataResp response) 
         + response.create_location + "', HDFS error: ";
     hdfsFS hdfs_conn;
     Status hdfs_ret = HdfsFsCache::instance()->GetConnection(path, &hdfs_conn);
-    if (!hdfs_ret.ok()) {
-      lock_guard<mutex> l(lock_);
-      RETURN_VOID_IF_ERROR(UpdateQueryStatus(Status(delete_err + hdfs_ret.GetDetail())));
-    }
-    if (hdfsDelete(hdfs_conn, path, 1)) {
-      lock_guard<mutex> l(lock_);
-      RETURN_VOID_IF_ERROR(UpdateQueryStatus(Status(delete_err + strerror(errno))));
-    }
-  } else {
-    const char* dst_path = load_data_req.source_path.c_str();
-    hdfsFS hdfs_dst_conn;
-    string revert_err = "Failed to load data and failed to revert data movement, "
-        "please check source and staging directory under '" + response.create_location
-        + "', Query error: " + query_status.GetDetail() + " HDFS error: ";
-    Status hdfs_ret = HdfsFsCache::instance()->GetConnection(dst_path, &hdfs_dst_conn);
-    if (!hdfs_ret.ok()) {
-      lock_guard<mutex> l(lock_);
-      RETURN_VOID_IF_ERROR(UpdateQueryStatus(Status(revert_err + hdfs_ret.GetDetail())));
-    }
-    for (const string& src_path : response.loaded_files) {
-      hdfsFS hdfs_src_conn;
-      hdfs_ret = HdfsFsCache::instance()->GetConnection(dst_path, &hdfs_src_conn);
-      if (!hdfs_ret.ok()) {
-        lock_guard<mutex> l(lock_);
-        RETURN_VOID_IF_ERROR(UpdateQueryStatus(Status(revert_err
-            + hdfs_ret.GetDetail())));
-      }
-      if (hdfsMove(hdfs_src_conn, src_path.c_str(), hdfs_dst_conn, dst_path)) {
-        lock_guard<mutex> l(lock_);
-        RETURN_VOID_IF_ERROR(UpdateQueryStatus(Status(revert_err + strerror(errno))));
-      }
+    if (!hdfs_ret.ok()) return Status(delete_err + hdfs_ret.GetDetail());
+    if (hdfsDelete(hdfs_conn, path, 1)) return Status(delete_err + strerror(errno));
+    return Status::OK();
+  }
+
+  // Move the files back to the source location.
+  const char* dst_path = load_data_req.source_path.c_str();
+  hdfsFS hdfs_dst_conn;
+  string revert_err = "Failed to load data and failed to revert data movement, "
+      "please check source and staging directory under '" + response.create_location
+      + "', Query error: " + query_status.GetDetail() + " HDFS error: ";
+  Status hdfs_ret = HdfsFsCache::instance()->GetConnection(dst_path, &hdfs_dst_conn);
+  if (!hdfs_ret.ok()) return Status(revert_err + hdfs_ret.GetDetail());
+  for (const string& src_path : response.loaded_files) {
+    hdfsFS hdfs_src_conn;
+    hdfs_ret = HdfsFsCache::instance()->GetConnection(dst_path, &hdfs_src_conn);
+    if (!hdfs_ret.ok()) return Status(revert_err + hdfs_ret.GetDetail());
+    if (hdfsMove(hdfs_src_conn, src_path.c_str(), hdfs_dst_conn, dst_path)) {
+      return Status(revert_err + strerror(errno));
     }
   }
+  // The staging directory is empty now. Failing to remove it is not an error.
+  const char* staging_path = response.create_location.c_str();
+  if (hdfsDelete(hdfs_dst_conn, staging_path, 1)) {
+    VLOG_QUERY << "Failed to remove staging directory '" << staging_path
+               << "' after reverting LOAD DATA: " << strerror(errno);
+  }
+  return query_status;
 }
-
 
 Status ClientRequestState::ExecLoadDataRequest() {
   if (exec_request().query_options.enable_async_load_data_execution) {

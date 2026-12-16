@@ -27,11 +27,13 @@ import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.BinaryPredicate;
 import org.apache.impala.analysis.ColumnDef;
 import org.apache.impala.analysis.CreateTableStmt;
+import org.apache.impala.analysis.DateLiteral;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.IsNullPredicate;
 import org.apache.impala.analysis.LiteralExpr;
 import org.apache.impala.analysis.NullLiteral;
+import org.apache.impala.analysis.PartitionKeyValue;
 import org.apache.impala.analysis.PartitionSet;
 import org.apache.impala.analysis.ShowStatsStmt;
 import org.apache.impala.analysis.SlotRef;
@@ -75,6 +77,7 @@ import org.apache.paimon.utils.InternalRowPartitionComputer;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -216,6 +219,161 @@ public class PaimonAnalyzer {
             table.getFullName(), owReason));
       }
     }
+  }
+
+  /**
+   * Checks that LOAD DATA can write into 'table'. LOAD DATA into a Paimon table is
+   * executed as an INSERT from a temporary table over the source files, so the table
+   * must be a base file store table that INSERT can write with the current query
+   * options. The checks run before any file is touched.
+   */
+  public static void analyzeLoadDataTarget(FePaimonTable table, Analyzer analyzer)
+      throws AnalysisException {
+    if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
+        || table instanceof PaimonIncrementalTable || table instanceof PaimonBranchTable
+        || table instanceof PaimonSearchTable) {
+      throw new AnalysisException(String.format(
+          "Impala does not support LOAD DATA on Paimon system, time travel, branch or "
+              + "search table: %s", table.getFullName()));
+    }
+    try {
+      analyzeInsertStmt(table, analyzer);
+    } catch (AnalysisException e) {
+      throw new AnalysisException("LOAD DATA into a Paimon table is executed as an "
+          + "INSERT. " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Analyzes the PARTITION clause of LOAD DATA for a Paimon table. Paimon partitions
+   * are not stored in the HMS, so PartitionSpec.analyze() cannot be used. The clause
+   * must name every partition column once, with a constant value that is compatible
+   * with the column type. The partition does not have to exist. Analyzes 'spec' in
+   * place (DATE columns compared to string literals are converted to date literals)
+   * and returns the PARTITION clause for the INSERT that LOAD DATA is rewritten to, with
+   * the columns in table order, e.g. "PARTITION (dt='2024-01-01', hh=1)".
+   */
+  public static String analyzeLoadDataPartitionSpec(Analyzer analyzer,
+      FePaimonTable table, List<PartitionKeyValue> spec) throws AnalysisException {
+    if (table.getNumClusteringCols() == 0) {
+      throw new AnalysisException("Table is not partitioned: " + table.getFullName());
+    }
+    Map<String, PartitionKeyValue> byName = new LinkedHashMap<>();
+    for (PartitionKeyValue kv : spec) {
+      if (kv.isDynamic()) {
+        throw new AnalysisException(String.format("Dynamic partition key '%s' is not "
+            + "supported in the PARTITION clause of LOAD DATA for Paimon tables. "
+            + "Specify a value for every partition column or omit the clause.",
+            kv.getColName()));
+      }
+      kv.analyze(analyzer);
+      Column col = table.getColumn(kv.getColName());
+      if (col == null) {
+        throw new AnalysisException(String.format(
+            "Partition column '%s' not found in table: %s", kv.getColName(),
+            table.getFullName()));
+      }
+      if (!table.isClusteringColumn(col)) {
+        throw new AnalysisException(String.format(
+            "Column '%s' is not a partition column in table: %s", kv.getColName(),
+            table.getFullName()));
+      }
+      if (byName.put(col.getName().toLowerCase(), kv) != null) {
+        throw new AnalysisException("Duplicate partition key name: " + kv.getColName());
+      }
+    }
+    if (byName.size() != table.getNumClusteringCols()) {
+      throw new AnalysisException(String.format("Items in partition spec must exactly "
+          + "match the partition columns in the table definition: %s (%d vs %d)",
+          table.getFullName(), byName.size(), table.getNumClusteringCols()));
+    }
+    List<String> parts = new ArrayList<>();
+    for (Column col : table.getClusteringColumns()) {
+      PartitionKeyValue kv = byName.get(col.getName().toLowerCase());
+      LiteralExpr literal = kv.getLiteralValue();
+      if (!Expr.IS_NULL_LITERAL.apply(kv.getValue())) {
+        Type colType = col.getType();
+        Type literalType = kv.getValue().getType();
+        Type compatibleType = Type.getAssignmentCompatibleType(
+            colType, literalType, analyzer.getRegularCompatibilityLevel());
+        if (!compatibleType.isValid()) {
+          throw new AnalysisException(String.format("Value of partition spec "
+              + "(column=%s) has incompatible type: '%s'. Expected type: '%s'.",
+              kv.getColName(), literalType, colType));
+        }
+        if (!compatibleType.equals(colType)) {
+          throw new AnalysisException(String.format("Partition key value may result "
+              + "in loss of precision.\nWould need to cast '%s' to '%s' for partition "
+              + "column: %s", kv.getValue().toSql(), colType, kv.getColName()));
+        }
+        if (colType.isDate() && literalType.isStringType()) {
+          literal = new DateLiteral(literal.getStringValue());
+        }
+      }
+      parts.add(quoteIdentifier(col.getName()) + "=" + literal.toSql());
+    }
+    return "PARTITION (" + String.join(", ", parts) + ")";
+  }
+
+  /**
+   * Returns the PARTITION clause that makes every partition column of 'table' a
+   * dynamic partition key, e.g. "PARTITION (`dt`, `hh`)".
+   */
+  public static String getDynamicPartitionClause(FePaimonTable table) {
+    List<String> names = new ArrayList<>();
+    for (Column col : table.getClusteringColumns()) {
+      names.add(quoteIdentifier(col.getName()));
+    }
+    return "PARTITION (" + String.join(", ", names) + ")";
+  }
+
+  /**
+   * Builds the select list that reads the columns of a source file, given by
+   * 'fileColumns', in the order an INSERT into 'table' expects: the non-partition
+   * columns followed by the partition columns, i.e. Hive order. Columns are matched by
+   * name, ignoring case. Every table column must be present in the file and the file
+   * must not have other columns, so that data is never dropped or shifted silently.
+   */
+  public static String buildLoadDataSelectListByName(FePaimonTable table,
+      List<ColumnDef> fileColumns) throws AnalysisException {
+    Map<String, String> fileColsByName = new LinkedHashMap<>();
+    for (ColumnDef def : fileColumns) {
+      fileColsByName.put(def.getColName().toLowerCase(), def.getColName());
+    }
+    List<String> select = new ArrayList<>();
+    List<String> missing = new ArrayList<>();
+    Set<String> used = new HashSet<>();
+    for (Column col : table.getColumnsInHiveOrder()) {
+      if (col.isHidden()) continue;
+      String key = col.getName().toLowerCase();
+      String fileCol = fileColsByName.get(key);
+      if (fileCol == null) {
+        missing.add(col.getName());
+      } else {
+        used.add(key);
+        select.add(quoteIdentifier(fileCol));
+      }
+    }
+    if (!missing.isEmpty()) {
+      throw new AnalysisException(String.format("The source file of LOAD DATA has no "
+          + "column(s) %s of Paimon table %s. Without a PARTITION clause, source files "
+          + "must contain all table columns, including the partition columns, and "
+          + "columns are matched by name.", missing, table.getFullName()));
+    }
+    List<String> extra = new ArrayList<>();
+    for (Map.Entry<String, String> e : fileColsByName.entrySet()) {
+      if (!used.contains(e.getKey())) extra.add(e.getValue());
+    }
+    if (!extra.isEmpty()) {
+      throw new AnalysisException(String.format("The source file of LOAD DATA has "
+          + "column(s) %s that are not columns of Paimon table %s.", extra,
+          table.getFullName()));
+    }
+    return String.join(", ", select);
+  }
+
+  private static String quoteIdentifier(String name) {
+    return "`" + name.replace("`", "``") + "`";
   }
 
   /**

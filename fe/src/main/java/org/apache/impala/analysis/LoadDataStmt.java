@@ -32,6 +32,8 @@ import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.FeFsTable;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.FileSystemUtil;
 import org.apache.impala.thrift.TLoadDataReq;
@@ -61,6 +63,13 @@ import org.apache.parquet.hadoop.ParquetFileWriter;
  *  1. CREATE temporary table
  *  2. INSERT INTO from the temporary table to the target table
  *  3. DROP temporary table
+ *
+ * Paimon tables are loaded the same way, because the files must be written through
+ * the Paimon writer to be committed in a snapshot. The source files must be Parquet or
+ * ORC. Source files hold either only the non-partition columns, which are matched by
+ * position, together with a PARTITION clause that specifies every partition column; or,
+ * for a partitioned table without a PARTITION clause, all columns, which are matched by
+ * name and written to dynamic partitions.
  */
 public class LoadDataStmt extends StatementBase implements SingleTableStmt {
   private final TableName tableName_;
@@ -120,6 +129,10 @@ public class LoadDataStmt extends StatementBase implements SingleTableStmt {
   public void analyze(Analyzer analyzer) throws AnalysisException {
     dbName_ = analyzer.getTargetDbName(tableName_);
     table_ = analyzer.getTable(tableName_, Privilege.INSERT);
+    if (table_ instanceof FePaimonTable) {
+      analyzePaimon(analyzer, (FePaimonTable) table_);
+      return;
+    }
     if (!(table_ instanceof FeFsTable)) {
       throw new AnalysisException("LOAD DATA only supported for HDFS tables: " +
           dbName_ + "." + getTbl());
@@ -146,8 +159,35 @@ public class LoadDataStmt extends StatementBase implements SingleTableStmt {
     }
     analyzePaths(analyzer, (FeFsTable) table_);
     if (table_ instanceof FeIcebergTable) {
-      analyzeLoadIntoIcebergTable();
+      analyzeLoadChildQueries(tableName_.toString(), null, null);
     }
+  }
+
+  /**
+   * Analyzes a LOAD DATA into a Paimon table. Everything that can make the INSERT
+   * fail is checked here so that the source files are only moved when the load is
+   * expected to succeed.
+   */
+  private void analyzePaimon(Analyzer analyzer, FePaimonTable table)
+      throws AnalysisException {
+    analyzer.checkTableCapability(table, Analyzer.OperationType.WRITE);
+    analyzer.ensureTableNotTransactional(table, "LOAD DATA");
+    PaimonAnalyzer.analyzeLoadDataTarget(table, analyzer);
+
+    String partitionClause = null;
+    boolean byName = false;
+    if (partitionSpec_ != null) {
+      // Paimon partitions are not in the HMS, the spec is analyzed against the schema.
+      partitionClause = PaimonAnalyzer.analyzeLoadDataPartitionSpec(analyzer, table,
+          partitionSpec_.getUnanalyzedKeyValues());
+      partitionSpec_.setAnalyzedExternally(partitionSpec_.getUnanalyzedKeyValues());
+    } else if (table.getNumClusteringCols() > 0) {
+      partitionClause = PaimonAnalyzer.getDynamicPartitionClause(table);
+      byName = true;
+    }
+    analyzePaths(analyzer, null);
+    analyzeLoadChildQueries(String.format("`%s`.`%s`", dbName_, getTbl()),
+        partitionClause, byName ? table : null);
   }
 
   /**
@@ -225,9 +265,11 @@ public class LoadDataStmt extends StatementBase implements SingleTableStmt {
         }
       }
 
-      FeFsTable.Utils.checkWriteAccess(table,
-          partitionSpec_ != null ? partitionSpec_.getPartitionSpecKeyValues() : null,
-          "LOAD DATA");
+      if (table != null) {
+        FeFsTable.Utils.checkWriteAccess(table,
+            partitionSpec_ != null ? partitionSpec_.getPartitionSpecKeyValues() : null,
+            "LOAD DATA");
+      }
     } catch (FileNotFoundException e) {
       throw new AnalysisException("File not found: " + e.getMessage(), e);
     } catch (IOException e) {
@@ -236,17 +278,24 @@ public class LoadDataStmt extends StatementBase implements SingleTableStmt {
   }
 
   /**
-   * Creates the child queries that are used to load data into Iceberg tables:
+   * Creates the child queries that are used to load data into Iceberg and Paimon
+   * tables:
    *   1. a temporary table is created which points to the data directory
    *   2. an insert query copies the data from the source table to the destination table
    *   3. a drop table deletes the temporary table and the data
+   * 'targetTable' is the table name to use in the INSERT, 'partitionClause' is an
+   * optional PARTITION clause for it. If 'byNameTable' is not null, the select list
+   * maps the columns of the source files to the columns of that Paimon table by name,
+   * otherwise "*" is used.
    */
-  private void analyzeLoadIntoIcebergTable() throws AnalysisException {
+  private void analyzeLoadChildQueries(String targetTable, String partitionClause,
+      FePaimonTable byNameTable) throws AnalysisException {
     Path sourcePath = sourceDataPath_.getPath();
     String tmpTableName = QueryStringBuilder.createTmpTableName(dbName_,
         tableName_.getTbl());
     QueryStringBuilder.Create createTableQueryBuilder =
         QueryStringBuilder.Create.builder().table(tmpTableName, true);
+    String selectList = "*";
     try {
       FileSystem fs = sourcePath.getFileSystem(FileSystemUtil.getConfiguration());
       Path filePathForLike = sourcePath;
@@ -267,8 +316,16 @@ public class LoadDataStmt extends StatementBase implements SingleTableStmt {
       String magicString = FileSystemUtil.readMagicString(filePathForLike);
       if (magicString.substring(0, 4).equals(ParquetFileWriter.MAGIC_STR)) {
         createTableQueryBuilder.like("PARQUET", "%s").storedAs("PARQUET");
+        if (byNameTable != null) {
+          selectList = PaimonAnalyzer.buildLoadDataSelectListByName(byNameTable,
+              ParquetSchemaExtractor.extract(filePathForLike));
+        }
       } else if (magicString.substring(0, 3).equals(OrcFile.MAGIC)) {
         createTableQueryBuilder.like("ORC", "%s").storedAs("ORC");
+        if (byNameTable != null) {
+          selectList = PaimonAnalyzer.buildLoadDataSelectListByName(byNameTable,
+              OrcSchemaExtractor.extract(filePathForLike));
+        }
       } else {
         throw new AnalysisException(String.format("INPATH contains unsupported LOAD "
             + "format, file '%s' has '%s' magic string.", filePathForLike, magicString));
@@ -282,9 +339,10 @@ public class LoadDataStmt extends StatementBase implements SingleTableStmt {
     createTmpTblQuery_ = createTableQueryBuilder.build();
     QueryStringBuilder.Insert insertTblQueryBuilder = QueryStringBuilder.Insert.builder()
         .overwrite(overwrite_)
-        .table(tableName_.toString());
+        .table(targetTable);
+    if (partitionClause != null) insertTblQueryBuilder.partition(partitionClause);
     QueryStringBuilder.Select insertSelectTblQueryBuilder =
-        QueryStringBuilder.Select.builder().selectList("*").from(tmpTableName);
+        QueryStringBuilder.Select.builder().selectList(selectList).from(tmpTableName);
     insertTblQueryBuilder.select(insertSelectTblQueryBuilder);
     insertTblQuery_ = insertTblQueryBuilder.build();
     dropTmpTblQuery_ = QueryStringBuilder.Drop.builder().table(tmpTableName).build();
@@ -295,11 +353,17 @@ public class LoadDataStmt extends StatementBase implements SingleTableStmt {
     loadDataReq.setTable_name(new TTableName(getDb(), getTbl()));
     loadDataReq.setSource_path(sourceDataPath_.toString());
     loadDataReq.setOverwrite(overwrite_);
-    if (partitionSpec_ != null) {
+    boolean paimon = table_ instanceof FePaimonTable;
+    // The partition of a Paimon table is part of the INSERT query.
+    if (partitionSpec_ != null && !paimon) {
       loadDataReq.setPartition_spec(partitionSpec_.toThrift());
     }
-    if (table_ instanceof FeIcebergTable) {
-      loadDataReq.setIceberg_tbl(true);
+    if (table_ instanceof FeIcebergTable || paimon) {
+      if (paimon) {
+        loadDataReq.setPaimon_tbl(true);
+      } else {
+        loadDataReq.setIceberg_tbl(true);
+      }
       loadDataReq.setCreate_tmp_tbl_query_template(createTmpTblQuery_);
       loadDataReq.setInsert_into_dst_tbl_query(insertTblQuery_);
       loadDataReq.setDrop_tmp_tbl_query(dropTmpTblQuery_);

@@ -260,6 +260,14 @@ Returned 1 row(s) in 0.62s</codeblock>
     <p conref="../shared/impala_common.xml#common/iceberg_blurb"/>
     <p conref="../shared/impala_common.xml#common/iceberg_load_data"/>
 
+    <p>
+      <b>Paimon tables:</b> <codeph>LOAD DATA</codeph> is supported for Paimon tables
+      with Parquet or ORC files. The data is rewritten by an <codeph>INSERT</codeph>
+      into the table. See
+      <xref href="impala_paimon.xml#paimon_load"/> for details about the
+      <codeph>PARTITION</codeph> clause and the column mapping.
+    </p>
+
     <p conref="../shared/impala_common.xml#common/related_info"/>
     <p>
       The <codeph>LOAD DATA</codeph> statement is an alternative to the

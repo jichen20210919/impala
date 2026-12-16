@@ -467,17 +467,23 @@ struct TLoadDataReq {
   // data to the Iceberg table based on the given files.
   5: optional bool iceberg_tbl
 
-  // For Iceberg data load. Query template to create a temporary with table location
+  // For Iceberg and Paimon data load. Query template to create a temporary with table location
   // pointing to the new files. The table location is unknown during planning, these are
   // filled during execution.
   6: optional string create_tmp_tbl_query_template
 
-  // For Iceberg data load. Query to insert into the destination table from the
+  // For Iceberg and Paimon data load. Query to insert into the destination table from the
   // temporary table.
   7: optional string insert_into_dst_tbl_query
 
-  // For Iceberg data load. Query to drop the temporary table.
+  // For Iceberg and Paimon data load. Query to drop the temporary table.
   8: optional string drop_tmp_tbl_query
+
+  // True if the destination table is a Paimon table. Like for Iceberg tables, the data
+  // is inserted into the table based on the given files, using the queries above.
+  // The partition of the target is part of the insert query, 'partition_spec' is not
+  // set.
+  9: optional bool paimon_tbl
 }
 
 // Response of a LOAD DATA statement.
