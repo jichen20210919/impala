@@ -1988,6 +1988,15 @@ public class PlannerTest extends PlannerTestBase {
   }
 
   /**
+   * Checks the task rows, the hash exchange on the bucket and the COMPACT sink of OPTIMIZE
+   * on primary-key paimon tables.
+   */
+  @Test
+  public void testPaimonOptimizePrimaryKey() {
+    runPlannerTestFile("paimon-optimize-pk", "functional_parquet");
+  }
+
+  /**
    * Checks paimon scans of complex type columns and the unnesting of their collections.
    */
   @Test

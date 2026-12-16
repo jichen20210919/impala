@@ -1,0 +1,39 @@
+# OPTIMIZE of a HASH_FIXED primary-key table: one task row per selected bucket, hashed on
+# the bucket id, and a sink in COMPACT mode that writes no rows.
+optimize table functional_parquet.paimon_pk_mor
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, COMPACT=true, PARTITION-KEYS=(cast('1' as int))]
+|  write-type=jni bucket-mode=HASH_FIXED write-only=true
+|
+00:UNION
+   constant-operands=3
+   row-size=32B cardinality=3
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, COMPACT=true, PARTITION-KEYS=(cast('1' as int))]
+|  write-type=jni bucket-mode=HASH_FIXED write-only=true
+|
+01:EXCHANGE [HASH(0)]
+|
+00:UNION
+   constant-operands=3
+   row-size=32B cardinality=3
+====
+# The partition clause narrows the selected buckets to one partition.
+optimize table functional_parquet.paimon_pk_mor partition (part = 1)
+---- PLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, COMPACT=true, PARTITION-KEYS=(cast('1' as int))]
+|  write-type=jni bucket-mode=HASH_FIXED write-only=true
+|
+00:UNION
+   constant-operands=2
+   row-size=32B cardinality=2
+---- DISTRIBUTEDPLAN
+WRITE TO PAIMON [functional_parquet.paimon_pk_mor, OVERWRITE=false, COMPACT=true, PARTITION-KEYS=(cast('1' as int))]
+|  write-type=jni bucket-mode=HASH_FIXED write-only=true
+|
+01:EXCHANGE [HASH(0)]
+|
+00:UNION
+   constant-operands=2
+   row-size=32B cardinality=2
+====

@@ -484,9 +484,11 @@ public class PaimonCatalogOpExecutor {
   }
 
   /**
-   * Turns the messages of the table sinks of OPTIMIZE TABLE, which only add files, into
-   * messages that replace the files selected by the statement. Fails if one of the
-   * selected files is not in the table anymore.
+   * Turns the messages of the table sinks of OPTIMIZE TABLE into messages that replace
+   * the files selected by the statement. For an append-only table the sinks only add
+   * files, and their rows are checked against the selected files. A primary-key table's
+   * sinks already compacted each bucket, so their messages are checked and committed
+   * as they are. Fails if one of the selected files is not in the table anymore.
    */
   private static List<CommitMessage> buildCompactMessages(FileStoreTable table,
       TPaimonOperationParam param, List<CommitMessage> sinkMessages)
@@ -504,6 +506,11 @@ public class PaimonCatalogOpExecutor {
           "Cannot OPTIMIZE Paimon table %s: %d of the %d selected file(s) are not in the "
               + "table anymore. It was modified concurrently, please retry.",
           table.name(), names.size() - found, names.size()));
+    }
+    if (!table.primaryKeys().isEmpty()) {
+      // Paimon compacted each bucket in the sinks, so the row count does not apply.
+      return PaimonCommitMessageUtil.validatePrimaryKeyCompactMessages(sinkMessages,
+          planned.getFiles().keySet(), names);
     }
     List<CommitMessage> messages = PaimonCommitMessageUtil.toCompactMessages(
         table, planned.getSnapshot(), sinkMessages, planned);

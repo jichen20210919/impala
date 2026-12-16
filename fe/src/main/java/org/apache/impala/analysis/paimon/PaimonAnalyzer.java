@@ -404,13 +404,17 @@ public class PaimonAnalyzer {
   }
 
   /**
-   * Check that 'table' is a Paimon table OPTIMIZE TABLE can rewrite: an append-only
-   * table that the writers can write, with unaware bucket or fixed bucket mode. Sorting
-   * the rewritten files ('sort') needs unaware bucket mode. Files that have deletion
-   * vectors are rewritten and the vectors are dropped when the compact snapshot commits.
+   * Check that 'table' is a Paimon table OPTIMIZE TABLE can rewrite. An append-only table
+   * must be written by the writers with unaware bucket or fixed bucket mode. Sorting the
+   * rewritten files ('sort') needs unaware bucket mode. Files that have deletion vectors
+   * are rewritten and the vectors are dropped when the compact snapshot commits.
+   *
+   * A primary-key table can be compacted in HASH_FIXED, HASH_DYNAMIC and KEY_DYNAMIC
+   * bucket mode, one bucket at a time. It cannot be sorted or limited by
+   * 'fileSizeThresholdSet', because a full compaction rewrites every selected bucket.
    */
   public static void analyzeOptimizeTarget(FePaimonTable table, Analyzer analyzer,
-      boolean sort) throws AnalysisException {
+      boolean sort, boolean fileSizeThresholdSet) throws AnalysisException {
     if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
         || table instanceof PaimonIncrementalTable || table instanceof PaimonBranchTable
         || table instanceof PaimonSearchTable) {
@@ -424,23 +428,49 @@ public class PaimonAnalyzer {
           "Impala does not support OPTIMIZE on Paimon table %s: not a file store table",
           table.getFullName()));
     }
+    boolean primaryKey = !fileStoreTable.primaryKeys().isEmpty();
+    BucketMode bucketMode = fileStoreTable.bucketMode();
     String reason = null;
-    if (!fileStoreTable.primaryKeys().isEmpty()) {
-      reason = "only append-only tables (without a primary key) are supported";
+    if (primaryKey) {
+      if (Boolean.parseBoolean(fileStoreTable.options().get("data-evolution.enabled"))
+          || Boolean.parseBoolean(fileStoreTable.options().get("row-tracking.enabled"))) {
+        reason = "tables with data evolution or row tracking are not supported";
+      } else if (bucketMode != BucketMode.HASH_FIXED
+          && bucketMode != BucketMode.HASH_DYNAMIC
+          && bucketMode != BucketMode.KEY_DYNAMIC) {
+        reason = String.format("bucket mode %s is not supported for tables with a "
+            + "primary key", bucketMode);
+      } else if (sort) {
+        reason = "SORT BY is not supported for tables with a primary key";
+      } else if (fileSizeThresholdSet) {
+        reason = "FILE_SIZE_THRESHOLD_MB is not supported for tables with a primary "
+            + "key, because the compaction rewrites every selected bucket";
+      }
     } else if (Boolean.parseBoolean(fileStoreTable.options().get("data-evolution.enabled"))
         || Boolean.parseBoolean(fileStoreTable.options().get("row-tracking.enabled"))) {
       reason = "tables with data evolution or row tracking are not supported";
-    } else if (fileStoreTable.bucketMode() != BucketMode.BUCKET_UNAWARE
-        && fileStoreTable.bucketMode() != BucketMode.HASH_FIXED) {
-      reason = String.format("bucket mode %s is not supported",
-          fileStoreTable.bucketMode());
-    } else if (sort && fileStoreTable.bucketMode() != BucketMode.BUCKET_UNAWARE) {
+    } else if (bucketMode != BucketMode.BUCKET_UNAWARE
+        && bucketMode != BucketMode.HASH_FIXED) {
+      reason = String.format("bucket mode %s is not supported", bucketMode);
+    } else if (sort && bucketMode != BucketMode.BUCKET_UNAWARE) {
       reason = "SORT BY is only supported for tables with 'bucket' = '-1'";
     }
     if (reason != null) {
       throw new AnalysisException(String.format(
           "Impala does not support OPTIMIZE on Paimon table %s: %s",
           table.getFullName(), reason));
+    }
+    if (primaryKey) {
+      // Compaction writes no rows, so the KEY_DYNAMIC insert gates do not apply. The
+      // JNI writer still has to accept the table and its column types.
+      String jniReason = PaimonWriteUtil.getUnsupportedJniWriteReason(fileStoreTable,
+          TPaimonCrossPartitionInsertMode.SINGLE);
+      if (jniReason != null) {
+        throw new AnalysisException(String.format(
+            "Impala does not support OPTIMIZE on Paimon table %s: the rewritten files "
+                + "cannot be written. %s", table.getFullName(), jniReason));
+      }
+      return;
     }
     try {
       analyzeInsertStmt(table, analyzer);

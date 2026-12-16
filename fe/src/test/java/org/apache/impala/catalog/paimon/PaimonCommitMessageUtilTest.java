@@ -225,4 +225,61 @@ public class PaimonCommitMessageUtilTest {
             DataIncrement.emptyIncrement(), CompactIncrement.emptyIncrement()));
     PaimonCommitMessageUtil.validateOverwriteCommitMessages(messages);
   }
+
+  /** A message of a primary-key full compaction of one bucket. */
+  private static CommitMessageImpl pkCompactMessage(int bucket,
+      List<DataFileMeta> before, List<DataFileMeta> after) {
+    return new CommitMessageImpl(BinaryRow.EMPTY_ROW, bucket, 2,
+        DataIncrement.emptyIncrement(),
+        new CompactIncrement(before, after, Collections.emptyList()));
+  }
+
+  @Test
+  public void validatePrimaryKeyCompactMessagesKeepsMessages() throws Exception {
+    DataFileMeta old1 = mockFile("old-1", 3);
+    DataFileMeta old2 = mockFile("old-2", 3);
+    DataFileMeta new1 = mockFile("new-1", 4);
+    PaimonCompactionUtil.BucketKey bucket0 =
+        new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0);
+    // A row count that the merge engine changed is not an error for a primary key.
+    CommitMessageImpl message = pkCompactMessage(0, Arrays.asList(old1, old2),
+        Collections.singletonList(new1));
+    List<CommitMessage> result = PaimonCommitMessageUtil.validatePrimaryKeyCompactMessages(
+        Collections.singletonList(message), Collections.singleton(bucket0),
+        new java.util.HashSet<>(Arrays.asList("old-1", "old-2")));
+    assertEquals(Collections.singletonList(message), result);
+  }
+
+  @Test
+  public void validatePrimaryKeyCompactMessagesAcceptsEmptyMessage() throws Exception {
+    // A bucket with nothing to merge gives a message without compact increments.
+    PaimonCompactionUtil.BucketKey bucket0 =
+        new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0);
+    CommitMessageImpl message = new CommitMessageImpl(BinaryRow.EMPTY_ROW, 0, 2,
+        DataIncrement.emptyIncrement(), CompactIncrement.emptyIncrement());
+    assertEquals(1, PaimonCommitMessageUtil.validatePrimaryKeyCompactMessages(
+        Collections.singletonList(message), Collections.singleton(bucket0),
+        Collections.emptySet()).size());
+  }
+
+  @Test(expected = ImpalaRuntimeException.class)
+  public void validatePrimaryKeyCompactMessagesRejectsUnselectedBucket() throws Exception {
+    PaimonCompactionUtil.BucketKey bucket0 =
+        new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0);
+    PaimonCommitMessageUtil.validatePrimaryKeyCompactMessages(
+        Collections.singletonList(pkCompactMessage(1,
+            Collections.singletonList(mockFile("old-1", 3)), Collections.emptyList())),
+        Collections.singleton(bucket0), Collections.singleton("old-1"));
+  }
+
+  @Test(expected = ImpalaRuntimeException.class)
+  public void validatePrimaryKeyCompactMessagesRejectsUnselectedFile() throws Exception {
+    PaimonCompactionUtil.BucketKey bucket0 =
+        new PaimonCompactionUtil.BucketKey(BinaryRow.EMPTY_ROW, 0);
+    PaimonCommitMessageUtil.validatePrimaryKeyCompactMessages(
+        Collections.singletonList(pkCompactMessage(0,
+            Arrays.asList(mockFile("old-1", 3), mockFile("other", 3)),
+            Collections.emptyList())),
+        Collections.singleton(bucket0), Collections.singleton("old-1"));
+  }
 }

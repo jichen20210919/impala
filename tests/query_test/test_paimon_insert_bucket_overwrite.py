@@ -91,7 +91,7 @@ class TestPaimonInsertBucketOverwrite(ImpalaTestSuite):
   def test_pi_ow_hash_dynamic_static(self, unique_database):
     """PI-OW-HASH-DYNAMIC-STATIC: static partition overwrite on HASH_DYNAMIC PK."""
     create = (
-        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id, dt)) '
         "PARTITIONED BY (dt STRING) STORED AS PAIMON "
         "TBLPROPERTIES ('bucket'='-1')")
     self._run_case(
@@ -104,7 +104,7 @@ class TestPaimonInsertBucketOverwrite(ImpalaTestSuite):
   def test_pi_ow_hash_dynamic_dynamic(self, unique_database):
     """PI-OW-HASH-DYNAMIC-DYNAMIC: dynamic partition overwrite; empty input is no-op."""
     create = (
-        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id)) '
+        'CREATE TABLE %s (id INT, name STRING, PRIMARY KEY(id, dt)) '
         "PARTITIONED BY (dt STRING) STORED AS PAIMON "
         "TBLPROPERTIES ('bucket'='-1')")
     tbl = '%s.ow_hash_dyn_dynamic' % unique_database

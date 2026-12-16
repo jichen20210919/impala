@@ -26,6 +26,7 @@ import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.DeletionFile;
 import org.apache.paimon.table.source.snapshot.SnapshotReader;
+import org.apache.paimon.utils.InternalRowPartitionComputer;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -88,6 +89,7 @@ public final class PaimonCompactionUtil {
     public Set<String> getFileNames() { return fileNames_; }
     public int getNumFiles() { return fileNames_.size(); }
     public int getNumBuckets() { return buckets_.size(); }
+    public Set<BucketKey> getBuckets() { return buckets_; }
     public long getTotalBytes() { return totalBytes_; }
     public boolean isEmpty() { return fileNames_.isEmpty(); }
   }
@@ -219,5 +221,48 @@ public final class PaimonCompactionUtil {
       }
     }
     return selection;
+  }
+
+  /**
+   * Selects the buckets that a primary-key OPTIMIZE compacts. A bucket is selected if it
+   * has at least two data files, or a data file that is not at the max level, because a
+   * full compaction merges such a bucket into one file per level. The selection holds
+   * every data file of the selected buckets, and the COMPACT snapshot replaces them all.
+   */
+  public static Selection selectBuckets(FileStoreTable table,
+      @Nullable List<Map<String, String>> partitions) throws ImpalaRuntimeException {
+    Optional<Snapshot> latest = table.latestSnapshot();
+    Selection selection = new Selection(latest.isPresent() ? latest.get().id() : -1);
+    if (!latest.isPresent()) return selection;
+    int maxLevel = table.coreOptions().numLevels() - 1;
+    Map<BucketKey, List<DataFileMeta>> files =
+        planFiles(table, partitions, null).getFiles();
+    for (Map.Entry<BucketKey, List<DataFileMeta>> entry : files.entrySet()) {
+      List<DataFileMeta> bucketFiles = entry.getValue();
+      boolean needsCompaction = bucketFiles.size() >= 2
+          || bucketFiles.stream().anyMatch(f -> f.level() != maxLevel);
+      if (!needsCompaction) continue;
+      selection.buckets_.add(entry.getKey());
+      for (DataFileMeta file : bucketFiles) {
+        selection.fileNames_.add(file.fileName());
+        selection.totalBytes_ += file.fileSize();
+      }
+    }
+    return selection;
+  }
+
+  /**
+   * Returns the partition spec of 'partition' as a map from partition key to the value
+   * string that names the partition directory. Empty for an unpartitioned table.
+   */
+  public static Map<String, String> partitionSpec(FileStoreTable table,
+      BinaryRow partition) {
+    List<String> keys = table.partitionKeys();
+    if (keys.isEmpty()) return Collections.emptyMap();
+    CoreOptions options = table.coreOptions();
+    InternalRowPartitionComputer computer = new InternalRowPartitionComputer(
+        options.partitionDefaultName(), table.rowType().project(keys),
+        keys.toArray(new String[0]), options.legacyPartitionName());
+    return computer.generatePartValues(partition);
   }
 }

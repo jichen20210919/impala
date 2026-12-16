@@ -465,7 +465,7 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PART
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=false, PARTITION-KEYS=(dt)]
 |  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
 |
-05:EXCHANGE [HASH(dt,functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
+05:EXCHANGE [HASH(dt,__paimon_assigned_bucket)]
 |
 04:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
 |  row-size=34B cardinality=0
@@ -499,7 +499,7 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTI
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
 |  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
 |
-04:EXCHANGE [HASH(dt,functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
+04:EXCHANGE [HASH(dt,__paimon_assigned_bucket)]
 |
 03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
 |  row-size=34B cardinality=0
@@ -610,10 +610,10 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTI
    HDFS partitions=1/1 files=1 size=1.22KB
    row-size=16B cardinality=0
 ---- DISTRIBUTEDPLAN
-WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=('2024-01-01')]
+WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
 |  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
 |
-04:EXCHANGE [HASH(functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
+04:EXCHANGE [HASH(dt,__paimon_assigned_bucket)]
 |
 03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
 |  row-size=34B cardinality=0
@@ -643,7 +643,7 @@ WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTI
 WRITE TO PAIMON [functional_parquet.paimon_key_dynamic_cp, OVERWRITE=true, PARTITION-KEYS=(dt)]
 |  write-type=jni bucket-mode=KEY_DYNAMIC write-only=true write-fallback=bucket:dynamic cross-partition-insert-mode=DISTRIBUTED
 |
-04:EXCHANGE [HASH(dt,functional_parquet.paimon_key_dynamic_cp.__paimon_assigned_bucket)]
+04:EXCHANGE [HASH(dt,__paimon_assigned_bucket)]
 |
 03:PAIMON GLOBAL INDEX ASSIGN [functional_parquet.paimon_key_dynamic_cp]
 |  row-size=34B cardinality=0

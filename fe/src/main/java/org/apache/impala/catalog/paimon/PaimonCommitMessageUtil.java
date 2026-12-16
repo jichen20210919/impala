@@ -50,6 +50,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import javax.annotation.Nullable;
 
@@ -87,6 +88,51 @@ public final class PaimonCommitMessageUtil {
       hasher.putBytes(bytes);
     }
     return hasher.hash().toString();
+  }
+
+  /**
+   * Checks the commit messages of a primary-key OPTIMIZE TABLE statement. Each task ran
+   * Paimon's full compaction of one bucket, so its message already holds the compact
+   * increment of that bucket: the files it compacted (compactBefore) and the files it
+   * wrote (compactAfter, changelog, index files). Such messages are committed as they
+   * are. Each message must name a selected bucket and compact only files in
+   * 'filesToReplace'. No row count is checked, because the merge engine drops duplicate
+   * and deleted rows. A commit whose compacted files a concurrent commit removed is
+   * rejected by Paimon's conflict check.
+   *
+   * @param selectedBuckets the buckets the statement selected, which still have files.
+   * @param filesToReplace the names of the files of those buckets that the statement
+   *     read.
+   */
+  public static List<CommitMessage> validatePrimaryKeyCompactMessages(
+      List<CommitMessage> sinkMessages,
+      Set<PaimonCompactionUtil.BucketKey> selectedBuckets,
+      Set<String> filesToReplace) throws ImpalaRuntimeException {
+    for (CommitMessage message : sinkMessages) {
+      if (!(message instanceof CommitMessageImpl)) {
+        throw new ImpalaRuntimeException("Unexpected Paimon commit message type "
+            + message.getClass().getName());
+      }
+      CommitMessageImpl impl = (CommitMessageImpl) message;
+      String where = String.format("(partition=%s bucket=%d)", impl.partition(),
+          impl.bucket());
+      PaimonCompactionUtil.BucketKey key =
+          new PaimonCompactionUtil.BucketKey(impl.partition(), impl.bucket());
+      if (!selectedBuckets.contains(key)) {
+        throw new ImpalaRuntimeException(
+            "OPTIMIZE writer compacted a bucket that was not selected " + where);
+      }
+      CompactIncrement compact = impl.compactIncrement();
+      if (compact == null) continue;
+      for (DataFileMeta file : compact.compactBefore()) {
+        if (!filesToReplace.contains(file.fileName())) {
+          throw new ImpalaRuntimeException(String.format(
+              "OPTIMIZE writer compacted file %s that was not selected %s",
+              file.fileName(), where));
+        }
+      }
+    }
+    return sinkMessages;
   }
 
   /**

@@ -27,6 +27,7 @@ import org.apache.impala.authorization.Privilege;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.IcebergContentFileStore;
+import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.iceberg.GroupedContentFiles;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
@@ -50,6 +51,7 @@ import org.apache.paimon.table.FileStoreTable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -106,11 +108,17 @@ public class OptimizeStmt extends DmlStatementBase {
   // the operation is a no-op.
   private PaimonCompactionUtil.Selection paimonSelection_;
 
+  // Paimon only: true if the statement compacts the buckets of a primary-key table. Its
+  // source is a VALUES clause with one row per selected bucket, see
+  // createCompactionTaskSource().
+  private boolean compactsPrimaryKey_ = false;
+
   // Target table that should be compacted. May be qualified by analyze().
   private TableName tableName_;
   private TableRef tableRef_;
-  // SELECT statement that reads the data that we want to compact.
-  private SelectStmt sourceStmt_;
+  // Statement that produces the rows to write: a SELECT that reads the data to compact,
+  // or for primary-key tables a VALUES clause with one row per selected bucket.
+  private QueryStmt sourceStmt_;
   // Output expressions that produce the final results to write to the table.
   // Set in prepareExpressions().
   // It will contain one Expr for each column of the table.
@@ -276,6 +284,7 @@ public class OptimizeStmt extends DmlStatementBase {
     explicitSortCols_ = other.explicitSortCols_;
     explicitSortingOrder_ = other.explicitSortingOrder_;
     paimonSelection_ = other.paimonSelection_;
+    compactsPrimaryKey_ = other.compactsPrimaryKey_;
     tableRef_ = other.tableRef_;
     sourceStmt_ = other.sourceStmt_;
     resultExprs_ = other.resultExprs_;
@@ -348,17 +357,20 @@ public class OptimizeStmt extends DmlStatementBase {
   }
 
   /**
-   * Analyzes an OPTIMIZE TABLE statement of an append-only Paimon table. It rewrites the
-   * selected data files with a normal scan and Paimon table sink, optionally sorting
-   * the rows of each partition. Catalogd commits the new files as a COMPACT snapshot
+   * Analyzes an OPTIMIZE TABLE statement of a Paimon table. An append-only table rewrites
+   * the selected data files with a normal scan and Paimon table sink, optionally sorting
+   * the rows of each partition. A primary-key table compacts the selected buckets, see
+   * analyzePrimaryKeyCompaction(). Catalogd commits the new files as a COMPACT snapshot
    * that replaces the selected files, see PaimonCatalogOpExecutor.
    */
   private void analyzePaimon(Analyzer analyzer) throws AnalysisException {
     FePaimonTable paimonTable = (FePaimonTable) table_;
     Analyzer.ensureTableWriteSupported(table_, false);
     boolean sort = explicitSortCols_ != null;
-    PaimonAnalyzer.analyzeOptimizeTarget(paimonTable, analyzer, sort);
+    PaimonAnalyzer.analyzeOptimizeTarget(paimonTable, analyzer, sort,
+        fileSizeThreshold_ >= 0);
     FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(paimonTable);
+    boolean primaryKey = !fileStoreTable.primaryKeys().isEmpty();
 
     List<Map<String, String>> partitions = null;
     if (partitionSet_ != null) {
@@ -372,14 +384,20 @@ public class OptimizeStmt extends DmlStatementBase {
     }
 
     try {
-      paimonSelection_ = PaimonCompactionUtil.selectFiles(fileStoreTable, partitions,
-          fileSizeThreshold_, sort);
+      paimonSelection_ = primaryKey
+          ? PaimonCompactionUtil.selectBuckets(fileStoreTable, partitions)
+          : PaimonCompactionUtil.selectFiles(fileStoreTable, partitions,
+              fileSizeThreshold_, sort);
     } catch (ImpalaRuntimeException e) {
       throw new AnalysisException(e.getMessage(), e);
     }
     if (paimonSelection_.isEmpty()) {
       paimonSelection_ = null;
       setIsNoOp();
+      return;
+    }
+    if (primaryKey) {
+      analyzePrimaryKeyCompaction(analyzer, fileStoreTable);
       return;
     }
 
@@ -412,9 +430,67 @@ public class OptimizeStmt extends DmlStatementBase {
     analyzer.getDescTbl().setTargetTable(table_);
   }
 
+  /**
+   * Sets up the rows of an OPTIMIZE of a primary-key Paimon table. The source is a VALUES
+   * clause with one row per selected bucket. The row holds the partition values of its
+   * bucket, NULL for the other table columns, and the bucket id as the last result expr.
+   * The rows are hash-exchanged on the bucket id, so each bucket goes to one instance, and
+   * the JNI writer compacts the bucket of each row. Paimon reads the bucket's files
+   * itself, so the rows carry no data.
+   */
+  private void analyzePrimaryKeyCompaction(Analyzer analyzer,
+      FileStoreTable fileStoreTable) throws AnalysisException {
+    List<Column> columns = table_.getColumnsInHiveOrder();
+    String defaultName = fileStoreTable.coreOptions().partitionDefaultName();
+    List<String> partitionKeys = fileStoreTable.partitionKeys();
+    List<SetOperationStmt.SetOperand> operands = new ArrayList<>();
+    for (PaimonCompactionUtil.BucketKey key : paimonSelection_.getBuckets()) {
+      Map<String, String> spec =
+          PaimonCompactionUtil.partitionSpec(fileStoreTable, key.getPartition());
+      Map<String, String> valueByColumn = new HashMap<>();
+      for (Map.Entry<String, String> entry : spec.entrySet()) {
+        valueByColumn.put(entry.getKey().toLowerCase(), entry.getValue());
+      }
+      List<SelectListItem> items = new ArrayList<>();
+      for (Column col : columns) {
+        String value = valueByColumn.get(col.getName());
+        Expr expr = value == null || value.equals(defaultName)
+            ? CastExpr.createExplicit(new TypeDef(col.getType()), new NullLiteral())
+            : CastExpr.createExplicit(new TypeDef(col.getType()),
+                new StringLiteral(value));
+        items.add(new SelectListItem(expr, null));
+      }
+      items.add(new SelectListItem(
+          NumericLiteral.create(key.getBucket(), Type.INT), null));
+      boolean first = operands.isEmpty();
+      SelectStmt row = new SelectStmt(new SelectList(items), new FromClause(),
+          null, null, null, null, null);
+      operands.add(new SetOperationStmt.SetOperand(row,
+          first ? null : SetOperationStmt.SetOperator.UNION,
+          first ? null : SetOperationStmt.Qualifier.ALL));
+    }
+    // A null ORDER BY keeps the planner from adding an empty SortNode over the rows.
+    ValuesStmt values = new ValuesStmt(operands, null, null);
+    values.analyze(analyzer);
+    sourceStmt_ = values;
+    resultExprs_.addAll(values.getResultExprs());
+    Preconditions.checkState(resultExprs_.size() == columns.size() + 1);
+    for (String partitionKey : partitionKeys) {
+      Column col = table_.getColumn(partitionKey.toLowerCase());
+      Preconditions.checkNotNull(col);
+      partitionKeyExprs_.add(resultExprs_.get(columns.indexOf(col)));
+    }
+    sortColumns_ = new ArrayList<>();
+    sortingOrder_ = TSortingOrder.LEXICAL;
+    setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
+    compactsPrimaryKey_ = true;
+    analyzer.getDescTbl().setTargetTable(table_);
+  }
+
   @Override
   public void reset() {
     super.reset();
+    compactsPrimaryKey_ = false;
     tableName_ = originalTableName_;
     tableRef_.reset();
     paimonSelection_ = null;
@@ -434,9 +510,14 @@ public class OptimizeStmt extends DmlStatementBase {
   public DataSink createDataSink() {
     if (table_ instanceof FePaimonTable) {
       int numNonClusteringCols = table_.getNonClusteringColumns().size();
-      return new PaimonTableSink(table_, partitionKeyExprs_,
+      PaimonTableSink sink = new PaimonTableSink(table_, partitionKeyExprs_,
           new ArrayList<>(resultExprs_.subList(0, numNonClusteringCols)), false, false,
           TableSink.Op.INSERT);
+      if (compactsPrimaryKey_) {
+        // The bucket of each row is the last result expr, see analyzePrimaryKeyCompaction.
+        sink.setCompactMode(resultExprs_.get(resultExprs_.size() - 1));
+      }
+      return sink;
     }
     TableSink tableSink = TableSink.create(table_, TableSink.Op.INSERT,
         partitionKeyExprs_, resultExprs_, new ArrayList<>(), false, true,
@@ -557,12 +638,13 @@ public class OptimizeStmt extends DmlStatementBase {
               IcebergUtil.createSlotRef(analyzer, tableRef_, col.getName()), null));
     }
     SelectList selectList = new SelectList(selectListItems);
-    sourceStmt_ = new SelectStmt(selectList, new FromClause(tableRefs), null,
+    SelectStmt select = new SelectStmt(selectList, new FromClause(tableRefs), null,
         null, null, null, null);
-    sourceStmt_.analyze(analyzer);
+    select.analyze(analyzer);
+    sourceStmt_ = select;
     // The partition keys of a Paimon table are plain columns, which are selected anyway.
     if (!(table_ instanceof FePaimonTable)) {
-      sourceStmt_.getSelectList().getItems().addAll(
+      select.getSelectList().getItems().addAll(
           ExprUtil.exprsAsSelectList(partitionKeyExprs_));
     }
   }
@@ -649,6 +731,10 @@ public class OptimizeStmt extends DmlStatementBase {
    */
   @Override
   public List<Expr> getShuffleExprs() {
+    if (compactsPrimaryKey_) {
+      // Each bucket is compacted by one instance, so all of its task rows go there.
+      return Collections.singletonList(resultExprs_.get(resultExprs_.size() - 1));
+    }
     if (table_ instanceof FePaimonTable) {
       // The rows of a bucket of a fixed bucket table must go to one writer as well.
       List<Expr> shuffleExprs = PaimonWriteUtil.buildFixedBucketShuffleExprs(
@@ -664,6 +750,9 @@ public class OptimizeStmt extends DmlStatementBase {
    * merges the rows into a single writer, to get one file per bucket.
    */
   public boolean needsSingleWriter() {
+    // A primary-key compaction writes no rows. Each task compacts one bucket, so the
+    // tasks can run on several writers.
+    if (compactsPrimaryKey_) return false;
     if (!(table_ instanceof FePaimonTable)) return false;
     FileStoreTable paimonTable =
         PaimonWriteUtil.getFileStoreTable((FePaimonTable) table_);

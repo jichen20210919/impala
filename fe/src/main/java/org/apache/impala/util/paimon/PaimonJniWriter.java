@@ -60,7 +60,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -89,6 +91,10 @@ public class PaimonJniWriter implements AutoCloseable {
   private final PaimonKeyDynamicWriter keyDynamicWriter_;
   // DISTRIBUTED cross-partition: parallel sinks use write(row, assignedBucket).
   private final boolean distributedKeyDynamicCrossPartition_;
+  // OPTIMIZE of a primary-key table: each row names a bucket to fully compact, see
+  // WriteBatch() and PrepareCommit(). No row is written.
+  private final boolean compactMode_;
+  private final Set<WrittenBucket> compactBuckets_;
   private final InternalRow.FieldGetter[] rowFieldGetters_;
   // Non-null if the Arrow batches start with a '_VALUE_KIND' column that must be turned
   // into the row kind of plain (fixed bucket) writes, e.g. for UPDATE and DELETE. The
@@ -133,12 +139,20 @@ public class PaimonJniWriter implements AutoCloseable {
         sink.isSetCross_partition_insert_mode()
             && sink.getCross_partition_insert_mode()
                 == TPaimonCrossPartitionInsertMode.DISTRIBUTED;
+    compactMode_ = sink.isSetCompact_mode() && sink.isCompact_mode();
+    compactBuckets_ = compactMode_ ? new LinkedHashSet<>() : null;
     Table table = SerializationUtils.deserialize(sink.getJni_tbl_obj());
     if (!(table instanceof FileStoreTable)) {
       throw new ImpalaRuntimeException("Paimon JNI writer requires a FileStoreTable");
     }
-    FileStoreTable writeTable =
-        ((FileStoreTable) table).copy(sink.getWrite_options());
+    Map<String, String> writeOptions = sink.getWrite_options();
+    if (compactMode_) {
+      // Paimon's compaction of one bucket needs the compaction manager, which a
+      // write-only table does not install.
+      writeOptions = new HashMap<>(writeOptions);
+      writeOptions.put(CoreOptions.WRITE_ONLY.key(), "false");
+    }
+    FileStoreTable writeTable = ((FileStoreTable) table).copy(writeOptions);
     allocator_ = new RootAllocator(Long.MAX_VALUE);
     // DISTRIBUTED cross-partition passes assigned buckets out-of-band; row kinds are not
     // prefixed as an Arrow _VALUE_KIND column (that misaligns PK projections in TableWrite).
@@ -189,7 +203,8 @@ public class PaimonJniWriter implements AutoCloseable {
         : null;
     CoreOptions coreOptions = writeTable.coreOptions();
     Integer fullCompactionDeltaCommits = coreOptions.fullCompactionDeltaCommits();
-    needFullCompaction_ = !overwriteSpec.isOverwrite()
+    // A compaction task compacts its bucket itself, see PrepareCommit().
+    needFullCompaction_ = !overwriteSpec.isOverwrite() && !compactMode_
         && coreOptions.changelogProducer() == ChangelogProducer.FULL_COMPACTION
         && fullCompactionDeltaCommits != null && fullCompactionDeltaCommits > 0;
     if (needFullCompaction_ && tableWriteImpl_ == null) {
@@ -207,7 +222,13 @@ public class PaimonJniWriter implements AutoCloseable {
         }
       };
     }
-    if (writeTable.bucketMode() == BucketMode.HASH_DYNAMIC) {
+    if (compactMode_) {
+      // The rows only name a partition and a bucket, see WriteBatch().
+      partitionKeyExtractor_ = new RowPartitionKeyExtractor(writeTable.schema());
+      bucketAssigner_ = null;
+      keyDynamicWriter_ = null;
+      rowFieldGetters_ = null;
+    } else if (writeTable.bucketMode() == BucketMode.HASH_DYNAMIC) {
       // Dynamic-bucket tables require an explicit bucket; Impala runs a single assigner.
       CoreOptions options = writeTable.coreOptions();
       partitionKeyExtractor_ = new RowPartitionKeyExtractor(writeTable.schema());
@@ -289,7 +310,14 @@ public class PaimonJniWriter implements AutoCloseable {
              Data.importVectorSchemaRoot(allocator_, array, schema, null)) {
       int rowIdx = 0;
       for (InternalRow row : arrowReader_.readBatch(root)) {
-        if (bucketAssigner_ != null) {
+        if (compactMode_) {
+          if (buckets == null || rowIdx >= buckets.length) {
+            throw new ImpalaRuntimeException(
+                "Paimon compaction WriteBatch requires per-row buckets");
+          }
+          BinaryRow partition = partitionKeyExtractor_.partition(row).copy();
+          compactBuckets_.add(new WrittenBucket(partition, buckets[rowIdx]));
+        } else if (bucketAssigner_ != null) {
           BinaryRow partition = partitionKeyExtractor_.partition(row);
           int hash = partitionKeyExtractor_.trimmedPrimaryKey(row).hashCode();
           writeRowWithBucket(row, bucketAssigner_.assign(partition, hash));
@@ -375,6 +403,13 @@ public class PaimonJniWriter implements AutoCloseable {
     }
     if (needFullCompaction_) {
       for (WrittenBucket key : writtenBuckets_) {
+        tableWrite_.compact(key.partition_, key.bucket_, true);
+      }
+    }
+    if (compactMode_) {
+      // A bucket with nothing to merge gives no compact increment, so its message is
+      // empty.
+      for (WrittenBucket key : compactBuckets_) {
         tableWrite_.compact(key.partition_, key.bucket_, true);
       }
     }

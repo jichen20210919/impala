@@ -89,6 +89,9 @@ public class PaimonTableSink extends TableSink {
       TPaimonCrossPartitionInsertMode.OFF;
   private int assignedBucketOutputExprIdx_ = -1;
   private int valueKindOutputExprIdx_ = -1;
+  // True if the sink compacts buckets (OPTIMIZE of a primary-key table) instead of
+  // writing rows. See setCompactMode().
+  private boolean compactMode_ = false;
   private PaimonOverwriteSpec overwriteSpec_ = PaimonOverwriteSpec.insert();
   private boolean hasDynamicPartitionKey_ = false;
 
@@ -184,6 +187,13 @@ public class PaimonTableSink extends TableSink {
       writeType_ = TPaimonWriteType.PAIMON_WRITE_JNI;
       return;
     }
+    if (compactMode_) {
+      // Only the JNI writer runs the full compaction of a bucket. The rows do not write
+      // data, so cross-partition inserts do not apply.
+      crossPartitionInsertMode_ = TPaimonCrossPartitionInsertMode.OFF;
+      writeType_ = TPaimonWriteType.PAIMON_WRITE_JNI;
+      return;
+    }
     writeFallbackReason_ = PaimonWriteRouter.nativeFallbackReason(mode, paimonTable_);
     if (writeFallbackReason_ == null) {
       writeType_ = TPaimonWriteType.PAIMON_WRITE_NATIVE;
@@ -224,6 +234,19 @@ public class PaimonTableSink extends TableSink {
     assignedBucketOutputExprIdx_ = outputExprs_.size() - 1;
   }
 
+  /**
+   * Makes the sink compact buckets instead of writing rows, for OPTIMIZE of a
+   * primary-key table. Each row names one bucket to compact: the partition comes from
+   * the partition key exprs and the bucket from 'bucketExpr', which is sent as the
+   * assigned bucket. The JNI writer compacts that bucket and returns its commit messages.
+   */
+  public void setCompactMode(Expr bucketExpr) {
+    Preconditions.checkState(sinkOp_ == Op.INSERT && !compactMode_);
+    compactMode_ = true;
+    outputExprs_.add(bucketExpr);
+    assignedBucketOutputExprIdx_ = outputExprs_.size() - 1;
+  }
+
   public TPaimonWriteType getWriteType(TQueryOptions queryOptions) {
     resolveWriteRouting(queryOptions);
     return writeType_;
@@ -259,6 +282,7 @@ public class PaimonTableSink extends TableSink {
     resolveWriteRouting(queryOptions);
     StringBuilder detail = new StringBuilder();
     detail.append(", OVERWRITE=").append(overwrite_);
+    if (compactMode_) detail.append(", COMPACT=true");
     if (!partitionKeyExprs_.isEmpty()) {
       List<String> keys = new ArrayList<>();
       for (Expr expr : partitionKeyExprs_) keys.add(expr.toSql());
@@ -390,6 +414,7 @@ public class PaimonTableSink extends TableSink {
     if (assignedBucketOutputExprIdx_ >= 0) {
       paimonSink.setAssigned_bucket_output_expr_idx(assignedBucketOutputExprIdx_);
     }
+    if (compactMode_) paimonSink.setCompact_mode(true);
     if (valueKindOutputExprIdx_ >= 0) {
       paimonSink.setValue_kind_output_expr_idx(valueKindOutputExprIdx_);
     }

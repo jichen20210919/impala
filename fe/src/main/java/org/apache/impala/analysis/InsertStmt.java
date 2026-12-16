@@ -1297,6 +1297,18 @@ public class InsertStmt extends DmlStatementBase {
     sortExprs_ = Expr.substituteList(sortExprs_, smap, analyzer, true);
   }
 
+  /**
+   * Replaces the result and partition key expressions. Unlike substituteResultExprs(),
+   * the replacement is positional, so equal expressions may map to different values.
+   */
+  public void setResultAndPartitionKeyExprs(List<Expr> resultExprs,
+      List<Expr> partitionKeyExprs) {
+    Preconditions.checkState(resultExprs.size() == resultExprs_.size());
+    Preconditions.checkState(partitionKeyExprs.size() == partitionKeyExprs_.size());
+    resultExprs_ = resultExprs;
+    partitionKeyExprs_ = partitionKeyExprs;
+  }
+
   @Override
   public String toSql(ToSqlOptions options) {
     StringBuilder strBuilder = new StringBuilder();

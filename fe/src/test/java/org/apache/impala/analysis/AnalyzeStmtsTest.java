@@ -5770,10 +5770,18 @@ public class AnalyzeStmtsTest extends AnalyzerTest {
         "Table is not partitioned: functional_parquet.paimon_primitive_alltypes");
     AnalysisError("optimize table paimon_partitioned sort by (nocol)", ctx,
         "Could not find SORT BY column 'nocol'");
-    AnalysisError("optimize table paimon_pk_mor", ctx,
+    // A HASH_FIXED primary-key table is compacted bucket by bucket.
+    AnalyzesOk("optimize table paimon_pk_mor", ctx);
+    AnalyzesOk("optimize table paimon_pk_mor partition (part = 1)", ctx);
+    AnalysisError("optimize table paimon_pk_mor sort by (id)", ctx,
         "Impala does not support OPTIMIZE on Paimon table "
-        + "functional_parquet.paimon_pk_mor: only append-only tables (without a primary "
-        + "key) are supported");
+        + "functional_parquet.paimon_pk_mor: SORT BY is not supported for tables with a "
+        + "primary key");
+    AnalysisError("optimize table paimon_pk_mor (file_size_threshold_mb=256)", ctx,
+        "Impala does not support OPTIMIZE on Paimon table "
+        + "functional_parquet.paimon_pk_mor: FILE_SIZE_THRESHOLD_MB is not supported for "
+        + "tables with a primary key, because the compaction rewrites every selected "
+        + "bucket");
     // SORT BY is only for Paimon tables.
     AnalysisError("optimize table iceberg_v2_no_deletes sort by (i)", ctx,
         "OPTIMIZE ... SORT BY is only supported for Paimon tables");

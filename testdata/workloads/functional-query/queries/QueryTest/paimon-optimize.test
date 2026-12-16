@@ -282,9 +282,21 @@ SORT BY is only supported for tables with 'bucket' = '-1'
 ---- QUERY
 CREATE TABLE opt_pk (id INT, name STRING, PRIMARY KEY(id)) STORED AS PAIMON
 TBLPROPERTIES ('bucket'='2');
+# A primary-key table without data is already optimized.
 OPTIMIZE TABLE opt_pk;
+---- RESULTS
+'The table is already optimized.'
+====
+---- QUERY
+# SORT BY and FILE_SIZE_THRESHOLD_MB are not supported for primary-key tables.
+OPTIMIZE TABLE opt_pk SORT BY (id);
 ---- CATCH
-only append-only tables (without a primary key) are supported
+SORT BY is not supported for tables with a primary key
+====
+---- QUERY
+OPTIMIZE TABLE opt_pk (FILE_SIZE_THRESHOLD_MB=256);
+---- CATCH
+FILE_SIZE_THRESHOLD_MB is not supported for tables with a primary key
 ====
 ---- QUERY
 # A PARTITION clause is not allowed on a table that is not partitioned.

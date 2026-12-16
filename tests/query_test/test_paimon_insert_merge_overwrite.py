@@ -72,8 +72,8 @@ class TestPaimonInsertMergeOverwrite(ImpalaTestSuite):
   def _run_overwrite(self, tbl, create_sql, seed_sql, overwrite_sql):
     self.client.execute(create_sql % tbl)
     if seed_sql:
-      self.client.execute(seed_sql % tbl)
-    self.client.execute(overwrite_sql % tbl)
+      self.client.execute(seed_sql)
+    self.client.execute(overwrite_sql)
 
   def test_pi_ow_merge_agg_whole(self, unique_database):
     """PI-OW-MERGE-AGG-WHOLE: aggregates apply to replacement input only."""

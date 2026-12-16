@@ -52,7 +52,8 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | Partial-update merge engine | SUPPORTED | `PINAT-MERGE-PARTIAL` under NATIVE | Null fields do not clobber existing values | Updated row merges non-null columns |
 | File-index bloom / bitmap write | SUPPORTED | `PINAT-FILE-INDEX-*`, `PIP-FILE-INDEX`, `PISDK-NATIVE-FILE-INDEX` | WM11 options → `.parquet.index` / `file_indexes` | Native writer emits index sidecars |
 | File-index bloom / bitmap overwrite | SUPPORTED | `PINAT-OW-FILE-INDEX-*` (`test_paimon_insert_file_index_overwrite`) | Stale index must not hide replacement rows | NATIVE-only; SDK + selective predicates |
-| NATIVE parquet/ORC overwrite | SUPPORTED | `PINAT-OW-FORMAT-*` (`test_paimon_insert_format_overwrite`) | SDK final rows after whole/static OW | Avro negative/routing remains plan 22 follow-up |
+| NATIVE parquet/ORC/Avro overwrite | SUPPORTED | `PINAT-OW-FORMAT-*` (`test_paimon_insert_format_overwrite`) | SDK final rows after whole/static OW | Parquet default + `file.format` orc/avro |
+| metastore.partitioned-table INSERT | SUPPORTED | `PI-METASTORE-PART-INSERT`; `PINATNEG-METASTORE-PART` (NATIVE reject) | JNI `BatchTableWrite` | AUTO routes JNI; native writer rejects |
 | first-row merge engine | SUPPORTED* | `test_paimon.py` C31c/C31d; `PI-OW-MERGE-FIRST-ROW-*`; `PINAT-OW-MERGE-FIRST-ROW-*` | Exists in 2.1.0 | *Requires `deletion-vectors.enabled=false` on CREATE |
 | Permission / ACL failures | UNKNOWN (gap) | Env may lack ACLs | N/A | Future env-specific coverage |
 
@@ -90,6 +91,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PI-TYPE-* | alltypes + decimal boundary / CHAR pad / DATE partition |
 | PI-HASH-DYNAMIC / PI-MOD-BUCKET | Dynamic and mod bucket modes |
 | PI-MERGE-AGG / PI-DV-WRITE | Aggregation merge engine + DV writes |
+| PI-METASTORE-PART-INSERT | `metastore.partitioned-table` append INSERT (JNI/AUTO) |
 | PI-DV-OW-AFTER-ROWS-* | DV PK INSERT OVERWRITE after existing rows (whole/static/dynamic) |
 | PI-CHANGELOG-LOOKUP* | lookup producer: merge + incremental changelog + snap counts |
 | PI-CHANGELOG-NONE* | none producer: merge; zero changelog_record_count |
@@ -281,12 +283,13 @@ writing UTC instants. Tables are bootstrapped with `PaimonSdkCreateLtzTableMain`
 
 ### Native format overwrite (plan 22, `test_paimon_insert_format_overwrite.py`)
 
-NATIVE Parquet (default) and ORC `file.format` tables keep correct final rows after
+NATIVE Parquet (default), ORC, and Avro `file.format` tables keep correct final rows after
 whole-table and static-partition INSERT OVERWRITE (SDK oracle).
 
 | ID | Requirement |
 |---|---|
 | PINAT-OW-FORMAT-PARQUET-WHOLE | Default parquet append whole-table OW |
+| PINAT-OW-FORMAT-AVRO-WHOLE | Avro property whole-table OW |
 | PINAT-OW-FORMAT-ORC-WHOLE | ORC property whole-table OW |
 | PINAT-OW-FORMAT-ORC-STATIC | ORC static partition OW |
 
@@ -386,7 +389,8 @@ assigner loads snapshot index for scoped conflicts without KEY_PART union. INSER
 
 | Gap | Why not covered here | Suggested follow-up |
 |---|---|---|
-| Paimon compaction (OPTIMIZE TABLE, sort and z-order) | **Closed:** append-only tables, including files that already have deletion vectors; partition scope; unaware and fixed bucket | `test_paimon_optimize`, `test_paimon_optimize_deletion_vectors`, `test_paimon_optimize_concurrent_compaction`, `PaimonCommitMessageUtilTest` | Primary-key and data-evolution tables are still rejected |
+| Paimon compaction (OPTIMIZE TABLE, sort and z-order) | **Closed:** append-only tables, including files that already have deletion vectors; partition scope; unaware and fixed bucket | `test_paimon_optimize`, `test_paimon_optimize_deletion_vectors`, `test_paimon_optimize_concurrent_compaction`, `PaimonCommitMessageUtilTest` | Data-evolution tables are still rejected |
+| Paimon compaction of primary-key tables (OPTIMIZE TABLE) | **Closed:** HASH_FIXED, HASH_DYNAMIC and KEY_DYNAMIC; one task per selected bucket; full compaction per bucket; COMPACT snapshot; partition scope; no SORT BY or FILE_SIZE_THRESHOLD_MB | `test_paimon_optimize_primary_key`, `test_paimon_optimize_primary_key_concurrent`, `paimon-optimize-pk.test`, `AnalyzeStmtsTest.TestOptimizePaimon`, `PaimonCommitMessageUtilTest` | Postpone-bucket tables are rejected |
 | Impala automatic commit-conflict retry | SUPPORTED (partial) | Catalogd bounded IO retry in `PaimonCatalogOpExecutor`; Paimon core handles manifest CAS | PIC-* still tolerates some harness races |
 | full-compaction changelog emission on INSERT | **Closed (plan 08):** JNI `writeAndReturn` + pre-commit `compact(..., true)` when delta-commits > 0 | `test_paimon_insert_full_compaction_changelog` |
 | Stale docs claim “Impala doesn't write changelog files” | **Closed** | `PI-CHANGELOG-LOOKUP*`; incremental section documents lookup/full-compaction emission |
@@ -406,6 +410,8 @@ assigner loads snapshot index for scoped conflicts without KEY_PART union. INSER
 | CHAR + BINARY projection mem estimate | **Closed (plan 09):** planner caps max-length BINARY in `PaimonScanNode` | `PI-TYPE-CHAR-BINARY` |
 | BINARY SELECT processing cost | **Closed (plan 09):** same caps fix negative mem/CPC cost | `PI-TYPE-BINARY` + `test_paimon_insert_char_binary` |
 | Cross-engine INSERT regression | Intentionally untouched | Existing non-Paimon INSERT suites remain the guard |
+| metastore.partitioned-table JNI INSERT e2e | **Closed** | `PI-METASTORE-PART-INSERT` |
+| NATIVE Avro INSERT OVERWRITE e2e | **Closed (plan 22)** | `PINAT-OW-FORMAT-AVRO-WHOLE` |
 
 ## How to run
 
@@ -424,11 +430,15 @@ ${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_sdk.py \
   -m "not execute_serially" -n $N
 ${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_concurrent.py \
   -m "execute_serially"
-${IMPALA_HOME}/bin/impala-py.test tests/query_test/test_paimon_insert_merge_overwrite.py \
-  -m "not execute_serially" -n $N
+for f in test_paimon_insert_merge_overwrite test_paimon_insert_bucket_overwrite \
+  test_paimon_insert_pk_mor_overwrite test_paimon_insert_char_binary \
+  test_paimon_insert_timestamp_ltz test_paimon_insert_format_overwrite \
+  test_paimon_insert_file_index_overwrite test_paimon_insert_full_compaction_changelog; do
+  ${IMPALA_HOME}/bin/impala-py.test tests/query_test/${f}.py -m "not execute_serially" -n $N
+done
 
 cd "${IMPALA_HOME}/fe"
-mvn test -Dtest="PaimonWriteRouterTest,PlannerTest#testPaimonInsert,PaimonDynamicOverwriteThriftTest,PaimonOverwriteSpecTest,PaimonCrossPartitionOverwriteScopeTest,PaimonCrossPartitionInsertPlannerTest,PaimonWriteUtilTest"
+mvn test -Dtest="PaimonWriteRouterTest,PlannerTest#testPaimonInsert,PaimonDynamicOverwriteThriftTest,PaimonOverwriteSpecTest,PaimonCrossPartitionOverwriteScopeTest,PaimonCrossPartitionInsertPlannerTest,PaimonWriteUtilTest,PaimonInsertOverwriteSpecsTest,PaimonCommitMessageUtilTest"
 cd "${IMPALA_HOME}"
 ```
 

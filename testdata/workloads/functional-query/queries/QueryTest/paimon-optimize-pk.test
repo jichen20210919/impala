@@ -1,0 +1,53 @@
+====
+---- QUERY
+# Fixed bucket primary key: each bucket is compacted and the merged rows are kept.
+CREATE TABLE opt_pk_fixed (id INT, name STRING, PRIMARY KEY(id)) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'write-only'='true');
+INSERT INTO opt_pk_fixed VALUES (1, 'a'), (2, 'b');
+INSERT INTO opt_pk_fixed VALUES (2, 'bb'), (3, 'c');
+OPTIMIZE TABLE opt_pk_fixed;
+SELECT id, name FROM opt_pk_fixed ORDER BY id;
+---- RESULTS
+1,'a'
+2,'bb'
+3,'c'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# The compaction leaves one COMPACT snapshot after the two inserts.
+SELECT commit_kind FROM $DATABASE.opt_pk_fixed.snapshots ORDER BY snapshot_id DESC LIMIT 1;
+---- RESULTS
+'COMPACT'
+---- TYPES
+STRING
+====
+---- QUERY
+# A second OPTIMIZE of the compacted table has nothing to do.
+OPTIMIZE TABLE opt_pk_fixed;
+---- RESULTS
+'The table is already optimized.'
+====
+---- QUERY
+# Cross-partition KEY_DYNAMIC: the row of id 2 moves to the partition of its last write.
+SET PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE;
+CREATE TABLE opt_pk_kd (id INT, name STRING, PRIMARY KEY(id)) PARTITIONED BY (dt STRING)
+STORED AS PAIMON TBLPROPERTIES ('bucket'='-1', 'write-only'='true');
+INSERT INTO opt_pk_kd PARTITION (dt) VALUES (1, 'a', '2024-01-01'), (2, 'b', '2024-01-01');
+INSERT INTO opt_pk_kd PARTITION (dt) VALUES (2, 'bb', '2024-01-02');
+OPTIMIZE TABLE opt_pk_kd;
+SELECT id, name, dt FROM opt_pk_kd ORDER BY id;
+---- RESULTS
+1,'a','2024-01-01'
+2,'bb','2024-01-02'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# Postpone-bucket tables are not compacted.
+CREATE TABLE opt_pk_postpone (id INT, PRIMARY KEY(id)) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='-2');
+OPTIMIZE TABLE opt_pk_postpone;
+---- CATCH
+bucket mode POSTPONE_MODE is not supported for tables with a primary key
+====

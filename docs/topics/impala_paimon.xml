@@ -767,12 +767,15 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
   [(FILE_SIZE_THRESHOLD_MB=n)]
   [SORT BY [LEXICAL | ZORDER] (col [, col ...])];</codeblock>
       <p>
-        <codeph>OPTIMIZE TABLE</codeph> supports append-only tables without data
-        evolution or row tracking. The bucket mode must be unaware
-        (<codeph>'bucket'='-1'</codeph>) or fixed. Impala rejects primary key tables.
-        Files that already have deletion vectors are rewritten without the deleted
-        rows, and the compact snapshot drops those vectors. An index of another type
-        in the same bucket, such as a file index, makes the statement fail.
+        <codeph>OPTIMIZE TABLE</codeph> supports tables without data evolution or row
+        tracking. An append-only table must use the unaware bucket mode
+        (<codeph>'bucket'='-1'</codeph>) or the fixed bucket mode. A primary key table
+        must use the fixed bucket mode, or a dynamic bucket mode
+        (<codeph>'bucket'='-1'</codeph> with a primary key). Tables with postpone
+        buckets are rejected. Files that already have deletion vectors are rewritten
+        without the deleted rows, and the compact snapshot drops those vectors. An
+        index of another type in the same bucket, such as a file index, makes the
+        statement fail.
       </p>
       <ul>
         <li>
@@ -791,6 +794,15 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
           The <codeph>PARTITION</codeph> clause limits the rewrite to the matching
           partitions. It accepts <codeph>column = literal</codeph> and
           <codeph>column IS NULL</codeph> predicates on partition columns.
+        </li>
+        <li>
+          For a primary key table, each selected bucket is compacted as a whole, so the
+          merge engine applies to the rows of that bucket. A bucket is selected if it has
+          at least two data files, or a data file below the top level of the LSM tree.
+          The statement runs one task per selected bucket, and the tasks run in parallel
+          on the executors. <codeph>SORT BY</codeph> and
+          <codeph>FILE_SIZE_THRESHOLD_MB</codeph> are not supported for primary key
+          tables.
         </li>
       </ul>
       <p>

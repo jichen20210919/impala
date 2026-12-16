@@ -311,6 +311,11 @@ struct TPaimonTableSink {
   19: optional bool is_overwrite
   20: optional bool dynamic_partition_overwrite
   21: optional map<string, string> writer_static_overwrite_partition
+  // OPTIMIZE TABLE of a primary-key table. Each row names one (partition, bucket) task
+  // through 'partition' output exprs and 'assigned_bucket_output_expr_idx'. The JNI
+  // writer runs a full compaction of that bucket and returns its commit messages
+  // instead of writing rows. Set only together with 'assigned_bucket_output_expr_idx'.
+  22: optional bool compact_mode
 }
 
 enum TPaimonOperation {

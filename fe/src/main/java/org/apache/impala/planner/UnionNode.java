@@ -27,9 +27,6 @@ import org.apache.impala.analysis.SlotRef;
 import org.apache.impala.analysis.SortInfo;
 import org.apache.impala.analysis.TupleDescriptor;
 import org.apache.impala.analysis.TupleId;
-import org.apache.impala.catalog.Type;
-import org.apache.impala.common.AnalysisException;
-import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.ThriftSerializationCtx;
 import org.apache.impala.thrift.TExecNodePhase;
 import org.apache.impala.thrift.TExplainLevel;
@@ -107,63 +104,6 @@ public class UnionNode extends PlanNode {
   }
 
   public void addConstExprList(List<Expr> exprs) { constExprLists_.add(exprs); }
-
-  /**
-   * When tuple slots are added after constant-operand UNION nodes were planned, extends
-   * each constant row to {@code expectedNumSlots} by appending {@code suffix} exprs.
-   */
-  public void padConstExprLists(int expectedNumSlots, List<Expr> suffix) {
-    int prefix = expectedNumSlots - suffix.size();
-    for (List<Expr> exprs : constExprLists_) {
-      if (exprs.size() != prefix) continue;
-      for (Expr e : suffix) exprs.add(e.clone());
-    }
-  }
-
-  /**
-   * Rebuilds {@link #materializedConstExprLists_} from {@link #constExprLists_} after
-   * {@link #padConstExprLists} when the union was already initialized.
-   */
-  /**
-   * After {@link #padConstExprLists}, coerces each constant expr to its output slot type.
-   */
-  void alignConstExprsToSlotTypes(Analyzer analyzer) throws ImpalaException {
-    if (constExprLists_.isEmpty()) return;
-    List<SlotDescriptor> slots = analyzer.getDescTbl().getTupleDesc(tupleId_).getSlots();
-    for (List<Expr> exprList : constExprLists_) {
-      Preconditions.checkState(exprList.size() == slots.size());
-      for (int i = 0; i < exprList.size(); ++i) {
-        Type slotType = slots.get(i).getType();
-        Expr expr = exprList.get(i);
-        Expr castExpr = slotType.equals(expr.getType()) ? expr : expr.castTo(slotType);
-        if (!castExpr.isAnalyzed()) castExpr.analyze(analyzer);
-        if (!slotType.equals(castExpr.getType())) {
-          throw new AnalysisException(String.format(
-              "Union constant expr %d type %s cannot match slot type %s",
-              i, castExpr.getType(), slotType));
-        }
-        exprList.set(i, castExpr);
-      }
-    }
-  }
-
-  void refreshMaterializedConstExprLists(Analyzer analyzer) {
-    if (constExprLists_.isEmpty()) return;
-    List<SlotDescriptor> slots = analyzer.getDescTbl().getTupleDesc(tupleId_).getSlots();
-    materializedConstExprLists_.clear();
-    for (List<Expr> exprList : constExprLists_) {
-      Preconditions.checkState(exprList.size() == slots.size());
-      List<Expr> newExprList = new ArrayList<>();
-      for (int i = 0; i < exprList.size(); ++i) {
-        if (slots.get(i).isMaterialized()) {
-          Expr constExpr = exprList.get(i);
-          if (!isInSubplan_) constExpr.disableCodegen();
-          newExprList.add(constExpr);
-        }
-      }
-      materializedConstExprLists_.add(newExprList);
-    }
-  }
 
   /**
    * Returns an immutable snapshot of the constant-expression list structure for tests.

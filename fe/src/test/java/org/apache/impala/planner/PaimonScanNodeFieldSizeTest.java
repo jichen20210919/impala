@@ -43,9 +43,17 @@ public class PaimonScanNodeFieldSizeTest {
   }
 
   @Test
-  public void testVarcharCapsAtDefaultLength() {
-    VarCharType wide = DataTypes.VARCHAR(10_000);
-    assertEquals(VarCharType.DEFAULT_LENGTH,
-        PaimonScanNode.estimatePaimonFieldPlannerSize(wide));
+  public void testVarcharUsesDeclaredLength() {
+    assertEquals(100,
+        PaimonScanNode.estimatePaimonFieldPlannerSize(DataTypes.VARCHAR(100)));
+  }
+
+  @Test
+  public void testStringUsesPaimonDefaultSize() {
+    VarCharType string = DataTypes.STRING();
+    assertEquals(VarCharType.MAX_LENGTH, string.getLength());
+    assertEquals(string.defaultSize(),
+        PaimonScanNode.estimatePaimonFieldPlannerSize(string));
+    assertTrue(string.defaultSize() < 1_000);
   }
 }

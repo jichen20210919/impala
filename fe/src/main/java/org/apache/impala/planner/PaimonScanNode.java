@@ -97,7 +97,6 @@ import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.DataTypeRoot;
 import org.apache.paimon.types.MapType;
 import org.apache.paimon.types.RowType;
-import org.apache.paimon.types.VarCharType;
 import org.apache.paimon.utils.JsonSerdeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -686,9 +685,6 @@ public class PaimonScanNode extends ScanNode {
     DataTypeRoot root = type.getTypeRoot();
     if (root == DataTypeRoot.BINARY || root == DataTypeRoot.VARBINARY) {
       return BinaryType.DEFAULT_LENGTH;
-    }
-    if (root == DataTypeRoot.VARCHAR) {
-      return Math.min(((VarCharType) type).getLength(), VarCharType.DEFAULT_LENGTH);
     }
     if (root == DataTypeRoot.CHAR) {
       return ((CharType) type).getLength();

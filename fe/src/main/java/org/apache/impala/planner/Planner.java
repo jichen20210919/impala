@@ -188,9 +188,9 @@ public class Planner {
       insertStmt.substituteResultExprs(rootNodeSmap, ctx_.getRootAnalyzer());
       if (!ctx_.isSingleNodeExec()) {
         PaimonCrossPartitionInsertPlanner.wrapBootstrapUnionIfNeeded(
-            ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt, fragments);
+            ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt);
         PaimonCrossPartitionInsertPlanner.wrapDistributedOverwriteMetadataIfNeeded(
-            ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt, fragments);
+            ctx_, ctx_.getRootAnalyzer(), rootFragment, insertStmt);
         // Repartition on partition keys
         rootFragment = distributedPlanner.createDmlFragment(
             rootFragment, insertStmt, ctx_.getRootAnalyzer(), fragments);
@@ -199,8 +199,6 @@ public class Planner {
         rootFragment = PaimonCrossPartitionInsertPlanner.wrapPartitionBucketExchangeIfNeeded(
             ctx_, distributedPlanner, ctx_.getRootAnalyzer(), rootFragment, insertStmt,
             fragments);
-        PaimonCrossPartitionInsertPlanner.finalizeCrossPartitionConstUnions(
-            ctx_.getRootAnalyzer(), fragments, rootFragment, insertStmt);
       }
       // Pre-insert sort materializes only InsertStmt result slots; DISTRIBUTED
       // cross-partition KEY_DYNAMIC plans need hidden metadata slots on the sink row.

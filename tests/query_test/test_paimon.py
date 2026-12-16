@@ -326,6 +326,46 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
         "select count(*) from {0}.snapshots".format(tbl))
     assert result.data == ["5"], result.data
 
+  def test_paimon_optimize_primary_key_concurrent(self, unique_database):
+    """An OPTIMIZE of a primary-key table whose buckets another statement compacted
+    first fails and leaves the table as the other statement wrote it."""
+    tbl = "{0}.pk_optimize_conflict".format(unique_database)
+    self.execute_query(
+        "create table {0} (id int, name string, primary key (id)) stored as paimon "
+        "tblproperties ('bucket'='2', 'write-only'='true')".format(tbl))
+    for i in range(4):
+      self.execute_query("insert into {0} values ({1}, 'v{1}')".format(tbl, i))
+    slow_client = self.create_impala_client()
+    errors = []
+
+    def run_slow_optimize():
+      # The statement plans its buckets, then waits before it commits.
+      try:
+        slow_client.set_configuration_option(
+            "debug_action", "CLIENT_REQUEST_UPDATE_CATALOG:SLEEP@10000")
+        slow_client.execute("optimize table {0}".format(tbl))
+      except Exception as e:
+        errors.append(str(e))
+
+    try:
+      thread = threading.Thread(target=run_slow_optimize)
+      thread.start()
+      time.sleep(5)
+      self.execute_query("optimize table {0}".format(tbl))
+      thread.join()
+    finally:
+      slow_client.close()
+    assert len(errors) == 1, errors
+    assert "modified concurrently" in errors[0], errors[0]
+    result = self.execute_query("select count(*), sum(id) from {0}".format(tbl))
+    assert result.data == ["4\t6"], result.data
+    result = self.execute_query(
+        "select count(*) from {0}.snapshots where commit_kind = 'COMPACT'".format(tbl))
+    assert result.data == ["1"], result.data
+    result = self.execute_query(
+        "select count(*) from {0}.snapshots".format(tbl))
+    assert result.data == ["5"], result.data
+
 
 @SkipIf.not_hdfs
 class TestPaimonScan(ImpalaTestSuite):
@@ -393,6 +433,11 @@ class TestPaimonScan(ImpalaTestSuite):
   def test_paimon_optimize_distributed(self, vector, unique_database):
     """OPTIMIZE TABLE with a distributed plan."""
     self.run_test_case('QueryTest/paimon-optimize-distributed', vector, unique_database)
+
+  def test_paimon_optimize_primary_key_sql(self, vector, unique_database):
+    """OPTIMIZE TABLE of primary-key tables: fixed and cross-partition KEY_DYNAMIC
+    tables keep the merged rows, and postpone-bucket tables are rejected."""
+    self.run_test_case('QueryTest/paimon-optimize-pk', vector, unique_database)
 
   def _mark_append_deletion_vectors(self, table_location, ids):
     """Writes deletion vectors for the given INT ids. Impala DELETE cannot do this on
@@ -477,6 +522,117 @@ class TestPaimonScan(ImpalaTestSuite):
           "order by snapshot_id desc limit 1".format(tbl))
       assert kind.data == ["COMPACT"], kind.data
       assert self._deletion_vector_index_count(tbl) == 0
+
+  def _pk_rows(self, tbl):
+    return self.execute_query(
+        "select id, name from {0} order by id".format(tbl)).data
+
+  def test_paimon_optimize_primary_key(self, vector, unique_database):
+    """OPTIMIZE TABLE compacts primary-key tables bucket by bucket with a distributed
+    plan. Fixed bucket, dynamic bucket, cross-partition KEY_DYNAMIC, deletion vector and
+    changelog-producer=full-compaction tables keep the rows of the merge engine, and
+    the statement leaves one COMPACT snapshot."""
+    # The tables are write-only, so the inserts leave their files unmerged. Without it
+    # every insert compacts its buckets itself and OPTIMIZE has nothing to do.
+    standard_inserts = [
+        "insert into {0} values (1, 'a'), (2, 'b')",
+        "insert into {0} values (2, 'bb'), (3, 'c')",
+        "insert into {0} values (4, 'd'), (5, 'e')",
+    ]
+    key_dynamic_inserts = [
+        "insert into {0} partition (dt) values "
+        "(1, 'a', '2024-01-01'), (2, 'b', '2024-01-01')",
+        "insert into {0} partition (dt) values "
+        "(2, 'bb', '2024-01-02'), (3, 'c', '2024-01-02')",
+        "insert into {0} partition (dt) values "
+        "(4, 'd', '2024-01-02'), (5, 'e', '2024-01-03')",
+    ]
+    expected = ["1\ta", "2\tbb", "3\tc", "4\td", "5\te"]
+    cases = [
+        # (name, CREATE, INSERTs, insert query options, expected rows)
+        ("pk_fixed",
+         "create table {0} (id int, name string, primary key (id)) stored as paimon "
+         "tblproperties ('bucket'='2', 'write-only'='true')",
+         standard_inserts, None, expected),
+        ("pk_hash_dynamic",
+         "create table {0} (id int, name string, primary key (id)) stored as paimon "
+         "tblproperties ('bucket'='-1', 'dynamic-bucket.target-row-num'='2', "
+         "'write-only'='true')",
+         standard_inserts, None, expected),
+        ("pk_key_dynamic",
+         "create table {0} (id int, name string, primary key (id)) "
+         "partitioned by (dt string) stored as paimon "
+         "tblproperties ('bucket'='-1', 'write-only'='true')",
+         key_dynamic_inserts, {'paimon_cross_partition_insert_mode': 'single'},
+         expected),
+    ]
+    for name, create, inserts, options, rows in cases:
+      tbl = "{0}.{1}".format(unique_database, name)
+      self.execute_query(create.format(tbl))
+      for stmt in inserts:
+        self.execute_query(stmt.format(tbl), query_options=options)
+      # Impala does not read the unmerged level-0 files of these tables, so the rows
+      # are only checked after OPTIMIZE has merged them.
+      files_before = int(self.execute_query(
+          "select count(*) from {0}.`files`".format(tbl)).data[0])
+      self.execute_query("optimize table {0}".format(tbl))
+      assert self._pk_rows(tbl) == rows, name
+      kind = self.execute_query(
+          "select commit_kind from {0}.snapshots "
+          "order by snapshot_id desc limit 1".format(tbl))
+      assert kind.data == ["COMPACT"], (name, kind.data)
+      compacts = self.execute_query(
+          "select count(*) from {0}.snapshots "
+          "where commit_kind = 'COMPACT'".format(tbl))
+      assert compacts.data == ["1"], (name, compacts.data)
+      files_after = int(self.execute_query(
+          "select count(*) from {0}.`files`".format(tbl)).data[0])
+      assert files_after <= files_before, (name, files_before, files_after)
+      if name == "pk_fixed":
+        # Each of the two buckets is compacted into one file.
+        assert files_after <= 2, files_after
+
+    # Deletion vectors: a DELETE on a write-only table does not take effect, so the
+    # DELETE runs on a normal table. The table is then write-only again for the inserts
+    # that leave unmerged files, and OPTIMIZE merges them with the deleted row gone.
+    tbl = "{0}.pk_dv".format(unique_database)
+    self.execute_query(
+        "create table {0} (id int, name string, primary key (id)) stored as paimon "
+        "tblproperties ('bucket'='2', 'deletion-vectors.enabled'='true')".format(tbl))
+    for stmt in standard_inserts:
+      self.execute_query(stmt.format(tbl))
+    self.execute_query("delete from {0} where id = 3".format(tbl))
+    assert self._pk_rows(tbl) == ["1\ta", "2\tbb", "4\td", "5\te"]
+    dv_count = self._deletion_vector_index_count(tbl)
+    assert dv_count > 0, dv_count
+    self.execute_query(
+        "alter table {0} set tblproperties ('write-only'='true')".format(tbl))
+    self.execute_query(
+        "insert into {0} values (6, 'f'), (7, 'g'), (8, 'h'), (9, 'i')".format(tbl))
+    self.execute_query(
+        "alter table {0} set tblproperties ('write-only'='false')".format(tbl))
+    self.execute_query("optimize table {0}".format(tbl))
+    assert self._pk_rows(tbl) == [
+        "1\ta", "2\tbb", "4\td", "5\te", "6\tf", "7\tg", "8\th", "9\ti"], tbl
+    # A bucket that OPTIMIZE does not select keeps its deletion vector.
+    assert self._deletion_vector_index_count(tbl) <= dv_count, tbl
+
+    # changelog-producer=full-compaction: the inserts already run full compaction, so
+    # OPTIMIZE finds nothing to merge and writes no snapshot.
+    tbl = "{0}.pk_changelog".format(unique_database)
+    self.execute_query(
+        "create table {0} (id int, name string, primary key (id)) stored as paimon "
+        "tblproperties ('bucket'='2', 'changelog-producer'='full-compaction', "
+        "'full-compaction.delta-commits'='100')".format(tbl))
+    for stmt in standard_inserts:
+      self.execute_query(stmt.format(tbl))
+    snapshots = self.execute_query(
+        "select count(*) from {0}.snapshots".format(tbl)).data
+    result = self.execute_query("optimize table {0}".format(tbl))
+    assert result.data == ["The table is already optimized."], result.data
+    assert self._pk_rows(tbl) == expected, tbl
+    assert self.execute_query(
+        "select count(*) from {0}.snapshots".format(tbl)).data == snapshots, tbl
 
   def test_paimon_drop_partition(self, vector, unique_database):
     """ALTER TABLE DROP PARTITION with full, partial and NULL partition specs."""
