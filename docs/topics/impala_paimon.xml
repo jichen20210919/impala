@@ -504,15 +504,18 @@ FROM paimon_fulltext_search(db.txt_t, 'hello world', 10,
         materialized rows.
       </p>
       <p>
+        File indexes that are configured with table options such as
+        <codeph>file-index.bloom-filter.columns</codeph> or
+        <codeph>file-index.bitmap.columns</codeph> let Paimon skip the data
+        files that cannot contain the value of a predicate when Impala plans
+        the scan.
+      </p>
+      <p>
         An existing table that has <codeph>ARRAY</codeph>, <codeph>MAP</codeph>,
-        or <codeph>STRUCT</codeph> columns still loads, and its other columns
-        can be queried. Reading a complex column fails.
-        Since <codeph>EXPAND_COMPLEX_TYPES</codeph> defaults to
-        <codeph>true</codeph>, so <codeph>SELECT *</codeph> expands those
-        columns and fails too. List the scalar columns, or run
-        <codeph>SET EXPAND_COMPLEX_TYPES=false</codeph> as a workaround to
-        query the table without expanding the complex columns.
-        <codeph>CREATE TABLE</codeph> rejects these column types. Virtual
+        or <codeph>STRUCT</codeph> columns can be loaded and queried, including
+        predicates on struct fields and nested structs.
+        <codeph>CREATE TABLE</codeph> rejects these column types, and Impala
+        cannot write them. Virtual
         columns such as <codeph>INPUT__FILE__NAME</codeph>,
         <codeph>FILE__POSITION</codeph>,
         <codeph>PARTITION__VALUE__SERIALIZED</codeph>, and
@@ -1131,11 +1134,32 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         Impala rejects the following statements on a Paimon table:
       </p>
       <ul>
-        <li><codeph>CREATE TABLE AS SELECT</codeph> and
-          <codeph>CREATE TABLE LIKE</codeph></li>
         <li><codeph>ALTER TABLE</codeph> statements other than the ones listed in
-          <xref href="#impala_paimon/paimon_alter">Altering Paimon tables</xref></li>
+          <xref href="#impala_paimon/paimon_alter">Altering Paimon tables</xref>,
+          for example <codeph>ADD PARTITION</codeph>, <codeph>SET LOCATION</codeph>
+          and any statement with a <codeph>PARTITION</codeph> clause</li>
+        <li><codeph>UPDATE</codeph>, <codeph>DELETE</codeph> and
+          <codeph>MERGE</codeph> unless the table has a primary key, uses
+          fixed buckets (<codeph>bucket</codeph> greater than 0) and the
+          <codeph>deduplicate</codeph> merge engine, and is written by the JNI
+          writer (not <codeph>PAIMON_WRITE_TYPE=NATIVE</codeph>). These
+          statements cannot change primary key or partitioning columns, and
+          they are not supported on append-only, row-tracking and
+          data-evolution tables.</li>
+        <li><codeph>INSERT</codeph> into tables that use postpone buckets
+          (<codeph>bucket</codeph> = -2) or
+          <codeph>changelog-producer</codeph> = <codeph>input</codeph></li>
+        <li><codeph>CREATE TABLE</codeph> with <codeph>ARRAY</codeph>,
+          <codeph>MAP</codeph>, <codeph>ROW</codeph> or <codeph>TIME</codeph>
+          columns</li>
+        <li><codeph>OPTIMIZE TABLE</codeph> on tables with postpone buckets,
+          row tracking or data evolution</li>
       </ul>
+      <p>
+        Impala has no statements to create or delete Paimon tags and branches.
+        It reads existing tags (time travel) and branches
+        (<codeph>db.tbl.branch_NAME</codeph>). It also has no bucket-aware joins.
+      </p>
       <p>
         Impala also does not provide HDFS caching or a JDBC catalog for Paimon
         tables. REST catalog support is limited to external tables registered

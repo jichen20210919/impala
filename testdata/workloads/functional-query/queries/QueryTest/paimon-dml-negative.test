@@ -1,0 +1,100 @@
+# Eligibility gate of UPDATE, DELETE and MERGE on Paimon tables: merge engine, bucket
+# mode and write type.
+====
+---- QUERY
+CREATE TABLE dmlneg_partial (id INT, a STRING, PRIMARY KEY(id))
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'merge-engine'='partial-update');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE dmlneg_first_row (id INT, a STRING, PRIMARY KEY(id))
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'merge-engine'='first-row',
+  'deletion-vectors.enabled'='false');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE dmlneg_dynamic (id INT, a STRING, PRIMARY KEY(id))
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='-1');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE dmlneg_fixed (id INT, a STRING, PRIMARY KEY(id))
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE dmlneg_src (id INT, a STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+UPDATE dmlneg_partial SET a = 'x' WHERE id = 1;
+---- CATCH
+merge engine 'partial-update' is not supported
+====
+---- QUERY
+DELETE FROM dmlneg_partial WHERE id = 1;
+---- CATCH
+merge engine 'partial-update' is not supported
+====
+---- QUERY
+MERGE INTO dmlneg_partial t USING dmlneg_src s ON t.id = s.id
+WHEN MATCHED THEN DELETE;
+---- CATCH
+merge engine 'partial-update' is not supported
+====
+---- QUERY
+UPDATE dmlneg_first_row SET a = 'x' WHERE id = 1;
+---- CATCH
+merge engine 'first-row' is not supported
+====
+---- QUERY
+MERGE INTO dmlneg_first_row t USING dmlneg_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.a);
+---- CATCH
+merge engine 'first-row' is not supported
+====
+---- QUERY
+UPDATE dmlneg_dynamic SET a = 'x' WHERE id = 1;
+---- CATCH
+bucket mode HASH_DYNAMIC is not supported
+====
+---- QUERY
+DELETE FROM dmlneg_dynamic WHERE id = 1;
+---- CATCH
+bucket mode HASH_DYNAMIC is not supported
+====
+---- QUERY
+MERGE INTO dmlneg_dynamic t USING dmlneg_src s ON t.id = s.id
+WHEN MATCHED THEN DELETE;
+---- CATCH
+bucket mode HASH_DYNAMIC is not supported
+====
+---- QUERY
+# The native writer cannot write row kinds, so UPDATE, DELETE and MERGE are rejected.
+SET PAIMON_WRITE_TYPE=NATIVE;
+UPDATE dmlneg_fixed SET a = 'x' WHERE id = 1;
+---- CATCH
+Impala cannot use native UPDATE on Paimon table
+====
+---- QUERY
+SET PAIMON_WRITE_TYPE=NATIVE;
+DELETE FROM dmlneg_fixed WHERE id = 1;
+---- CATCH
+Impala cannot use native DELETE on Paimon table
+====
+---- QUERY
+SET PAIMON_WRITE_TYPE=NATIVE;
+MERGE INTO dmlneg_fixed t USING dmlneg_src s ON t.id = s.id
+WHEN MATCHED THEN DELETE;
+---- CATCH
+Impala cannot use native MERGE on Paimon table
+====

@@ -19,6 +19,8 @@ package org.apache.impala.analysis;
 
 import org.apache.impala.catalog.Table;
 import org.apache.impala.compat.MetastoreShim;
+import org.apache.impala.thrift.TPaimonWriteTypeMode;
+import org.apache.impala.thrift.TQueryOptions;
 import org.junit.Test;
 
 /**
@@ -648,5 +650,34 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
             + "when matched then delete",
         "Impala does not support MERGE on Paimon table "
             + "functional_parquet.paimon_non_partitioned: the table has no primary key");
+  }
+
+  /**
+   * UPDATE, DELETE and MERGE need a primary-key table in HASH_FIXED bucket mode with the
+   * deduplicate merge engine and the JNI writer.
+   */
+  @Test
+  public void TestPaimonModifyGates() {
+    String dyn = "functional_parquet.paimon_key_dynamic_cp";
+    String reason = "bucket mode KEY_DYNAMIC is not supported";
+    AnalysisError("update " + dyn + " set name = 'x' where id = 1",
+        "Impala does not support UPDATE on Paimon table " + dyn + ": " + reason);
+    AnalysisError("delete from " + dyn + " where id = 1",
+        "Impala does not support DELETE on Paimon table " + dyn + ": " + reason);
+    AnalysisError("merge into " + dyn + " t using " + dyn + " s on t.id = s.id "
+            + "when matched then delete",
+        "Impala does not support MERGE on Paimon table " + dyn + ": " + reason);
+
+    TQueryOptions nativeOpts = new TQueryOptions();
+    nativeOpts.setPaimon_write_type(TPaimonWriteTypeMode.NATIVE);
+    String pk = "functional_parquet.paimon_pk_mor";
+    AnalysisError("update " + pk + " set name = 'x' where id = 1",
+        createAnalysisCtx(nativeOpts),
+        "Impala cannot use native UPDATE on Paimon table " + pk);
+    AnalysisError("delete from " + pk + " where id = 1", createAnalysisCtx(nativeOpts),
+        "Impala cannot use native DELETE on Paimon table " + pk);
+    AnalysisError("merge into " + pk + " t using " + pk + " s on t.id = s.id "
+            + "when matched then delete", createAnalysisCtx(nativeOpts),
+        "Impala cannot use native MERGE on Paimon table " + pk);
   }
 }

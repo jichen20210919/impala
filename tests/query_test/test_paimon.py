@@ -220,6 +220,11 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
   def test_paimon_merge(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-merge', vector, unique_database)
 
+  def test_paimon_dml_negative(self, vector, unique_database):
+    """UPDATE, DELETE and MERGE are rejected for merge engines, bucket modes and the
+    NATIVE write type that the JNI row-kind writer does not support."""
+    self.run_test_case('QueryTest/paimon-dml-negative', vector, unique_database)
+
   def _stage_load_source(self, db, name, columns, rows, file_format='PARQUET',
       num_files=1):
     """Creates the directory /tmp/<db>/<name>/ with 'num_files' data files of the given
@@ -685,6 +690,35 @@ class TestPaimonScan(ImpalaTestSuite):
         assert counter in profile, counter
       assert (re.search(r"- PaimonJniSplits: [1-9]", profile)
           or re.search(r"- PaimonJniRows: [1-9]", profile))
+
+  def _scan_rows_read(self, sql, exec_option):
+    """Returns the number of rows that the Paimon scan of 'sql' read."""
+    profile = self.execute_query(sql, exec_option).runtime_profile
+    counts = re.findall(r"- RowsRead: (\d+)", profile)
+    assert counts, profile
+    return int(counts[0])
+
+  @pytest.mark.parametrize("index_option",
+      ["file-index.bloom-filter.columns", "file-index.bitmap.columns"])
+  def test_paimon_file_index_pruning(self, vector, unique_database, index_option):
+    """A file index on a column lets Paimon skip the data files that cannot contain the
+    value of an equality predicate. Every file has the same min and max name, so the
+    column stats alone cannot skip a file."""
+    tbl = '%s.file_index_prune' % unique_database
+    self.execute_query(
+        "create table %s (id int, name string) stored as paimon "
+        "tblproperties ('bucket'='-1', '%s'='name')" % (tbl, index_option))
+    for i in range(4):
+      self.execute_query("insert into %s values (%d, 'a'), (%d, 'z'), (%d, 'm%d')"
+          % (tbl, 3 * i, 3 * i + 1, 3 * i + 2, i))
+    exec_option = vector.get_value('exec_option')
+    all_rows = self._scan_rows_read(
+        "select id from %s where id %% 100 = 5" % tbl, exec_option)
+    assert all_rows == 12, all_rows
+    sql = "select id from %s where name = 'm2'" % tbl
+    assert self.execute_query(sql, exec_option).data == ['8']
+    pruned = self._scan_rows_read(sql, exec_option)
+    assert pruned < all_rows, (pruned, all_rows)
 
   def test_paimon_incremental(self, vector, unique_database):
     """FOR SYSTEM_VERSION BETWEEN queries reading the changes between two snapshots.
