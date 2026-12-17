@@ -108,6 +108,21 @@ public class PaimonNativeHdfsReadEligibilityTest {
     assertEquals("UNSUPPORTED_FILE_SCHEMA:data-evolution", check(schema));
   }
 
+  /**
+   * The row lineage columns of a row-tracking table (row_id and sequence_number) are
+   * not read by the native scan, even without data evolution.
+   */
+  @Test
+  public void testRowTrackingIneligible() throws Exception {
+    Schema schema = Schema.newBuilder()
+        .column("id", DataTypes.INT())
+        .column("name", DataTypes.STRING())
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.ROW_TRACKING_ENABLED.key(), "true")
+        .build();
+    assertEquals("UNSUPPORTED_ROW_TRACKING:row-tracking", check(schema));
+  }
+
   @Test
   public void testIndexedSplitIneligible() throws Exception {
     assertEquals("UNKNOWN_SPLIT_TYPE:index-split", checkWithSplits(

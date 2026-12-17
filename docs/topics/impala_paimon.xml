@@ -1172,6 +1172,10 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           columns</li>
         <li><codeph>OPTIMIZE TABLE</codeph> on tables with postpone buckets,
           row tracking or data evolution</li>
+        <li><codeph>UPDATE</codeph>, <codeph>DELETE</codeph> and <codeph>MERGE</codeph>
+          on row-tracking and data-evolution tables. <codeph>INSERT</codeph> works on
+          these tables, and the <codeph>row_id</codeph> and
+          <codeph>sequence_number</codeph> columns are read with the JNI scan.</li>
       </ul>
       <p>
         Impala has no statements to create or delete Paimon tags and branches.

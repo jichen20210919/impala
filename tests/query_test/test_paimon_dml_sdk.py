@@ -120,6 +120,22 @@ class TestPaimonDmlSdk(ImpalaTestSuite):
     self._assert_rows(tbl, 'id, name',
         ['id=1|name=a', 'id=2|name=b', 'id=3|name=c', 'id=3|name=cc'])
 
+  def test_row_tracking_insert(self, unique_database):
+    """The rows that the JNI and native writers insert into row-tracking tables are the
+    rows the Paimon SDK reads."""
+    for name, props in (
+        ('rt', "'row-tracking.enabled'='true'"),
+        ('de', "'row-tracking.enabled'='true','data-evolution.enabled'='true'")):
+      tbl = '%s.%s' % (unique_database, name)
+      self.client.execute("create table %s (id int, name string) stored as paimon "
+          "tblproperties (%s)" % (tbl, props))
+      self.client.execute("set paimon_write_type=jni")
+      self.client.execute("insert into %s values (1,'a'),(2,'b')" % tbl)
+      self.client.execute("set paimon_write_type=native")
+      self.client.execute("insert into %s values (3,'c')" % tbl)
+      self.client.execute("set paimon_write_type=auto")
+      self._assert_rows(tbl, 'id, name', ['id=1|name=a', 'id=2|name=b', 'id=3|name=c'])
+
   def test_partial_update_delete(self, unique_database):
     """DELETE on a partial-update table that removes the record on delete."""
     tbl = '%s.pu' % unique_database

@@ -1,0 +1,100 @@
+# INSERT into tables with 'row-tracking.enabled' and with data evolution. The JNI and the
+# native writer both assign row ids and sequence numbers when the commit is made.
+====
+---- QUERY
+CREATE TABLE rt (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('row-tracking.enabled'='true');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE de (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('row-tracking.enabled'='true', 'data-evolution.enabled'='true');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# Each INSERT is one commit: the rows get the next row ids and a new sequence number.
+SET PAIMON_WRITE_TYPE=JNI;
+INSERT INTO rt VALUES (1, 'a'), (2, 'b');
+INSERT INTO rt VALUES (3, 'c');
+SELECT id, name, row_id, sequence_number FROM rt ORDER BY id;
+---- RESULTS
+1,'a',0,1
+2,'b',1,1
+3,'c',2,2
+---- TYPES
+INT, STRING, BIGINT, BIGINT
+====
+---- QUERY
+SET PAIMON_WRITE_TYPE=NATIVE;
+INSERT INTO rt VALUES (4, 'd');
+SELECT id, name, row_id, sequence_number FROM rt ORDER BY id;
+---- RESULTS
+1,'a',0,1
+2,'b',1,1
+3,'c',2,2
+4,'d',3,3
+---- TYPES
+INT, STRING, BIGINT, BIGINT
+====
+---- QUERY
+SET PAIMON_WRITE_TYPE=JNI;
+INSERT INTO de VALUES (1, 'a'), (2, 'b');
+INSERT INTO de VALUES (3, 'c');
+SET PAIMON_WRITE_TYPE=NATIVE;
+INSERT INTO de VALUES (4, 'd');
+SELECT id, name, row_id, sequence_number FROM de ORDER BY id;
+---- RESULTS
+1,'a',0,1
+2,'b',1,1
+3,'c',2,2
+4,'d',3,3
+---- TYPES
+INT, STRING, BIGINT, BIGINT
+====
+---- QUERY
+# The row lineage columns need the JNI scan. The native scan is refused for the table,
+# and AUTO picks the JNI scan.
+SET PAIMON_SCAN_TYPE=NATIVE_HDFS;
+SELECT count(*) FROM rt;
+---- CATCH
+NATIVE_HDFS is not eligible
+====
+---- QUERY
+SET PAIMON_SCAN_TYPE=AUTO;
+SELECT max(row_id), count(*) FROM rt;
+---- RESULTS
+3,4
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+SET PAIMON_SCAN_TYPE=AUTO;
+EXPLAIN SELECT id FROM rt;
+---- RESULTS: VERIFY_IS_SUBSET
+row_regex:.*SCAN PAIMON.*
+====
+---- QUERY
+# UPDATE, DELETE and MERGE with matched cases need a primary key.
+UPDATE rt SET name = 'x' WHERE id = 1;
+---- CATCH
+Impala does not support UPDATE on Paimon table
+====
+---- QUERY
+DELETE FROM rt WHERE id = 1;
+---- CATCH
+Impala does not support DELETE on Paimon table
+====
+---- QUERY
+# An insert-only MERGE is not supported on a row-tracking table.
+CREATE TABLE rt_src (id INT, name STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+MERGE INTO rt t USING rt_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+---- CATCH
+tables with data evolution or row tracking are not supported
+====

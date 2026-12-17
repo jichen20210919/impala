@@ -108,6 +108,11 @@ public final class PaimonNativeHdfsReadEligibility {
     if (dataEvolutionEnabled(options)) {
       return ineligible(DATA_EVOLUTION + ":data-evolution");
     }
+    // The native scan cannot produce the row lineage columns row_id and
+    // sequence_number.
+    if (Boolean.parseBoolean(options.get(CoreOptions.ROW_TRACKING_ENABLED.key()))) {
+      return ineligible(UNSUPPORTED_ROW_TRACKING + ":row-tracking");
+    }
     String fileFormat = new CoreOptions(options).fileFormatString();
     String formatReason = formatReason(fileFormat);
     if (formatReason != null) return ineligible(formatReason);

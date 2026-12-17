@@ -224,6 +224,10 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
     """Insert-only MERGE on append-only tables."""
     self.run_test_case('QueryTest/paimon-merge-append', vector, unique_database)
 
+  def test_paimon_row_tracking_insert(self, vector, unique_database):
+    """INSERT into row-tracking and data-evolution tables, and reading them."""
+    self.run_test_case('QueryTest/paimon-row-tracking-insert', vector, unique_database)
+
   def test_paimon_dml_negative(self, vector, unique_database):
     """UPDATE, DELETE and MERGE are rejected for merge engines, bucket modes and the
     NATIVE write type that the JNI row-kind writer does not support."""
