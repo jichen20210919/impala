@@ -629,4 +629,24 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
     AnalysisError("delete from functional_parquet.paimon_pk_mor",
         "For deleting every row, please use TRUNCATE.");
   }
+
+  @Test
+  public void TestPaimonMerge() {
+    AnalyzesOk("merge into functional_parquet.paimon_pk_mor t "
+        + "using functional_parquet.paimon_pk_mor s on t.id = s.id "
+        + "when matched then update set name = s.name");
+    AnalyzesOk("merge into functional_parquet.paimon_pk_mor t "
+        + "using functional_parquet.paimon_pk_mor s on t.id = s.id "
+        + "when matched and s.id > 1 then delete");
+    AnalysisError("merge into functional_parquet.paimon_pk_mor t "
+            + "using functional_parquet.paimon_pk_mor s on t.id = s.id "
+            + "when matched then update set id = s.id",
+        "Cannot UPDATE primary key column 'id' of Paimon table "
+            + "functional_parquet.paimon_pk_mor in a MERGE statement");
+    AnalysisError("merge into functional_parquet.paimon_non_partitioned t "
+            + "using functional_parquet.paimon_pk_mor s on t.userid = s.id "
+            + "when matched then delete",
+        "Impala does not support MERGE on Paimon table "
+            + "functional_parquet.paimon_non_partitioned: the table has no primary key");
+  }
 }

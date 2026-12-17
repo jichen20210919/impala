@@ -442,6 +442,8 @@ public class PaimonCatalogOpExecutor {
         opLabel = "UPDATE";
       } else if (param.getOperation() == TPaimonOperation.DELETE) {
         opLabel = "DELETE";
+      } else if (param.getOperation() == TPaimonOperation.MERGE) {
+        opLabel = "MERGE";
       } else if (param.getOperation() == TPaimonOperation.COMPACT) {
         opLabel = "COMPACT";
       } else {

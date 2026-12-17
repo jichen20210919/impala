@@ -1,0 +1,170 @@
+# Paimon MERGE on primary-key tables.
+====
+---- QUERY
+CREATE TABLE merge_tgt (
+  id INT,
+  name STRING,
+  amount DECIMAL(10,2),
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE merge_src (id INT, name STRING, amount DECIMAL(10,2)) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# A MERGE with a DELETE, an UPDATE and an INSERT case.
+INSERT INTO merge_tgt VALUES (1, 'a', 1.10), (2, 'b', 2.20), (3, 'c', 3.30);
+INSERT INTO merge_src VALUES (1, 'aa', 11.11), (3, 'c', 0.00), (4, 'd', 4.40);
+MERGE INTO merge_tgt t USING merge_src s ON t.id = s.id
+WHEN MATCHED AND s.id = 3 THEN DELETE
+WHEN MATCHED THEN UPDATE SET name = s.name, amount = s.amount
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name, s.amount);
+SELECT * FROM merge_tgt ORDER BY id;
+---- RESULTS
+1,'aa',11.11
+2,'b',2.20
+4,'d',4.40
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# Only MATCHED cases, with an expression as the new value.
+MERGE INTO merge_tgt t USING merge_src s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET
+  amount = CAST(t.amount + 1 AS DECIMAL(10,2));
+SELECT * FROM merge_tgt ORDER BY id;
+---- RESULTS
+1,'aa',12.11
+2,'b',2.20
+4,'d',5.40
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# Rows that match no case are not changed.
+MERGE INTO merge_tgt t USING merge_src s ON t.id = s.id
+WHEN MATCHED AND s.id > 100 THEN DELETE
+WHEN NOT MATCHED AND s.id > 100 THEN INSERT VALUES (s.id, s.name, s.amount);
+SELECT count(*) FROM merge_tgt;
+---- RESULTS
+3
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The source can be a subquery, and the INSERT can have a column list.
+MERGE INTO merge_tgt t
+USING (SELECT CAST(id + 10 AS INT) AS id, name FROM merge_src) s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT (id, name) VALUES (s.id, s.name);
+SELECT id, name, amount FROM merge_tgt WHERE id > 10 ORDER BY id;
+---- RESULTS
+11,'aa',NULL
+13,'c',NULL
+14,'d',NULL
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+# Only DELETE cases.
+MERGE INTO merge_tgt t USING merge_src s ON t.id = s.id + 10
+WHEN MATCHED THEN DELETE;
+SELECT id FROM merge_tgt ORDER BY id;
+---- RESULTS
+1
+2
+4
+---- TYPES
+INT
+====
+---- QUERY
+# A target row that matches more than one source row is an error.
+INSERT INTO merge_src VALUES (1, 'dup', 0.50);
+MERGE INTO merge_tgt t USING merge_src s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET name = s.name;
+---- CATCH
+Duplicate row found: one target table row matched more than one source row
+====
+---- QUERY
+# The failed MERGE did not change the table.
+SELECT * FROM merge_tgt ORDER BY id;
+---- RESULTS
+1,'aa',12.11
+2,'b',2.20
+4,'d',5.40
+---- TYPES
+INT, STRING, DECIMAL
+====
+---- QUERY
+EXPLAIN MERGE INTO merge_tgt t USING merge_src s ON t.id = s.id
+WHEN MATCHED THEN DELETE;
+---- RESULTS: VERIFY_IS_SUBSET
+row_regex:.*MERGE INTO PAIMON.*
+row_regex:.*MERGE.*
+---- TYPES
+STRING
+====
+---- QUERY
+CREATE TABLE part_merge_tgt (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+PARTITIONED BY (dt STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE part_merge_src (id INT, name STRING, dt STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# MERGE on a partitioned table.
+INSERT INTO part_merge_tgt PARTITION(dt='2024-01-01')
+  VALUES (1, 'a'), (2, 'b');
+INSERT INTO part_merge_tgt PARTITION(dt='2024-01-02') VALUES (3, 'c');
+INSERT INTO part_merge_src VALUES (1, 'aa', '2024-01-01'), (3, 'c', '2024-01-02'),
+  (4, 'd', '2024-01-03');
+MERGE INTO part_merge_tgt t USING part_merge_src s ON t.id = s.id AND t.dt = s.dt
+WHEN MATCHED AND s.id = 3 THEN DELETE
+WHEN MATCHED THEN UPDATE SET name = s.name
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name, s.dt);
+SELECT id, name, dt FROM part_merge_tgt ORDER BY id, dt;
+---- RESULTS
+1,'aa','2024-01-01'
+2,'b','2024-01-01'
+4,'d','2024-01-03'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+MERGE INTO merge_tgt t USING merge_src s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET id = s.id;
+---- CATCH
+Cannot UPDATE primary key column 'id' of Paimon table
+====
+---- QUERY
+MERGE INTO part_merge_tgt t USING part_merge_src s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET dt = s.dt;
+---- CATCH
+Cannot UPDATE partitioning column 'dt' of Paimon table
+====
+---- QUERY
+CREATE TABLE merge_append_tgt (id INT, name STRING) STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+MERGE INTO merge_append_tgt t USING merge_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+---- CATCH
+Impala does not support MERGE on Paimon table
+====

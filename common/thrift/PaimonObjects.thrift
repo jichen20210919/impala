@@ -324,6 +324,9 @@ enum TPaimonOperation {
   DELETE = 2
   // OPTIMIZE TABLE: the new files replace 'files_to_replace' in a COMPACT snapshot.
   COMPACT = 3
+  // MERGE INTO: the sinks write UPDATE_AFTER, DELETE and INSERT rows like UPDATE and
+  // DELETE, so the commit is the same as for those statements.
+  MERGE = 4
 }
 
 // Describes the files an OPTIMIZE TABLE statement of a Paimon table replaces.

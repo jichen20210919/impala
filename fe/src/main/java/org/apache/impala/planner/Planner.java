@@ -467,10 +467,11 @@ public class Planner {
     MergeStmt mergeStmt = ctx_.getAnalysisResult().getMergeStmt();
     FeTable targetTable = mergeStmt.getTargetTable();
     Preconditions.checkNotNull(targetTable);
-    // MERGE is currently only implemented for Iceberg targets. Fail fast here so we
-    // notice if that ever changes without revisiting the lineage code below.
-    Preconditions.checkState(targetTable instanceof FeIcebergTable,
-        "MERGE lineage: expected an Iceberg target table, got %s",
+    // MERGE is currently only implemented for Iceberg and Paimon targets. Fail fast here
+    // so we notice if that ever changes without revisiting the lineage code below.
+    Preconditions.checkState(
+        targetTable instanceof FeIcebergTable || targetTable instanceof FePaimonTable,
+        "MERGE lineage: expected an Iceberg or Paimon target table, got %s",
         targetTable.getClass().getSimpleName());
     // Union the per-case assignment sets: label a column iff at least one UPDATE
     // or INSERT case actually assigns it.

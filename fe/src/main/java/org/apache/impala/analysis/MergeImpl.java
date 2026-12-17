@@ -39,6 +39,13 @@ public interface MergeImpl {
   void analyze(Analyzer analyzer) throws AnalysisException;
 
   /**
+   * Validates the implementation specific restrictions of the merge cases. Called after
+   * the merge cases are analyzed.
+   * @throws AnalysisException if a merge case is not supported by the implementation
+   */
+  default void validateCases() throws AnalysisException {}
+
+  /**
    * Creates a data sink for the merge statement; for example, the Iceberg implementation
    * requires a specialized multi data sink to write data and delete files simultaneously.
    * @return DataSink

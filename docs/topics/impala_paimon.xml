@@ -830,8 +830,8 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
         Impala writes one <codeph>UPDATE_AFTER</codeph> (<codeph>+U</codeph>) row per
         updated record with the full row image after applying the assignments. On
         fixed-bucket tables, rows are hash-partitioned on the partition keys and bucket
-        keys before the write, like <codeph>INSERT</codeph>. <codeph>MERGE</codeph> and
-        <codeph>UPDATE</codeph> on append-only tables are not supported yet.
+        keys before the write, like <codeph>INSERT</codeph>. <codeph>UPDATE</codeph> on
+        append-only tables is not supported yet.
       </p>
     </conbody>
   </concept>
@@ -851,6 +851,34 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
         Impala writes one <codeph>DELETE</codeph> (<codeph>-D</codeph>) row per removed
         record with the full existing row image. Rows are hash-partitioned on the partition
         keys and bucket keys before the write, like <codeph>UPDATE</codeph>.
+      </p>
+    </conbody>
+  </concept>
+
+  <concept id="paimon_merge">
+    <title>Merging into Paimon tables</title>
+    <conbody>
+      <p>
+        <codeph>MERGE INTO</codeph> is supported on the primary-key Paimon tables that
+        support <codeph>UPDATE</codeph> and <codeph>DELETE</codeph>, with the same
+        restrictions. Append-only tables without a primary key cannot be the target of
+        a <codeph>MERGE</codeph> statement. The primary-key and partitioning columns
+        cannot appear in the <codeph>SET</codeph> clause of a
+        <codeph>WHEN MATCHED THEN UPDATE</codeph> case.
+      </p>
+      <p>
+        Impala writes one <codeph>DELETE</codeph> row for each row of a
+        <codeph>DELETE</codeph> case and one <codeph>UPDATE_AFTER</codeph> row with the
+        full row image for each row of an <codeph>UPDATE</codeph> or
+        <codeph>INSERT</codeph> case. Rows are hash-partitioned on the partition keys
+        and bucket keys before the write, like <codeph>UPDATE</codeph>. The statement
+        fails if a target row matches more than one source row.
+      </p>
+      <p>
+        A <codeph>WHEN NOT MATCHED THEN INSERT</codeph> case writes the new row by its
+        primary key. If the <codeph>ON</codeph> clause does not compare the full primary
+        key and the primary key of a source row already exists in the table, the
+        existing row is replaced.
       </p>
     </conbody>
   </concept>
@@ -1103,7 +1131,6 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         Impala rejects the following statements on a Paimon table:
       </p>
       <ul>
-        <li><codeph>MERGE</codeph></li>
         <li><codeph>CREATE TABLE AS SELECT</codeph> and
           <codeph>CREATE TABLE LIKE</codeph></li>
         <li><codeph>ALTER TABLE</codeph> statements other than the ones listed in

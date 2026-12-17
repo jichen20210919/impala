@@ -69,6 +69,10 @@ class IcebergMergePlanNode : public PlanNode {
   /// Exprs used to identify the partitioning properties of a record
   std::vector<ScalarExpr*> partition_meta_exprs_;
 
+  /// Exprs that identify a target row if it has no file path and position, e.g. the
+  /// primary key of a Paimon table. They are only evaluated on the input row.
+  std::vector<ScalarExpr*> target_ident_exprs_;
+
   /// The identifier of the merge action tuple that contains the information whether
   /// the output row should be updated, deleted or inserted.
   TTupleId merge_action_tuple_id_ = -1;
@@ -115,6 +119,9 @@ class IcebergMergeNode : public ExecNode {
   bool IsDuplicateTargetRowIdent(TupleRow* actual_row);
   void SavePreviousRowPtrAndIdent(TupleRow* actual_row);
 
+  /// Returns the 64-bit hash of the values of 'target_ident_evaluators_' of 'row'.
+  uint64_t HashTargetIdent(TupleRow* row);
+
   std::vector<IcebergMergeCase*> matched_cases_;
   std::vector<IcebergMergeCase*> not_matched_by_target_cases_;
   std::vector<IcebergMergeCase*> not_matched_by_source_cases_;
@@ -127,6 +134,8 @@ class IcebergMergeNode : public ExecNode {
   std::vector<ScalarExpr*> partition_meta_exprs_;
   std::vector<ScalarExprEvaluator*> row_meta_evaluators_;
   std::vector<ScalarExprEvaluator*> partition_meta_evaluators_;
+  std::vector<ScalarExpr*> target_ident_exprs_;
+  std::vector<ScalarExprEvaluator*> target_ident_evaluators_;
   ScalarExprEvaluator* row_present_evaluator_;
 
   /// Pointer to the last processed tuple row from target table, used for duplicate
@@ -138,6 +147,9 @@ class IcebergMergeNode : public ExecNode {
   std::string_view previous_row_file_path_;
   /// Previous target row's file path materialized as a string
   std::string previous_row_file_path_materialized_;
+  /// Hash of the previous target row's 'target_ident_evaluators_' values. It is used
+  /// instead of the file path and position if 'target_ident_evaluators_' is not empty.
+  uint64_t previous_row_ident_hash_ = 0;
 
   /// Index of the merge action tuple in the row descriptor
   int merge_action_tuple_idx_ = -1;

@@ -404,6 +404,17 @@ public class PaimonAnalyzer {
   }
 
   /**
+   * Check that the target of a MERGE statement is a primary-key Paimon table that the
+   * JNI writer can write with row kinds. MERGE emits UPDATE_AFTER rows for the UPDATE
+   * and INSERT cases and DELETE rows for the DELETE cases, so the same tables as for
+   * UPDATE and DELETE are supported.
+   */
+  public static void analyzeMergeTarget(FePaimonTable table, Analyzer analyzer)
+      throws AnalysisException {
+    analyzeModifyTarget(table, analyzer, "MERGE");
+  }
+
+  /**
    * Check that 'table' is a Paimon table OPTIMIZE TABLE can rewrite. An append-only table
    * must be written by the writers with unaware bucket or fixed bucket mode. Sorting the
    * rewritten files ('sort') needs unaware bucket mode. Files that have deletion vectors

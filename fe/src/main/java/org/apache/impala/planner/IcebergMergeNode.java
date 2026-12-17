@@ -47,10 +47,23 @@ public class IcebergMergeNode extends PlanNode {
   private List<Expr> partitionMetaExprs_;
   private final TupleDescriptor mergeActionTuple_;
   private final TupleId targetTupleId_;
+  // Exprs that identify a target row (the primary key of a Paimon table). The backend
+  // uses them to detect a target row that is matched by more than one source row if the
+  // target table has no file path and position columns. They are evaluated on the input
+  // rows and are not materialized into the target tuple.
+  private List<Expr> targetIdentExprs_;
 
   public IcebergMergeNode(PlanNodeId id, PlanNode child, List<MergeCase> cases,
       Expr rowPresent, List<Expr> rowMetaExprs, List<Expr> partitionMetaExprs,
       TupleDescriptor mergeActionTuple, TupleId targetTupleId) {
+    this(id, child, cases, rowPresent, rowMetaExprs, partitionMetaExprs,
+        mergeActionTuple, targetTupleId, new ArrayList<>());
+  }
+
+  public IcebergMergeNode(PlanNodeId id, PlanNode child, List<MergeCase> cases,
+      Expr rowPresent, List<Expr> rowMetaExprs, List<Expr> partitionMetaExprs,
+      TupleDescriptor mergeActionTuple, TupleId targetTupleId,
+      List<Expr> targetIdentExprs) {
     super(id, "MERGE");
     this.cases_ = cases;
     this.rowPresent_ = rowPresent;
@@ -58,6 +71,7 @@ public class IcebergMergeNode extends PlanNode {
     this.partitionMetaExprs_ = partitionMetaExprs;
     this.mergeActionTuple_ = mergeActionTuple;
     this.targetTupleId_ = targetTupleId;
+    this.targetIdentExprs_ = targetIdentExprs;
     Preconditions.checkState(child instanceof JoinNode);
     addChild(child);
     computeTupleIds();
@@ -79,6 +93,9 @@ public class IcebergMergeNode extends PlanNode {
         rowPresent_.treeToThrift(), Expr.treesToThrift(rowMetaExprs_),
         Expr.treesToThrift(partitionMetaExprs_), mergeActionTuple_.getId().asInt(),
         targetTupleId_.asInt());
+    if (!targetIdentExprs_.isEmpty()) {
+      mergeNode.setTarget_ident_exprs(Expr.treesToThrift(targetIdentExprs_));
+    }
     msg.setMerge_node(mergeNode);
     msg.setNode_type(TPlanNodeType.ICEBERG_MERGE_NODE);
   }
@@ -94,6 +111,8 @@ public class IcebergMergeNode extends PlanNode {
         Expr.substituteList(partitionMetaExprs_, getOutputSmap(), analyzer, true);
     rowMetaExprs_ =
         Expr.substituteList(rowMetaExprs_, getOutputSmap(), analyzer, true);
+    targetIdentExprs_ =
+        Expr.substituteList(targetIdentExprs_, getOutputSmap(), analyzer, true);
     rowPresent_.substitute(getOutputSmap(), analyzer, true);
   }
 

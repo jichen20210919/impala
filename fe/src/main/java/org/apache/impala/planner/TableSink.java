@@ -71,6 +71,13 @@ public abstract class TableSink extends DataSink {
 
       @Override
       public TSinkAction toThrift() { return TSinkAction.DELETE; }
+    },
+    MERGE {
+      @Override
+      public String toExplainString() { return "MERGE INTO"; }
+
+      @Override
+      public TSinkAction toThrift() { return TSinkAction.MERGE; }
     };
 
     public abstract String toExplainString();

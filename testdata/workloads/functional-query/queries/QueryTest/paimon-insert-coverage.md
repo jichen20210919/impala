@@ -113,7 +113,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PIN-CROSS-PART-MERGE-AGG / PIN-OW-CROSS-PART-MERGE-AGG | Cross-partition INSERT/OVERWRITE rejects non-deduplicate merge-engine |
 | PIN-CROSS-PART-INDEX-TTL / PIN-OW-CROSS-PART-INDEX-TTL | Cross-partition INSERT/OVERWRITE rejects `cross-partition-upsert.index-ttl` |
 | PIN-NATIVE-DYNAMIC | `PAIMON_WRITE_TYPE=NATIVE` rejects WM5 dynamic-bucket |
-| PIN-DELETE-UNSUPPORTED / PIN-MERGE-UNSUPPORTED | DML not yet supported |
+| PIN-DELETE-UNSUPPORTED / PIN-MERGE-UNSUPPORTED | DELETE / MERGE on an append-only table (no primary key) not supported |
 
 ### Native-forced QueryTest (`paimon-insert-native.test` → `test_paimon_insert_native`)
 

@@ -98,6 +98,7 @@ import org.apache.impala.analysis.GrantRevokeRoleStmt;
 import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.DeleteStmt;
 import org.apache.impala.analysis.UpdateStmt;
+import org.apache.impala.analysis.MergeStmt;
 import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.ParsedStatement;
 import org.apache.impala.analysis.Parser;
@@ -3477,8 +3478,14 @@ public class Frontend {
                 analysisResult.getOptimizeStmt());
           }
         } else if (analysisResult.isMergeStmt()) {
-          addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
-              analysisResult.getMergeStmt(), TIcebergOperation.MERGE);
+          MergeStmt mergeStmt = analysisResult.getMergeStmt();
+          if (mergeStmt.getTargetTable() instanceof FePaimonTable) {
+            addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
+                (FePaimonTable) mergeStmt.getTargetTable(), TPaimonOperation.MERGE);
+          } else {
+            addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
+                mergeStmt, TIcebergOperation.MERGE);
+          }
         }
       }
       return result;

@@ -134,6 +134,18 @@ public class PaimonTableSink extends TableSink {
 
   public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
       List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered, Op sinkOp) {
+    this(targetTable, partitionKeyExprs, outputExprs, overwrite, inputIsClustered, sinkOp,
+        null);
+  }
+
+  /**
+   * 'valueKindExpr' is required for MERGE and must be null otherwise. It is a TINYINT
+   * expr that evaluates to the Paimon {@link RowKind#toByteValue()} of each row, because
+   * a MERGE writes UPDATE_AFTER, INSERT and DELETE rows in the same statement.
+   */
+  public PaimonTableSink(FeTable targetTable, List<Expr> partitionKeyExprs,
+      List<Expr> outputExprs, boolean overwrite, boolean inputIsClustered, Op sinkOp,
+      Expr valueKindExpr) {
     super(targetTable, sinkOp, buildSinkOutputExprs(targetTable, partitionKeyExprs,
         outputExprs));
     Preconditions.checkState(targetTable instanceof FePaimonTable);
@@ -142,7 +154,12 @@ public class PaimonTableSink extends TableSink {
     inputIsClustered_ = inputIsClustered;
     paimonTable_ = PaimonWriteUtil.getFileStoreTable((FePaimonTable) targetTable);
     Preconditions.checkNotNull(paimonTable_);
-    if (sinkOp != Op.INSERT) {
+    Preconditions.checkState((sinkOp == Op.MERGE) == (valueKindExpr != null));
+    if (sinkOp == Op.MERGE) {
+      Preconditions.checkState(Type.TINYINT.equals(valueKindExpr.getType()));
+      outputExprs_.add(valueKindExpr);
+      valueKindOutputExprIdx_ = outputExprs_.size() - 1;
+    } else if (sinkOp != Op.INSERT) {
       Preconditions.checkState(sinkOp == Op.UPDATE || sinkOp == Op.DELETE);
       addConstantValueKindOutputExpr(
           sinkOp == Op.UPDATE ? RowKind.UPDATE_AFTER : RowKind.DELETE);
@@ -180,7 +197,8 @@ public class PaimonTableSink extends TableSink {
       mode = queryOptions.getPaimon_write_type();
     }
     if (sinkOp_ != Op.INSERT) {
-      // Only the JNI writer writes UPDATE_AFTER and DELETE rows, and only to fixed
+      // Only the JNI writer writes UPDATE_AFTER and DELETE rows (UPDATE, DELETE and
+      // MERGE statements), and only to fixed
       // bucket tables, so cross-partition inserts do not apply.
       crossPartitionInsertMode_ = TPaimonCrossPartitionInsertMode.OFF;
       writeFallbackReason_ = "dml:" + sinkOp_.name().toLowerCase();

@@ -916,6 +916,10 @@ struct TIcebergMergeNode {
   4: required list<Exprs.TExpr> partition_meta_exprs
   5: required Types.TTupleId merge_action_tuple_id
   6: required Types.TTupleId target_tuple_id
+  // Exprs that identify a target row, e.g. the primary key of a Paimon table. Set if
+  // 'row_meta_exprs' cannot be used to detect a target row that matches more than one
+  // source row. They are evaluated on the input row only.
+  7: optional list<Exprs.TExpr> target_ident_exprs
 }
 
 struct TCTEProducer {

@@ -217,6 +217,9 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
   def test_paimon_delete(self, vector, unique_database):
     self.run_test_case('QueryTest/paimon-delete', vector, unique_database)
 
+  def test_paimon_merge(self, vector, unique_database):
+    self.run_test_case('QueryTest/paimon-merge', vector, unique_database)
+
   def _stage_load_source(self, db, name, columns, rows, file_format='PARQUET',
       num_files=1):
     """Creates the directory /tmp/<db>/<name>/ with 'num_files' data files of the given

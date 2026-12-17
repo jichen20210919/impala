@@ -20,6 +20,7 @@ package org.apache.impala.analysis;
 import java.util.List;
 
 import org.apache.impala.catalog.FeIcebergTable;
+import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.planner.PlanNode;
@@ -82,9 +83,13 @@ public class MergeStmt extends DmlStatementBase {
       if (table_ instanceof FeIcebergTable) {
         impl_ = new IcebergMergeImpl(this, targetTableRef_, sourceTableRef_, onClause_);
         setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
+      } else if (table_ instanceof FePaimonTable) {
+        impl_ = new PaimonMergeImpl(this, targetTableRef_, sourceTableRef_, onClause_);
+        setMaxTableSinks(analyzer_.getQueryOptions().getMax_fs_writers());
       } else {
         throw new AnalysisException(String.format(
-            "Target table must be an Iceberg table: %s", table_.getFullName()));
+            "Target table must be an Iceberg or Paimon table: %s",
+            table_.getFullName()));
       }
     }
     impl_.analyze(analyzer);
@@ -93,6 +98,7 @@ public class MergeStmt extends DmlStatementBase {
       mergeCase.setParent(this);
       mergeCase.analyze(analyzer);
     }
+    impl_.validateCases();
   }
 
   @Override

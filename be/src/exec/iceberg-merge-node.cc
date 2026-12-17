@@ -58,6 +58,11 @@ Status IcebergMergePlanNode::Init(const TPlanNode& tnode, FragmentState* state) 
   RETURN_IF_ERROR(ScalarExpr::Create(tnode.merge_node.partition_meta_exprs,
       *row_descriptor_, state, pool, &partition_meta_exprs_));
 
+  if (tnode.merge_node.__isset.target_ident_exprs) {
+    RETURN_IF_ERROR(ScalarExpr::Create(tnode.merge_node.target_ident_exprs,
+        *row_descriptor_, state, pool, &target_ident_exprs_));
+  }
+
   merge_action_tuple_id_ = tnode.merge_node.merge_action_tuple_id;
   target_tuple_id_ = tnode.merge_node.target_tuple_id;
 
@@ -102,7 +107,8 @@ IcebergMergeNode::IcebergMergeNode(
     child_eos_(false),
     row_present_(pnode.row_present_),
     row_meta_exprs_(pnode.row_meta_exprs_),
-    partition_meta_exprs_(pnode.partition_meta_exprs_) {
+    partition_meta_exprs_(pnode.partition_meta_exprs_),
+    target_ident_exprs_(pnode.target_ident_exprs_) {
   DCHECK(pnode.merge_action_tuple_id_ != -1);
   DCHECK(pnode.target_tuple_id_ != -1);
 
@@ -141,6 +147,10 @@ Status IcebergMergeNode::Prepare(RuntimeState* state) {
       ScalarExprEvaluator::Create(partition_meta_exprs_, state, state->obj_pool(),
           expr_perm_pool_.get(), expr_results_pool_.get(), &partition_meta_evaluators_));
 
+  RETURN_IF_ERROR(
+      ScalarExprEvaluator::Create(target_ident_exprs_, state, state->obj_pool(),
+          expr_perm_pool_.get(), expr_results_pool_.get(), &target_ident_evaluators_));
+
   for (auto* merge_case : all_cases_) {
     RETURN_IF_ERROR(merge_case->Prepare(state, *this));
   }
@@ -159,6 +169,7 @@ Status IcebergMergeNode::Open(RuntimeState* state) {
   RETURN_IF_ERROR(row_present_evaluator_->Open(state));
   RETURN_IF_ERROR(ScalarExprEvaluator::Open(row_meta_evaluators_, state));
   RETURN_IF_ERROR(ScalarExprEvaluator::Open(partition_meta_evaluators_, state));
+  RETURN_IF_ERROR(ScalarExprEvaluator::Open(target_ident_evaluators_, state));
 
   for (auto* merge_case : all_cases_) {
     RETURN_IF_ERROR(merge_case->Open(state));
@@ -287,7 +298,20 @@ bool IcebergMergeNode::IsDuplicateTargetTuplePtr(TupleRow* actual_row) {
   return previous_row_target_tuple == actual_row_target_tuple;
 }
 
+uint64_t IcebergMergeNode::HashTargetIdent(TupleRow* row) {
+  uint64_t hash = 0;
+  for (ScalarExprEvaluator* evaluator : target_ident_evaluators_) {
+    // GetHashValueFastHash() also hashes NULL values.
+    hash = RawValue::GetHashValueFastHash(
+        evaluator->GetValue(row), evaluator->root().type(), hash);
+  }
+  return hash;
+}
+
 bool IcebergMergeNode::IsDuplicateTargetRowIdent(TupleRow* actual_row) {
+  if (!target_ident_evaluators_.empty()) {
+    return previous_row_ident_hash_ == HashTargetIdent(actual_row);
+  }
   auto file_path_sv = row_meta_evaluators_[0]->GetStringVal(actual_row);
   auto file_pos = row_meta_evaluators_[1]->GetBigIntVal(actual_row);
   if (previous_row_file_pos_ != file_pos.val) { return false; }
@@ -297,13 +321,17 @@ bool IcebergMergeNode::IsDuplicateTargetRowIdent(TupleRow* actual_row) {
 }
 
 void IcebergMergeNode::SavePreviousRowPtrAndIdent(TupleRow* actual_row) {
+  previous_row_ = actual_row;
+  if (!target_ident_evaluators_.empty()) {
+    previous_row_ident_hash_ = HashTargetIdent(actual_row);
+    return;
+  }
   impala_udf::StringVal file_path_sv =
       row_meta_evaluators_[0]->GetStringVal(actual_row);
   auto file_pos = row_meta_evaluators_[1]->GetBigIntVal(actual_row);
   previous_row_file_pos_ = file_pos.val;
   previous_row_file_path_ =
       std::string_view(reinterpret_cast<char*>(file_path_sv.ptr), file_path_sv.len);
-  previous_row_ = actual_row;
 }
 
 Status IcebergMergeNode::Reset(RuntimeState* state, RowBatch* row_batch) {
@@ -314,6 +342,7 @@ Status IcebergMergeNode::Reset(RuntimeState* state, RowBatch* row_batch) {
   previous_row_file_path_ = {};
   previous_row_file_path_materialized_ = {};
   previous_row_file_pos_ = -1;
+  previous_row_ident_hash_ = 0;
   return ExecNode::Reset(state, row_batch);
 }
 
@@ -326,10 +355,12 @@ void IcebergMergeNode::Close(RuntimeState* state) {
   row_present_evaluator_->Close(state);
   ScalarExprEvaluator::Close(row_meta_evaluators_, state);
   ScalarExprEvaluator::Close(partition_meta_evaluators_, state);
+  ScalarExprEvaluator::Close(target_ident_evaluators_, state);
 
   row_present_->Close();
   ScalarExpr::Close(row_meta_exprs_);
   ScalarExpr::Close(partition_meta_exprs_);
+  ScalarExpr::Close(target_ident_exprs_);
 
   ExecNode::Close(state);
 }

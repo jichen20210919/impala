@@ -990,19 +990,19 @@ public class AnalyzerTest extends FrontendTestBase {
         "functional_parquet.paimon_non_partitioned source ON " +
             "a.userid = source.userid WHEN NOT MATCHED THEN INSERT " +
         "VALUES(a.userid,a.movieid, source.rating,souce.ts)",
-        "Target table must be an Iceberg table: " +
-            "functional_parquet.paimon_partitioned");
+        "Impala does not support MERGE on Paimon table " +
+            "functional_parquet.paimon_partitioned: the table has no primary key");
     AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
         "functional_parquet.paimon_non_partitioned source ON a.userid = source.id " +
         "WHEN MATCHED THEN DELETE",
-        "Target table must be an Iceberg table: " +
-            "functional_parquet.paimon_partitioned");
+        "Impala does not support MERGE on Paimon table " +
+            "functional_parquet.paimon_partitioned: the table has no primary key");
     AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
         "functional_parquet.paimon_non_partitioned source ON " +
             "a.userid = source.userid WHEN MATCHED THEN UPDATE " +
             "SET movieid = source.movieid",
-        "Target table must be an Iceberg table: " +
-            "functional_parquet.paimon_partitioned");
+        "Impala does not support MERGE on Paimon table " +
+            "functional_parquet.paimon_partitioned: the table has no primary key");
   }
 
 }
