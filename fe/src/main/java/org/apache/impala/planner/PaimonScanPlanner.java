@@ -21,8 +21,10 @@ import com.google.common.base.Preconditions;
 
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.Expr;
+import org.apache.impala.analysis.ModifyStmt;
 import org.apache.impala.analysis.MultiAggregateInfo;
 import org.apache.impala.analysis.TableRef;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
 import org.apache.impala.catalog.paimon.FePaimonIncrementalSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
@@ -163,6 +165,18 @@ public class PaimonScanPlanner {
     // OPTIMIZE TABLE reads exactly the files it rewrites.
     if (ctx_.isOptimize()) {
       dataFileNames_ = ctx_.getAnalysisResult().getOptimizeStmt().getPaimonFilesToScan();
+    } else if (ctx_.getAnalysisResult().isUpdateStmt()
+        || ctx_.getAnalysisResult().isDeleteStmt()) {
+      // A copy-on-write UPDATE or DELETE reads exactly the files it rewrites.
+      ModifyStmt modify = ctx_.getAnalysisResult().isUpdateStmt()
+          ? ctx_.getAnalysisResult().getUpdateStmt()
+          : ctx_.getAnalysisResult().getDeleteStmt();
+      PaimonCompactionUtil.Selection selection = modify.getPaimonSelection();
+      if (selection != null) dataFileNames_ = selection.getFileNames();
+    } else if (ctx_.getAnalysisResult().isMergeStmt()) {
+      PaimonCompactionUtil.Selection selection =
+          ctx_.getAnalysisResult().getMergeStmt().getPaimonSelection();
+      if (selection != null) dataFileNames_ = selection.getFileNames();
     }
   }
 

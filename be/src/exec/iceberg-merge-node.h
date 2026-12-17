@@ -79,6 +79,11 @@ class IcebergMergePlanNode : public PlanNode {
 
   /// Identifier of the target table's tuple
   TTupleId target_tuple_id_ = -1;
+
+  /// True for a copy-on-write MERGE of an append-only Paimon table: keep target rows
+  /// that match no case, and drop DELETE cases instead of writing a delete record.
+  bool keep_unmatched_target_ = false;
+  bool omit_delete_rows_ = false;
 };
 
 // Node that evaluates merge rows targeting Iceberg tables. The node receives the rows
@@ -114,6 +119,8 @@ class IcebergMergeNode : public ExecNode {
   /// derived from the type of the selected case.
   Status EvaluateCases(RowBatch* output_batch);
   void AddRow(RowBatch* output_batch, IcebergMergeCase* merge_case, TupleRow* row);
+  /// Copies the target tuple of 'row' and marks the merge action as DATA.
+  void AddKeepTargetRow(RowBatch* output_batch, TupleRow* row);
   bool CheckCase(const IcebergMergeCase * merge_case, TupleRow* row);
   bool IsDuplicateTargetTuplePtr(TupleRow* actual_row);
   bool IsDuplicateTargetRowIdent(TupleRow* actual_row);
@@ -156,6 +163,9 @@ class IcebergMergeNode : public ExecNode {
 
   /// Index of the target tuple in the row descriptor
   int target_tuple_idx_ = -1;
+
+  bool keep_unmatched_target_ = false;
+  bool omit_delete_rows_ = false;
 
   /// Type of the merge action tuple
   inline static const ColumnType merge_action_tuple_type_ = ColumnType(TYPE_TINYINT);

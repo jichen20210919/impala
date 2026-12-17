@@ -157,7 +157,8 @@ public final class PaimonCommitMessageUtil {
       Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> filesToReplace,
       @Nullable Map<PaimonCompactionUtil.BucketKey, Long> liveRows)
       throws ImpalaRuntimeException {
-    return toCompactMessages(null, null, sinkMessages, filesToReplace, liveRows, null);
+    return toCompactMessages(null, null, sinkMessages, filesToReplace, liveRows, null,
+        false, false);
   }
 
   /**
@@ -169,16 +170,31 @@ public final class PaimonCommitMessageUtil {
   public static List<CommitMessage> toCompactMessages(FileStoreTable table,
       Snapshot snapshot, List<CommitMessage> sinkMessages,
       PaimonCompactionUtil.PlannedFiles planned) throws ImpalaRuntimeException {
+    return toCompactMessages(table, snapshot, sinkMessages, planned, false, false);
+  }
+
+  /**
+   * Same as {@link #toCompactMessages(FileStoreTable, Snapshot, List,
+   * PaimonCompactionUtil.PlannedFiles)}. With 'rewriteRows' the new files of a bucket may
+   * hold fewer rows than the files they replace, as the rows are removed by a
+   * copy-on-write DELETE, but not more. With 'rowsMayIncrease' they may also hold more
+   * rows, as a copy-on-write MERGE writes the source rows that are not matched. The row
+   * count is then not checked, and the commit still fails if a replaced file is gone.
+   */
+  public static List<CommitMessage> toCompactMessages(FileStoreTable table,
+      Snapshot snapshot, List<CommitMessage> sinkMessages,
+      PaimonCompactionUtil.PlannedFiles planned, boolean rewriteRows,
+      boolean rowsMayIncrease) throws ImpalaRuntimeException {
     return toCompactMessages(table, snapshot, sinkMessages, planned.getFiles(),
-        null, planned);
+        null, planned, rewriteRows, rowsMayIncrease);
   }
 
   private static List<CommitMessage> toCompactMessages(@Nullable FileStoreTable table,
       @Nullable Snapshot snapshot, List<CommitMessage> sinkMessages,
       Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> filesToReplace,
       @Nullable Map<PaimonCompactionUtil.BucketKey, Long> liveRows,
-      @Nullable PaimonCompactionUtil.PlannedFiles planned)
-      throws ImpalaRuntimeException {
+      @Nullable PaimonCompactionUtil.PlannedFiles planned, boolean rewriteRows,
+      boolean rowsMayIncrease) throws ImpalaRuntimeException {
     Map<PaimonCompactionUtil.BucketKey, List<DataFileMeta>> added = new LinkedHashMap<>();
     Map<PaimonCompactionUtil.BucketKey, Integer> totalBuckets = new HashMap<>();
     for (CommitMessage message : sinkMessages) {
@@ -224,7 +240,10 @@ public final class PaimonCommitMessageUtil {
       long rowsBefore = expectedLiveRows(entry.getKey(), before, liveRows, planned);
       long rowsAfter = 0;
       for (DataFileMeta file : after) rowsAfter += file.rowCount();
-      if (rowsBefore != rowsAfter) {
+      boolean rowCountMismatch = rewriteRows
+          ? !rowsMayIncrease && rowsAfter > rowsBefore
+          : rowsBefore != rowsAfter;
+      if (rowCountMismatch) {
         throw new ImpalaRuntimeException(String.format(
             "OPTIMIZE rewrote %d row(s) instead of %d in %s. The table may have been "
                 + "modified concurrently.", rowsAfter, rowsBefore, entry.getKey()));

@@ -225,8 +225,12 @@ bool DmlExecState::PrepareCatalogUpdate(TUpdateCatalogRequest* catalog_update,
   }
   if (finalize_params.__isset.paimon_params) {
     // INSERT OVERWRITE must be committed even if no rows were written, because it
-    // still replaces the existing data of the table or of the static partition.
-    return finalize_params.is_overwrite || !paimon_commit_messages_.empty();
+    // still replaces the existing data of the table or of the static partition. A
+    // COMPACT commit also removes the files it replaces, even if the rewritten files
+    // have no rows, as for a DELETE that removes every row of the files.
+    return finalize_params.is_overwrite
+        || finalize_params.paimon_params.operation == TPaimonOperation::COMPACT
+        || !paimon_commit_messages_.empty();
   }
   return catalog_update->updated_partitions.size() != 0;
 }

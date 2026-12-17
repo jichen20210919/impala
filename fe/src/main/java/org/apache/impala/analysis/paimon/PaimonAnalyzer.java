@@ -428,18 +428,40 @@ public class PaimonAnalyzer {
    */
   public static void analyzeOptimizeTarget(FePaimonTable table, Analyzer analyzer,
       boolean sort, boolean fileSizeThresholdSet) throws AnalysisException {
+    analyzeRewriteTarget(table, analyzer, "OPTIMIZE", sort, fileSizeThresholdSet);
+  }
+
+  /**
+   * Check that the target of a UPDATE or DELETE statement ('operation') of an append-only
+   * Paimon table can be changed by rewriting the data files that hold the changed rows,
+   * like OPTIMIZE does. The rewritten files are committed in a compact snapshot.
+   */
+  public static void analyzeCopyOnWriteTarget(FePaimonTable table, Analyzer analyzer,
+      String operation) throws AnalysisException {
+    if (analyzer.getQueryOptions().getPaimon_write_type()
+        == TPaimonWriteTypeMode.NATIVE) {
+      throw new AnalysisException(String.format(
+          "Impala cannot use native %s on Paimon table %s: %s is written by the JNI "
+              + "writer", operation, table.getFullName(), operation));
+    }
+    analyzeRewriteTarget(table, analyzer, operation, false, false);
+  }
+
+  private static void analyzeRewriteTarget(FePaimonTable table, Analyzer analyzer,
+      String operation, boolean sort, boolean fileSizeThresholdSet)
+      throws AnalysisException {
     if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
         || table instanceof PaimonIncrementalTable || table instanceof PaimonBranchTable
         || table instanceof PaimonSearchTable) {
       throw new AnalysisException(String.format(
-          "Impala does not support OPTIMIZE on Paimon system, time travel, branch or "
-              + "search table: %s", table.getFullName()));
+          "Impala does not support %s on Paimon system, time travel, branch or "
+              + "search table: %s", operation, table.getFullName()));
     }
     FileStoreTable fileStoreTable = PaimonWriteUtil.getFileStoreTable(table);
     if (fileStoreTable == null) {
       throw new AnalysisException(String.format(
-          "Impala does not support OPTIMIZE on Paimon table %s: not a file store table",
-          table.getFullName()));
+          "Impala does not support %s on Paimon table %s: not a file store table",
+          operation, table.getFullName()));
     }
     boolean primaryKey = !fileStoreTable.primaryKeys().isEmpty();
     BucketMode bucketMode = fileStoreTable.bucketMode();
@@ -459,7 +481,8 @@ public class PaimonAnalyzer {
         reason = "FILE_SIZE_THRESHOLD_MB is not supported for tables with a primary "
             + "key, because the compaction rewrites every selected bucket";
       }
-    } else if (Boolean.parseBoolean(fileStoreTable.options().get("data-evolution.enabled"))
+    } else if (Boolean.parseBoolean(
+                   fileStoreTable.options().get("data-evolution.enabled"))
         || Boolean.parseBoolean(fileStoreTable.options().get("row-tracking.enabled"))) {
       reason = "tables with data evolution or row tracking are not supported";
     } else if (bucketMode != BucketMode.BUCKET_UNAWARE
@@ -470,8 +493,8 @@ public class PaimonAnalyzer {
     }
     if (reason != null) {
       throw new AnalysisException(String.format(
-          "Impala does not support OPTIMIZE on Paimon table %s: %s",
-          table.getFullName(), reason));
+          "Impala does not support %s on Paimon table %s: %s",
+          operation, table.getFullName(), reason));
     }
     if (primaryKey) {
       // Compaction writes no rows, so the KEY_DYNAMIC insert gates do not apply. The
@@ -480,8 +503,8 @@ public class PaimonAnalyzer {
           TPaimonCrossPartitionInsertMode.SINGLE);
       if (jniReason != null) {
         throw new AnalysisException(String.format(
-            "Impala does not support OPTIMIZE on Paimon table %s: the rewritten files "
-                + "cannot be written. %s", table.getFullName(), jniReason));
+            "Impala does not support %s on Paimon table %s: the rewritten files "
+                + "cannot be written. %s", operation, table.getFullName(), jniReason));
       }
       return;
     }
@@ -489,8 +512,9 @@ public class PaimonAnalyzer {
       analyzeInsertStmt(table, analyzer);
     } catch (AnalysisException e) {
       throw new AnalysisException(String.format(
-          "Impala does not support OPTIMIZE on Paimon table %s: the rewritten files "
-              + "cannot be written. %s", table.getFullName(), e.getMessage()), e);
+          "Impala does not support %s on Paimon table %s: the rewritten files "
+              + "cannot be written. %s", operation, table.getFullName(), e.getMessage()),
+          e);
     }
   }
 

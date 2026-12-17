@@ -336,6 +336,15 @@ struct TPaimonCompactParams {
   // Names of the data files that were read by the statement. Catalogd removes exactly
   // these files from the table when it commits the rewritten files.
   2: required list<string> files_to_replace
+  // True if the new files may hold fewer rows than the replaced files, or changed rows:
+  // the commit of a copy-on-write UPDATE or DELETE of an append-only table. The new
+  // files are then not compared with the row count of the replaced files, and a bucket
+  // of the replaced files may get no new file.
+  3: optional bool rewrite_rows
+  // True if the new files may hold more rows than the replaced files: the commit of a
+  // copy-on-write MERGE, which also writes the source rows that match no target row.
+  // Only meaningful with rewrite_rows.
+  4: optional bool rows_may_increase
 }
 
 // Paimon-specific part of TFinalizeParams.

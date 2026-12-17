@@ -99,6 +99,7 @@ import org.apache.impala.analysis.InsertStmt;
 import org.apache.impala.analysis.DeleteStmt;
 import org.apache.impala.analysis.UpdateStmt;
 import org.apache.impala.analysis.MergeStmt;
+import org.apache.impala.analysis.ModifyStmt;
 import org.apache.impala.analysis.OptimizeStmt;
 import org.apache.impala.analysis.ParsedStatement;
 import org.apache.impala.analysis.Parser;
@@ -3454,7 +3455,7 @@ public class Frontend {
           DeleteStmt deleteStmt = analysisResult.getDeleteStmt();
           if (deleteStmt.isTargetTablePaimonTable()) {
             addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
-                (FePaimonTable) deleteStmt.getTargetTable(), TPaimonOperation.DELETE);
+                deleteStmt, TPaimonOperation.DELETE);
           } else {
             addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
                 deleteStmt, TIcebergOperation.DELETE);
@@ -3463,7 +3464,7 @@ public class Frontend {
           UpdateStmt updateStmt = analysisResult.getUpdateStmt();
           if (updateStmt.isTargetTablePaimonTable()) {
             addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
-                (FePaimonTable) updateStmt.getTargetTable(), TPaimonOperation.UPDATE);
+                updateStmt, TPaimonOperation.UPDATE);
           } else {
             addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
                 updateStmt, TIcebergOperation.UPDATE);
@@ -3480,8 +3481,7 @@ public class Frontend {
         } else if (analysisResult.isMergeStmt()) {
           MergeStmt mergeStmt = analysisResult.getMergeStmt();
           if (mergeStmt.getTargetTable() instanceof FePaimonTable) {
-            addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
-                (FePaimonTable) mergeStmt.getTargetTable(), TPaimonOperation.MERGE);
+            addFinalizationParamsForPaimonMerge(queryCtx, queryExecRequest, mergeStmt);
           } else {
             addFinalizationParamsForIcebergModify(queryCtx, queryExecRequest,
                 mergeStmt, TIcebergOperation.MERGE);
@@ -3671,6 +3671,48 @@ public class Frontend {
     addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest,
         (FePaimonTable) optimizeStmt.getTargetTable(), TPaimonOperation.COMPACT,
         compactParams);
+  }
+
+  private static void addFinalizationParamsForPaimonMerge(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, MergeStmt mergeStmt) {
+    PaimonCompactionUtil.Selection selection = mergeStmt.getPaimonSelection();
+    FePaimonTable table = (FePaimonTable) mergeStmt.getTargetTable();
+    if (selection == null) {
+      addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest, table,
+          TPaimonOperation.MERGE, null);
+      return;
+    }
+    TPaimonCompactParams compactParams = new TPaimonCompactParams();
+    compactParams.setInitial_snapshot_id(selection.getSnapshotId());
+    compactParams.setFiles_to_replace(new ArrayList<>(selection.getFileNames()));
+    compactParams.setRewrite_rows(true);
+    // A copy-on-write MERGE also writes the source rows that match no target row.
+    compactParams.setRows_may_increase(true);
+    addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest, table,
+        TPaimonOperation.COMPACT, compactParams);
+  }
+
+  /**
+   * Add the finalize params of an UPDATE or DELETE of a Paimon table. A statement on an
+   * append-only table rewrites data files, and catalogd replaces the files it read with
+   * the files the table sinks wrote, like it does for OPTIMIZE.
+   */
+  private static void addFinalizationParamsForPaimonModify(TQueryCtx queryCtx,
+      TQueryExecRequest queryExecRequest, ModifyStmt modifyStmt,
+      TPaimonOperation operation) {
+    PaimonCompactionUtil.Selection selection = modifyStmt.getPaimonSelection();
+    FePaimonTable table = (FePaimonTable) modifyStmt.getTargetTable();
+    if (selection == null) {
+      addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest, table, operation,
+          null);
+      return;
+    }
+    TPaimonCompactParams compactParams = new TPaimonCompactParams();
+    compactParams.setInitial_snapshot_id(selection.getSnapshotId());
+    compactParams.setFiles_to_replace(new ArrayList<>(selection.getFileNames()));
+    compactParams.setRewrite_rows(true);
+    addFinalizationParamsForPaimonModify(queryCtx, queryExecRequest, table,
+        TPaimonOperation.COMPACT, compactParams);
   }
 
   private static void addFinalizationParamsForPaimonModify(TQueryCtx queryCtx,

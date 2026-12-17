@@ -18,6 +18,7 @@
 package org.apache.impala.analysis;
 
 import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.planner.DataSink;
 import org.apache.impala.rewrite.ExprRewriter;
@@ -99,7 +100,7 @@ abstract class ModifyImpl {
       ArrayList<SelectListItem> selectList = new ArrayList<>();
       buildAndValidateSelectExprs(analyzer, selectList);
       // Filter out rows that would be unnecessary to update.
-      if (modifyStmt_ instanceof UpdateStmt) {
+      if (modifyStmt_ instanceof UpdateStmt && filtersUnneededUpdates()) {
         ((UpdateStmt) modifyStmt_).rewriteWherePredicate(analyzer);
       }
 
@@ -113,6 +114,19 @@ abstract class ModifyImpl {
       sourceStmt_.analyze(analyzer);
     }
   }
+
+  /**
+   * True if an UPDATE only reads the rows it changes, see
+   * UpdateStmt.rewriteWherePredicate(). False if the source statement has to return
+   * every row it reads, as for a copy-on-write UPDATE of a Paimon table.
+   */
+  protected boolean filtersUnneededUpdates() { return true; }
+
+  /**
+   * Returns the data files that a copy-on-write UPDATE or DELETE of an append-only
+   * Paimon table rewrites, or null for any other statement.
+   */
+  PaimonCompactionUtil.Selection getPaimonSelection() { return null; }
 
   abstract public List<Expr> getPartitionKeyExprs();
 

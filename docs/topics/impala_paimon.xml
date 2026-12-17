@@ -826,15 +826,23 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
         <codeph>UPDATE</codeph> is supported on primary-key Paimon tables that Impala can
         write with the native table sink: fixed-bucket and bucket-unaware tables using
         Parquet or ORC, with the same type and table-property restrictions as
-        <codeph>INSERT</codeph>. Append-only tables without a primary key cannot be
-        updated. Primary-key columns cannot appear in the <codeph>SET</codeph> clause.
+        <codeph>INSERT</codeph>. Primary-key columns cannot appear in the
+        <codeph>SET</codeph> clause.
       </p>
       <p>
         Impala writes one <codeph>UPDATE_AFTER</codeph> (<codeph>+U</codeph>) row per
         updated record with the full row image after applying the assignments. On
         fixed-bucket tables, rows are hash-partitioned on the partition keys and bucket
-        keys before the write, like <codeph>INSERT</codeph>. <codeph>UPDATE</codeph> on
-        append-only tables is not supported yet.
+        keys before the write, like <codeph>INSERT</codeph>.
+      </p>
+      <p>
+        An append-only table without a primary key (with unaware or fixed buckets, and
+        without row tracking) can also be updated. Impala rewrites the data files that
+        can hold a matching row and commits the new files in a compact snapshot, like
+        <codeph>OPTIMIZE TABLE</codeph>. Partitioning and bucket-key columns cannot
+        appear in the <codeph>SET</codeph> clause. Subqueries in the
+        <codeph>WHERE</codeph> clause and <codeph>UPDATE FROM</codeph> with several table
+        refs are not supported.
       </p>
     </conbody>
   </concept>
@@ -845,15 +853,21 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
       <p>
         <codeph>DELETE</codeph> is supported on primary-key Paimon tables that Impala can
         write with the native table sink, with the same restrictions as
-        <codeph>UPDATE</codeph> and <codeph>INSERT</codeph>. Append-only tables without a
-        primary key cannot be deleted with <codeph>DELETE</codeph>. To remove all rows,
-        use <codeph>TRUNCATE</codeph> instead of an unqualified
+        <codeph>UPDATE</codeph> and <codeph>INSERT</codeph>. To remove all rows, use
+        <codeph>TRUNCATE</codeph> instead of an unqualified
         <codeph>DELETE FROM</codeph> statement.
       </p>
       <p>
         Impala writes one <codeph>DELETE</codeph> (<codeph>-D</codeph>) row per removed
         record with the full existing row image. Rows are hash-partitioned on the partition
         keys and bucket keys before the write, like <codeph>UPDATE</codeph>.
+      </p>
+      <p>
+        An append-only table without a primary key (with unaware or fixed buckets, and
+        without row tracking) can also be the target of a <codeph>DELETE</codeph>.
+        Impala rewrites the data files that can hold a matching row and commits the new
+        files in a compact snapshot. Subqueries in the <codeph>WHERE</codeph> clause are
+        not supported.
       </p>
     </conbody>
   </concept>
@@ -870,14 +884,14 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
       </p>
       <p>
         An append-only table without a primary key (with unaware or fixed buckets, and
-        without row tracking) can be the target of a <codeph>MERGE</codeph> statement
-        that only has <codeph>WHEN NOT MATCHED THEN INSERT</codeph> cases. Impala
-        appends the source rows that have no match in the target, so
-        <codeph>MERGE</codeph> acts as an insert that skips the rows already in the
-        table. Source rows that match a target row, or that match each other, do not
-        cause an error. <codeph>WHEN MATCHED</codeph> and
-        <codeph>WHEN NOT MATCHED BY SOURCE</codeph> cases are not supported on append-only
-        tables.
+        without row tracking) can be the target of a <codeph>MERGE</codeph> statement.
+        With only <codeph>WHEN NOT MATCHED THEN INSERT</codeph> cases, Impala appends
+        the unmatched source rows. With matched or
+        <codeph>WHEN NOT MATCHED BY SOURCE</codeph> cases, Impala rewrites the data files
+        of the table (copy-on-write), keeps the unmatched target rows, and commits the
+        new files in a compact snapshot. Partitioning and bucket-key columns cannot
+        appear in a <codeph>WHEN MATCHED THEN UPDATE</codeph> case. A target row that
+        matches more than one source row fails the statement.
       </p>
       <p>
         Impala writes one <codeph>DELETE</codeph> row for each row of a
@@ -1161,9 +1175,10 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           statements cannot change primary key or partitioning columns, as in
           Spark, because a changed key would make the order of the delete and
           insert records of one statement ambiguous. They are not supported on
-          append-only, row-tracking and data-evolution tables, except that
-          <codeph>MERGE</codeph> with only <codeph>WHEN NOT MATCHED THEN INSERT</codeph>
-          cases is supported on append-only tables.</li>
+          row-tracking and data-evolution tables. Append-only tables support
+          <codeph>UPDATE</codeph>, <codeph>DELETE</codeph> and <codeph>MERGE</codeph> by
+          rewriting the affected data files (copy-on-write), and insert-only
+          <codeph>MERGE</codeph> without rewriting.</li>
         <li><codeph>INSERT</codeph> into tables that use postpone buckets
           (<codeph>bucket</codeph> = -2) or
           <codeph>changelog-producer</codeph> = <codeph>input</codeph></li>

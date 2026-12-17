@@ -130,20 +130,6 @@ SELECT count(*), count(DISTINCT id) FROM ma_fixed;
 BIGINT, BIGINT
 ====
 ---- QUERY
-# A matched case needs a primary key.
-MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
-WHEN MATCHED THEN DELETE
-WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
----- CATCH
-Impala does not support MERGE on Paimon table
-====
----- QUERY
-MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
-WHEN NOT MATCHED BY SOURCE THEN DELETE;
----- CATCH
-Impala does not support MERGE on Paimon table
-====
----- QUERY
 SET PAIMON_WRITE_TYPE=NATIVE;
 MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
 WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);

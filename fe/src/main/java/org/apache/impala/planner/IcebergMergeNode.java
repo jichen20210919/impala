@@ -52,6 +52,9 @@ public class IcebergMergeNode extends PlanNode {
   // target table has no file path and position columns. They are evaluated on the input
   // rows and are not materialized into the target tuple.
   private List<Expr> targetIdentExprs_;
+  // True for a copy-on-write MERGE of an append-only Paimon table.
+  private boolean keepUnmatchedTarget_ = false;
+  private boolean omitDeleteRows_ = false;
 
   public IcebergMergeNode(PlanNodeId id, PlanNode child, List<MergeCase> cases,
       Expr rowPresent, List<Expr> rowMetaExprs, List<Expr> partitionMetaExprs,
@@ -77,6 +80,11 @@ public class IcebergMergeNode extends PlanNode {
     computeTupleIds();
   }
 
+  public void setCopyOnWriteMode(boolean keepUnmatchedTarget, boolean omitDeleteRows) {
+    keepUnmatchedTarget_ = keepUnmatchedTarget;
+    omitDeleteRows_ = omitDeleteRows;
+  }
+
   @Override
   protected void toThrift(TPlanNode msg) {
     List<TIcebergMergeCase> mergeCases = new ArrayList<>();
@@ -96,6 +104,8 @@ public class IcebergMergeNode extends PlanNode {
     if (!targetIdentExprs_.isEmpty()) {
       mergeNode.setTarget_ident_exprs(Expr.treesToThrift(targetIdentExprs_));
     }
+    if (keepUnmatchedTarget_) mergeNode.setKeep_unmatched_target(true);
+    if (omitDeleteRows_) mergeNode.setOmit_delete_rows(true);
     msg.setMerge_node(mergeNode);
     msg.setNode_type(TPlanNodeType.ICEBERG_MERGE_NODE);
   }

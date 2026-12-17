@@ -27,6 +27,7 @@ from __future__ import absolute_import, division, print_function
 import os
 import subprocess
 
+from six.moves.urllib.parse import urlparse
 from tests.common.impala_test_suite import ImpalaTestSuite
 from tests.common.skip import SkipIf
 
@@ -119,6 +120,32 @@ class TestPaimonDmlSdk(ImpalaTestSuite):
         "when not matched then insert values (s.id, s.name)" % (tbl, src))
     self._assert_rows(tbl, 'id, name',
         ['id=1|name=a', 'id=2|name=b', 'id=3|name=c', 'id=3|name=cc'])
+
+  def test_append_copy_on_write(self, unique_database):
+    """UPDATE and DELETE on an append-only table, with the rows read by the SDK. A
+    partition that is not changed keeps its data files."""
+    tbl = '%s.cow' % unique_database
+    self.client.execute("create table %s (id int, name string) partitioned by "
+        "(p string) stored as paimon" % tbl)
+    self.client.execute(
+        "insert into %s partition (p) values (1,'a','x'),(2,'b','x')" % tbl)
+    self.client.execute(
+        "insert into %s partition (p) values (3,'c','y'),(4,'d','y')" % tbl)
+    files_y = self._data_files(tbl, 'p=y')
+    self.client.execute("delete from %s where p = 'x' and id = 1" % tbl)
+    self.client.execute("update %s set name = 'B' where p = 'x' and id = 2" % tbl)
+    self._assert_rows(tbl, 'id, name, p',
+        ['id=2|name=B|p=x', 'id=3|name=c|p=y', 'id=4|name=d|p=y'])
+    assert self._data_files(tbl, 'p=y') == files_y
+    # Deleting every row of the files leaves an empty partition and the other one.
+    self.client.execute("delete from %s where p = 'x'" % tbl)
+    self._assert_rows(tbl, 'id, name, p', ['id=3|name=c|p=y', 'id=4|name=d|p=y'])
+
+  def _data_files(self, tbl, partition):
+    """Returns the names of the data files in the partition directory of 'tbl'."""
+    location = urlparse(self._get_table_location(tbl)).path
+    out = self.filesystem_client.ls('%s/%s/bucket-0' % (location.rstrip('/'), partition))
+    return sorted(f for f in out if 'data-' in f)
 
   def test_row_tracking_insert(self, unique_database):
     """The rows that the JNI and native writers insert into row-tracking tables are the

@@ -222,9 +222,20 @@ CREATE TABLE merge_append_tgt (id INT, name STRING) STORED AS PAIMON;
 'Table has been created.'
 ====
 ---- QUERY
-MERGE INTO merge_append_tgt t USING merge_src s ON t.id = s.id
+CREATE TABLE merge_append_src (id INT, name STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO merge_append_tgt VALUES (1, 'a'), (2, 'b'), (3, 'c');
+INSERT INTO merge_append_src VALUES (2, 'B'), (3, 'C'), (4, 'd');
+MERGE INTO merge_append_tgt t USING merge_append_src s ON t.id = s.id
 WHEN MATCHED THEN DELETE
 WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
----- CATCH
-Impala does not support MERGE on Paimon table
+SELECT * FROM merge_append_tgt ORDER BY id;
+---- RESULTS
+1,'a'
+4,'d'
+---- TYPES
+INT, STRING
 ====

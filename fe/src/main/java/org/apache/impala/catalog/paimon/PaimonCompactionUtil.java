@@ -22,6 +22,7 @@ import org.apache.paimon.CoreOptions;
 import org.apache.paimon.Snapshot;
 import org.apache.paimon.data.BinaryRow;
 import org.apache.paimon.io.DataFileMeta;
+import org.apache.paimon.predicate.Predicate;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.source.DataSplit;
 import org.apache.paimon.table.source.DeletionFile;
@@ -139,6 +140,16 @@ public final class PaimonCompactionUtil {
   public static PlannedFiles planFiles(FileStoreTable table,
       @Nullable List<Map<String, String>> partitions, @Nullable Set<String> fileNames)
       throws ImpalaRuntimeException {
+    return planFiles(table, partitions, fileNames, null);
+  }
+
+  /**
+   * Same as {@link #planFiles(FileStoreTable, List, Set)}. 'filter' drops the files that
+   * cannot hold a row that satisfies it, using the partition values and file statistics.
+   */
+  public static PlannedFiles planFiles(FileStoreTable table,
+      @Nullable List<Map<String, String>> partitions, @Nullable Set<String> fileNames,
+      @Nullable Predicate filter) throws ImpalaRuntimeException {
     Map<BucketKey, List<DataFileMeta>> files = new LinkedHashMap<>();
     Map<BucketKey, Long> liveRows = new LinkedHashMap<>();
     Set<String> deletionVectorFiles = new LinkedHashSet<>();
@@ -148,6 +159,7 @@ public final class PaimonCompactionUtil {
       SnapshotReader reader = table.newSnapshotReader().withSnapshot(latest.get());
       if (partitions != null) reader = reader.withPartitionsFilter(partitions);
       if (fileNames != null) reader = reader.withDataFileNameFilter(fileNames::contains);
+      if (filter != null) reader = reader.withFilter(filter);
       for (DataSplit split : reader.read().dataSplits()) {
         BucketKey key = new BucketKey(split.partition(), split.bucket());
         List<DeletionFile> deletionFiles =
@@ -190,6 +202,28 @@ public final class PaimonCompactionUtil {
           "Failed to plan the files of Paimon table %s: %s", table.name(),
           e.getMessage()), e);
     }
+  }
+
+  /**
+   * Selects the files that a copy-on-write UPDATE or DELETE of an append-only table
+   * rewrites: the files that can hold a row that satisfies 'filter' (all files if null).
+   */
+  public static Selection selectFilesToRewrite(FileStoreTable table,
+      @Nullable Predicate filter) throws ImpalaRuntimeException {
+    Optional<org.apache.paimon.Snapshot> latest = table.latestSnapshot();
+    Selection selection = new Selection(latest.isPresent() ? latest.get().id() : -1);
+    if (!latest.isPresent()) return selection;
+    Map<BucketKey, List<DataFileMeta>> files =
+        planFiles(table, null, null, filter).getFiles();
+    for (Map.Entry<BucketKey, List<DataFileMeta>> entry : files.entrySet()) {
+      if (entry.getValue().isEmpty()) continue;
+      selection.buckets_.add(entry.getKey());
+      for (DataFileMeta file : entry.getValue()) {
+        selection.fileNames_.add(file.fileName());
+        selection.totalBytes_ += file.fileSize();
+      }
+    }
+    return selection;
   }
 
   /**

@@ -30,6 +30,7 @@ import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.Pair;
@@ -37,13 +38,22 @@ import org.apache.impala.planner.DataSink;
 import org.apache.impala.planner.TableSink;
 import org.apache.impala.planner.paimon.PaimonTableSink;
 import org.apache.impala.util.ExprUtil;
+import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.Lists;
 
 class PaimonUpdateImpl extends ModifyImpl {
   private final FePaimonTable targetTable_;
   private final FileStoreTable paimonTable_;
+
+  // True if the table has no primary key. The statement then rewrites the data files
+  // that can hold an updated row, see PaimonCowSupport. The rows that the WHERE clause
+  // does not select are written unchanged.
+  private boolean copyOnWrite_ = false;
+  // The files the statement rewrites. Set once by analyze() if 'copyOnWrite_'.
+  private PaimonCompactionUtil.Selection selection_ = null;
 
   private List<Expr> fullRowExprs_ = new ArrayList<>();
   private List<Expr> partitionKeyExprs_ = new ArrayList<>();
@@ -58,9 +68,57 @@ class PaimonUpdateImpl extends ModifyImpl {
 
   @Override
   public void analyze(Analyzer analyzer) throws AnalysisException {
-    PaimonAnalyzer.analyzeUpdateTarget(targetTable_, analyzer);
+    copyOnWrite_ = paimonTable_.primaryKeys().isEmpty();
+    if (copyOnWrite_) {
+      PaimonAnalyzer.analyzeCopyOnWriteTarget(targetTable_, analyzer, "UPDATE");
+      if (modifyStmt_.fromClause_ != null && modifyStmt_.fromClause_.size() > 1) {
+        throw new AnalysisException(String.format(
+            "Impala does not support UPDATE FROM with several table refs on Paimon "
+                + "table %s: the table has no primary key", targetTable_.getFullName()));
+      }
+    } else {
+      PaimonAnalyzer.analyzeUpdateTarget(targetTable_, analyzer);
+    }
     modifyStmt_.setMaxTableSinks(analyzer.getQueryOptions().getMax_fs_writers());
+    if (copyOnWrite_) checkCopyOnWriteAssignments(analyzer);
+    if (copyOnWrite_ && selection_ == null) {
+      selection_ = PaimonCowSupport.selectFiles(analyzer, targetTable_, paimonTable_,
+          modifyStmt_.getWherePredicate());
+    }
+    if (copyOnWrite_ && selection_.isEmpty()) modifyStmt_.setIsNoOp();
   }
+
+  /**
+   * The partition and the bucket of a row are not changed by a rewrite of its file, so
+   * the partition and bucket key columns cannot be updated.
+   */
+  private void checkCopyOnWriteAssignments(Analyzer analyzer) throws AnalysisException {
+    Set<String> fixedNames = new HashSet<>();
+    for (String key : paimonTable_.partitionKeys()) fixedNames.add(key.toLowerCase());
+    if (paimonTable_.bucketMode() == BucketMode.HASH_FIXED) {
+      for (String key : PaimonWriteUtil.getBucketKeys(paimonTable_)) {
+        fixedNames.add(key.toLowerCase());
+      }
+    }
+    for (Pair<SlotRef, Expr> assignment : modifyStmt_.assignments_) {
+      SlotRef lhs = assignment.first;
+      lhs.analyze(analyzer);
+      Column c = lhs.getResolvedPath().destColumn();
+      if (fixedNames.contains(c.getName().toLowerCase())) {
+        throw new AnalysisException(String.format(
+            "Cannot UPDATE partitioning or bucket key column '%s' of append-only Paimon "
+                + "table %s", c.getName(), targetTable_.getFullName()));
+      }
+    }
+  }
+
+  @Override
+  PaimonCompactionUtil.Selection getPaimonSelection() {
+    return copyOnWrite_ && !selection_.isEmpty() ? selection_ : null;
+  }
+
+  @Override
+  protected boolean filtersUnneededUpdates() { return !copyOnWrite_; }
 
   @Override
   protected void buildAndValidateSelectExprs(Analyzer analyzer,
@@ -75,6 +133,7 @@ class PaimonUpdateImpl extends ModifyImpl {
       partitionKeyNames.add(pk.toLowerCase());
     }
 
+    Expr where = modifyStmt_.wherePredicate_;
     for (Pair<SlotRef, Expr> valueAssignment : modifyStmt_.assignments_) {
       SlotRef lhsSlotRef = valueAssignment.first;
       lhsSlotRef.analyze(analyzer);
@@ -95,6 +154,13 @@ class PaimonUpdateImpl extends ModifyImpl {
       }
       rhsExpr = DmlStatementBase.checkTypeCompatibility(analyzer, c, rhsExpr,
           modifyStmt_.targetTableRef_);
+      if (copyOnWrite_ && where != null) {
+        // The rewritten file also holds the rows that are not updated.
+        rhsExpr = new CaseExpr(null, Lists.newArrayList(
+            new CaseWhenClause(where.clone(), rhsExpr)),
+            createSlotRef(analyzer, modifyStmt_.targetTableRef_.getUniqueAlias(),
+                c.getName()));
+      }
       if (partitionKeyNames.contains(c.getName().toLowerCase())
           && modifyStmt_.fromClause_ != null && modifyStmt_.fromClause_.size() > 1
           && !rhsExpr.isConstant()) {
@@ -126,6 +192,8 @@ class PaimonUpdateImpl extends ModifyImpl {
 
     shuffleExprs_ = PaimonWriteUtil.buildFixedBucketShuffleExprs(
         modifyStmt_.table_, partitionKeyExprs_, fullRowExprs_);
+    // The source statement reads all the rows of the selected files.
+    if (copyOnWrite_) modifyStmt_.wherePredicate_ = null;
     selectList.addAll(ExprUtil.exprsAsSelectList(fullRowExprs_));
   }
 
@@ -168,6 +236,6 @@ class PaimonUpdateImpl extends ModifyImpl {
     List<Expr> nonClusteringExprs =
         new ArrayList<>(fullRowExprs_.subList(0, numNonClusteringCols));
     return new PaimonTableSink(table, partitionKeyExprs_, nonClusteringExprs, false,
-        false, TableSink.Op.UPDATE);
+        false, copyOnWrite_ ? TableSink.Op.INSERT : TableSink.Op.UPDATE);
   }
 }

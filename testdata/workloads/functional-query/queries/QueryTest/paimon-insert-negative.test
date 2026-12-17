@@ -297,15 +297,18 @@ Impala cannot use native INSERT into Paimon table
 ====
 ---- QUERY
 # TEST-ID: PIN-DELETE-UNSUPPORTED
-DELETE FROM pin_append WHERE id = 1;
+# Unqualified DELETE is still refused (use TRUNCATE).
+DELETE FROM pin_append;
 ---- CATCH
-Impala does not support DELETE on Paimon table
+For deleting every row, please use TRUNCATE.
 ====
 ---- QUERY
 # TEST-ID: PIN-MERGE-UNSUPPORTED
+# Matched MERGE on append-only tables is supported; native write is not.
+SET PAIMON_WRITE_TYPE=NATIVE;
 MERGE INTO pin_append t USING pin_append s ON t.id = s.id
 WHEN MATCHED THEN UPDATE SET name = s.name
 WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
 ---- CATCH
-Impala does not support MERGE on Paimon table
+Impala cannot use native MERGE on Paimon table
 ====

@@ -920,6 +920,11 @@ struct TIcebergMergeNode {
   // 'row_meta_exprs' cannot be used to detect a target row that matches more than one
   // source row. They are evaluated on the input row only.
   7: optional list<Exprs.TExpr> target_ident_exprs
+  // True for a copy-on-write MERGE of an append-only Paimon table: a target row that
+  // matches no case is kept and written again, and DELETE cases drop the row instead of
+  // writing a delete record.
+  8: optional bool keep_unmatched_target
+  9: optional bool omit_delete_rows
 }
 
 struct TCTEProducer {

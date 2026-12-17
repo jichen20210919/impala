@@ -65,6 +65,10 @@ Status IcebergMergePlanNode::Init(const TPlanNode& tnode, FragmentState* state) 
 
   merge_action_tuple_id_ = tnode.merge_node.merge_action_tuple_id;
   target_tuple_id_ = tnode.merge_node.target_tuple_id;
+  keep_unmatched_target_ = tnode.merge_node.__isset.keep_unmatched_target
+      && tnode.merge_node.keep_unmatched_target;
+  omit_delete_rows_ = tnode.merge_node.__isset.omit_delete_rows
+      && tnode.merge_node.omit_delete_rows;
 
   return Status::OK();
 }
@@ -108,7 +112,9 @@ IcebergMergeNode::IcebergMergeNode(
     row_present_(pnode.row_present_),
     row_meta_exprs_(pnode.row_meta_exprs_),
     partition_meta_exprs_(pnode.partition_meta_exprs_),
-    target_ident_exprs_(pnode.target_ident_exprs_) {
+    target_ident_exprs_(pnode.target_ident_exprs_),
+    keep_unmatched_target_(pnode.keep_unmatched_target_),
+    omit_delete_rows_(pnode.omit_delete_rows_) {
   DCHECK(pnode.merge_action_tuple_id_ != -1);
   DCHECK(pnode.target_tuple_id_ != -1);
 
@@ -244,7 +250,17 @@ Status IcebergMergeNode::EvaluateCases(RowBatch* output_batch) {
       }
     }
 
-    if (!selected_case) continue;
+    if (!selected_case) {
+      if (keep_unmatched_target_ && row_present == TIcebergMergeRowPresent::TARGET) {
+        AddKeepTargetRow(output_batch, row);
+        if (ReachedLimit() || output_batch->AtCapacity()) return Status::OK();
+      }
+      continue;
+    }
+    if (omit_delete_rows_
+        && selected_case->SinkAction() == TIcebergMergeSinkAction::DELETE) {
+      continue;
+    }
     // Add a new row to output_batch
     AddRow(output_batch, selected_case, row);
     if (ReachedLimit() || output_batch->AtCapacity()) return Status::OK();
@@ -286,6 +302,31 @@ void IcebergMergeNode::AddRow(
   RawValue::WriteNonNullPrimitive(
       &action, merge_action_tuple, merge_action_tuple_type_, nullptr);
 
+  output_batch->CommitLastRow();
+  IncrementNumRowsReturned(1);
+}
+
+void IcebergMergeNode::AddKeepTargetRow(RowBatch* output_batch, TupleRow* row) {
+  TupleRow* dst_row = output_batch->GetRow(output_batch->AddRow());
+  Tuple* src_target = row->GetTuple(target_tuple_idx_);
+  DCHECK(src_target != nullptr);
+  // Deep-copy so the output batch owns the memory after the child batch is reset.
+  Tuple* target_tuple = src_target->DeepCopy(
+      *row_descriptor_.tuple_descriptors()[target_tuple_idx_],
+      output_batch->tuple_data_pool());
+  auto* merge_action_tuple = Tuple::Create(
+      row_descriptor_.tuple_descriptors()[merge_action_tuple_idx_]->byte_size(),
+      output_batch->tuple_data_pool());
+  dst_row->SetTuple(target_tuple_idx_, target_tuple);
+  dst_row->SetTuple(merge_action_tuple_idx_, merge_action_tuple);
+  for (int i = 0; i < row_descriptor_.tuple_descriptors().size(); i++) {
+    if (i != target_tuple_idx_ && i != merge_action_tuple_idx_) {
+      dst_row->SetTuple(i, nullptr);
+    }
+  }
+  TIcebergMergeSinkAction::type action = TIcebergMergeSinkAction::DATA;
+  RawValue::WriteNonNullPrimitive(
+      &action, merge_action_tuple, merge_action_tuple_type_, nullptr);
   output_batch->CommitLastRow();
   IncrementNumRowsReturned(1);
 }

@@ -17,6 +17,7 @@
 
 package org.apache.impala.analysis;
 
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.planner.DataSink;
@@ -51,6 +52,12 @@ public interface MergeImpl {
    * @return DataSink
    */
   DataSink createDataSink();
+
+  /**
+   * Returns the data files that a copy-on-write MERGE of an append-only Paimon table
+   * rewrites, or null for any other statement.
+   */
+  default PaimonCompactionUtil.Selection getPaimonSelection() { return null; }
 
   /**
    * Substitutes result expressions, partition key expression. Preserves the original

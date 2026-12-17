@@ -108,14 +108,14 @@ COMPUTE INCREMENTAL STATS paimon_test PARTITION (userid=1);
 AnalysisException: COMPUTE INCREMENTAL STATS ... PARTITION not supported for non-filesystem-based table
 ====
 ---- QUERY
-DELETE FROM functional_parquet.paimon_non_partitioned WHERE userid = 101;
+DELETE FROM functional_parquet.qm_07_data_evolution WHERE id = 101;
 ---- CATCH
-AnalysisException: Impala does not support DELETE on Paimon table functional_parquet.paimon_non_partitioned: the table has no primary key
+AnalysisException: Impala does not support DELETE on Paimon table functional_parquet.qm_07_data_evolution: tables with data evolution or row tracking are not supported
 ====
 ---- QUERY
-UPDATE functional_parquet.paimon_non_partitioned SET movieid = 1 WHERE userid = 101;
+UPDATE functional_parquet.qm_07_data_evolution SET name = 'x' WHERE id = 101;
 ---- CATCH
-AnalysisException: Impala does not support UPDATE on Paimon table functional_parquet.paimon_non_partitioned: the table has no primary key
+AnalysisException: Impala does not support UPDATE on Paimon table functional_parquet.qm_07_data_evolution: tables with data evolution or row tracking are not supported
 ====
 ---- QUERY
 UPDATE functional_parquet.paimon_pk_mor SET id = 2 WHERE id = 1;
@@ -123,27 +123,27 @@ UPDATE functional_parquet.paimon_pk_mor SET id = 2 WHERE id = 1;
 AnalysisException: Cannot UPDATE primary key column 'id' of Paimon table functional_parquet.paimon_pk_mor
 ====
 ---- QUERY
-MERGE INTO functional_parquet.paimon_partitioned a
+MERGE INTO functional_parquet.qm_07_data_evolution a
 USING functional_parquet.paimon_non_partitioned source
-ON a.userid = source.userid
+ON a.id = source.userid
 WHEN MATCHED THEN DELETE
-WHEN NOT MATCHED THEN INSERT VALUES(a.userid,a.movieid, source.rating,source.ts);
+WHEN NOT MATCHED THEN INSERT VALUES(source.userid, 'x');
 ---- CATCH
-AnalysisException: Impala does not support MERGE on Paimon table functional_parquet.paimon_partitioned: the table has no primary key
+AnalysisException: Impala does not support MERGE on Paimon table functional_parquet.qm_07_data_evolution: tables with data evolution or row tracking are not supported
 ====
 ---- QUERY
-MERGE INTO functional_parquet.paimon_partitioned a
+MERGE INTO functional_parquet.qm_07_data_evolution a
 USING functional_parquet.paimon_non_partitioned source
-ON a.userid = source.id
+ON a.id = source.userid
 WHEN MATCHED THEN DELETE;
 ---- CATCH
-AnalysisException: Impala does not support MERGE on Paimon table functional_parquet.paimon_partitioned: the table has no primary key
+AnalysisException: Impala does not support MERGE on Paimon table functional_parquet.qm_07_data_evolution: tables with data evolution or row tracking are not supported
 ====
 ---- QUERY
-MERGE INTO functional_parquet.paimon_partitioned a
+MERGE INTO functional_parquet.qm_07_data_evolution a
 USING functional_parquet.paimon_non_partitioned source
-ON a.userid = source.userid
-WHEN MATCHED THEN UPDATE SET movieid = source.movieid;
+ON a.id = source.userid
+WHEN MATCHED THEN UPDATE SET name = 'x';
 ---- CATCH
-AnalysisException: Impala does not support MERGE on Paimon table functional_parquet.paimon_partitioned: the table has no primary key
+AnalysisException: Impala does not support MERGE on Paimon table functional_parquet.qm_07_data_evolution: tables with data evolution or row tracking are not supported
 

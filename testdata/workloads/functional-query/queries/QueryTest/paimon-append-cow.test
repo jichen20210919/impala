@@ -1,0 +1,234 @@
+# UPDATE and DELETE on append-only Paimon tables (no primary key). The statements rewrite
+# the data files that can hold a changed row and commit the new files in a compact
+# snapshot, so the rows of the other files stay as they are.
+====
+---- QUERY
+CREATE TABLE cow (id INT, name STRING, v INT) STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# Each INSERT writes its own data file.
+INSERT INTO cow VALUES (1, 'a', 10), (2, 'b', 20);
+INSERT INTO cow VALUES (3, 'c', NULL), (4, 'd', 40);
+INSERT INTO cow VALUES (100, 'far', 1000);
+SELECT * FROM cow ORDER BY id;
+---- RESULTS
+1,'a',10
+2,'b',20
+3,'c',NULL
+4,'d',40
+100,'far',1000
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+DELETE FROM cow WHERE id = 2;
+SELECT * FROM cow ORDER BY id;
+---- RESULTS
+1,'a',10
+3,'c',NULL
+4,'d',40
+100,'far',1000
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+# A row where the predicate is NULL is kept.
+DELETE FROM cow WHERE v >= 40;
+SELECT * FROM cow ORDER BY id;
+---- RESULTS
+1,'a',10
+3,'c',NULL
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+# No file can have a matching row.
+DELETE FROM cow WHERE id = 5000;
+SELECT count(*) FROM cow;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# A statement that matches no row of the files it rewrites keeps the rows.
+DELETE FROM cow WHERE id = 2;
+SELECT count(*) FROM cow;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+INSERT INTO cow VALUES (5, 'e', 50), (6, 'f', 60), (7, 'g', 70);
+UPDATE cow SET name = 'EE', v = CAST(v + 1 AS INT) WHERE id = 5;
+SELECT * FROM cow ORDER BY id;
+---- RESULTS
+1,'a',10
+3,'c',NULL
+5,'EE',51
+6,'f',60
+7,'g',70
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+# A NULL predicate does not update the row.
+UPDATE cow SET name = 'x' WHERE v > 15;
+SELECT * FROM cow ORDER BY id;
+---- RESULTS
+1,'a',10
+3,'c',NULL
+5,'x',51
+6,'x',60
+7,'x',70
+---- TYPES
+INT, STRING, INT
+====
+---- QUERY
+# Without WHERE every row is updated.
+UPDATE cow SET v = 0;
+SELECT id, v FROM cow ORDER BY id;
+---- RESULTS
+1,0
+3,0
+5,0
+6,0
+7,0
+---- TYPES
+INT, INT
+====
+---- QUERY
+# The same row can be updated again.
+UPDATE cow SET name = concat(name, '!') WHERE id IN (1, 3);
+SELECT id, name FROM cow WHERE id < 5 ORDER BY id;
+---- RESULTS
+1,'a!'
+3,'c!'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# Deleting all the rows of a file leaves the other files.
+DELETE FROM cow WHERE id < 6;
+SELECT id, name FROM cow ORDER BY id;
+---- RESULTS
+6,'x'
+7,'x'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+CREATE TABLE cow_part (id INT, name STRING) PARTITIONED BY (part STRING) STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO cow_part PARTITION (part) VALUES (1, 'a', 'p1'), (2, 'b', 'p1'), (3, 'c', 'p2'), (4, 'd', 'p2');
+DELETE FROM cow_part WHERE part = 'p1' AND id = 1;
+UPDATE cow_part SET name = upper(name) WHERE part = 'p2' AND id = 4;
+SELECT * FROM cow_part ORDER BY id;
+---- RESULTS
+2,'b','p1'
+3,'c','p2'
+4,'D','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# Every row of a partition is deleted: its files are removed without new files.
+DELETE FROM cow_part WHERE part = 'p1';
+SELECT * FROM cow_part ORDER BY id;
+---- RESULTS
+3,'c','p2'
+4,'D','p2'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+# A fixed bucket table keeps the bucket of the rows.
+CREATE TABLE cow_fixed (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='3', 'bucket-key'='id');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO cow_fixed VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e'), (6, 'f');
+UPDATE cow_fixed SET name = 'u' WHERE id % 2 = 0;
+DELETE FROM cow_fixed WHERE id IN (1, 6);
+SELECT * FROM cow_fixed ORDER BY id;
+---- RESULTS
+2,'u'
+3,'c'
+4,'u'
+5,'e'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+CREATE TABLE cow_merge_tgt (id INT, name STRING) STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE cow_merge_src (id INT, name STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO cow_merge_tgt VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');
+INSERT INTO cow_merge_src VALUES (2, 'B'), (3, 'C'), (5, 'e');
+MERGE INTO cow_merge_tgt t USING cow_merge_src s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET name = s.name
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+SELECT * FROM cow_merge_tgt ORDER BY id;
+---- RESULTS
+1,'a'
+2,'B'
+3,'C'
+4,'d'
+5,'e'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+MERGE INTO cow_merge_tgt t USING cow_merge_src s ON t.id = s.id
+WHEN MATCHED THEN DELETE;
+SELECT * FROM cow_merge_tgt ORDER BY id;
+---- RESULTS
+1,'a'
+4,'d'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+MERGE INTO cow_merge_tgt t USING cow_merge_src s ON t.id = s.id
+WHEN NOT MATCHED BY SOURCE THEN DELETE;
+SELECT count(*) FROM cow_merge_tgt;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+UPDATE cow_fixed SET id = 7 WHERE id = 2;
+---- CATCH
+Cannot UPDATE partitioning or bucket key column 'id' of append-only Paimon table
+====
+---- QUERY
+UPDATE cow_part SET part = 'p3' WHERE id = 2;
+---- CATCH
+Cannot UPDATE partitioning or bucket key column 'part' of append-only Paimon table
+====
+---- QUERY
+DELETE FROM cow WHERE id IN (SELECT id FROM cow_fixed);
+---- CATCH
+Subqueries in the WHERE clause are not supported for UPDATE and DELETE of an append-only Paimon table
+====
+---- QUERY
+DELETE FROM cow;
+---- CATCH
+For deleting every row, please use TRUNCATE.
+====

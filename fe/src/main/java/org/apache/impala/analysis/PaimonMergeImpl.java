@@ -30,8 +30,10 @@ import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
+import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.Pair;
 import org.apache.impala.planner.DataSink;
@@ -41,7 +43,9 @@ import org.apache.impala.planner.PlannerContext;
 import org.apache.impala.planner.TableSink;
 import org.apache.impala.planner.paimon.PaimonTableSink;
 import org.apache.impala.thrift.TIcebergMergeSinkAction;
+import org.apache.impala.thrift.TMergeCaseType;
 import org.apache.impala.thrift.TSortingOrder;
+import org.apache.paimon.table.BucketMode;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.types.RowKind;
 
@@ -86,6 +90,10 @@ public class PaimonMergeImpl implements MergeImpl {
   private List<Expr> shuffleExprs_ = new ArrayList<>();
   // The primary key columns of the target table.
   private List<Expr> targetIdentExprs_ = new ArrayList<>();
+  // True if the table has no primary key and the statement has matched or NOT MATCHED BY
+  // SOURCE cases: the data files are rewritten, see PaimonCowSupport.
+  private boolean copyOnWrite_ = false;
+  private PaimonCompactionUtil.Selection selection_ = null;
   private Expr rowPresentExpression_;
   private Expr mergeActionExpression_;
   // TINYINT expression that evaluates to the Paimon RowKind of each row.
@@ -117,10 +125,41 @@ public class PaimonMergeImpl implements MergeImpl {
     FeTable table = targetTableRef_.getTable();
     Preconditions.checkState(table instanceof FePaimonTable);
     paimonTable_ = (FePaimonTable) table;
-    PaimonAnalyzer.analyzeMergeTarget(paimonTable_, analyzer,
-        mergeStmt_.hasOnlyInsertCases());
     fileStoreTable_ = PaimonWriteUtil.getFileStoreTable(paimonTable_);
     Preconditions.checkNotNull(fileStoreTable_);
+    copyOnWrite_ = fileStoreTable_.primaryKeys().isEmpty()
+        && !mergeStmt_.hasOnlyInsertCases();
+    if (copyOnWrite_) {
+      PaimonAnalyzer.analyzeCopyOnWriteTarget(paimonTable_, analyzer, "MERGE");
+      if (selection_ == null) {
+        try {
+          selection_ = PaimonCompactionUtil.selectFilesToRewrite(fileStoreTable_, null);
+        } catch (ImpalaRuntimeException e) {
+          throw new AnalysisException(e.getMessage(), e);
+        }
+      }
+      if (selection_.isEmpty()) {
+        // No data files to rewrite. Insert cases still append the unmatched source rows;
+        // otherwise the statement changes nothing.
+        boolean hasInsert = false;
+        for (MergeCase mergeCase : mergeStmt_.getCases()) {
+          if (mergeCase.caseType() == TMergeCaseType.INSERT) {
+            hasInsert = true;
+            break;
+          }
+        }
+        if (!hasInsert) {
+          mergeStmt_.setIsNoOp();
+          return;
+        }
+        copyOnWrite_ = false;
+      } else {
+        setJoinParams();
+      }
+    } else {
+      PaimonAnalyzer.analyzeMergeTarget(paimonTable_, analyzer,
+          mergeStmt_.hasOnlyInsertCases());
+    }
 
     // Registers every column of the target table, so that the scan materializes all of
     // them in the order of the table. The merge node writes the new target row in the
@@ -180,7 +219,15 @@ public class PaimonMergeImpl implements MergeImpl {
    * keeps all source rows (a right outer join with the target as the left side).
    */
   private void setJoinParams() {
-    if (mergeStmt_.hasOnlyMatchedCases()) {
+    if (copyOnWrite_) {
+      // The rewritten files must keep every target row that is not deleted, so the join
+      // keeps all target rows.
+      if (mergeStmt_.hasOnlyMatchedCases()) {
+        sourceTableRef_.setJoinOp(JoinOperator.LEFT_OUTER_JOIN);
+      } else {
+        sourceTableRef_.setJoinOp(JoinOperator.FULL_OUTER_JOIN);
+      }
+    } else if (mergeStmt_.hasOnlyMatchedCases()) {
       sourceTableRef_.setJoinOp(JoinOperator.INNER_JOIN);
     } else if (mergeStmt_.hasOnlyInsertCases()) {
       sourceTableRef_.setJoinOp(JoinOperator.RIGHT_OUTER_JOIN);
@@ -246,6 +293,11 @@ public class PaimonMergeImpl implements MergeImpl {
     shuffleExprs_ = PaimonWriteUtil.buildFixedBucketShuffleExprs(
         paimonTable_, partitionKeyExprs_, targetExpressions_);
     targetIdentExprs_ = new ArrayList<>();
+    if (copyOnWrite_) {
+      // A target row matched by several source rows would write several rewritten rows.
+      targetIdentExprs_ = Expr.cloneList(targetExpressions_);
+      return;
+    }
     for (String primaryKey : fileStoreTable_.primaryKeys()) {
       Column col = paimonTable_.getColumn(primaryKey.toLowerCase());
       Preconditions.checkNotNull(col);
@@ -263,6 +315,12 @@ public class PaimonMergeImpl implements MergeImpl {
     for (String key : fileStoreTable_.partitionKeys()) {
       partitionKeyNames.add(key.toLowerCase());
     }
+    Set<String> fixedNames = new HashSet<>(partitionKeyNames);
+    if (copyOnWrite_ && fileStoreTable_.bucketMode() == BucketMode.HASH_FIXED) {
+      for (String key : PaimonWriteUtil.getBucketKeys(fileStoreTable_)) {
+        fixedNames.add(key.toLowerCase());
+      }
+    }
     for (MergeCase mergeCase : mergeStmt_.getCases()) {
       if (!(mergeCase instanceof MergeUpdate)) continue;
       for (Pair<SlotRef, Expr> assignment : ((MergeUpdate) mergeCase).getAssignments()) {
@@ -272,6 +330,12 @@ public class PaimonMergeImpl implements MergeImpl {
           throw new AnalysisException(String.format(
               "Cannot UPDATE primary key column '%s' of Paimon table %s in a MERGE " +
               "statement", column, paimonTable_.getFullName()));
+        }
+        if (copyOnWrite_ && fixedNames.contains(column)) {
+          throw new AnalysisException(String.format(
+              "Cannot UPDATE partitioning or bucket key column '%s' of append-only "
+                  + "Paimon table %s in a MERGE statement", column,
+              paimonTable_.getFullName()));
         }
         if (partitionKeyNames.contains(column)) {
           throw new AnalysisException(String.format(
@@ -287,8 +351,18 @@ public class PaimonMergeImpl implements MergeImpl {
     int numNonClusteringCols = paimonTable_.getNonClusteringColumns().size();
     List<Expr> nonClusteringExprs =
         new ArrayList<>(targetExpressions_.subList(0, numNonClusteringCols));
-    return new PaimonTableSink(paimonTable_, partitionKeyExprs_, nonClusteringExprs,
-        false, false, TableSink.Op.MERGE, valueKindExpression_);
+    // A copy-on-write MERGE writes only DATA rows, so it has no row kind column.
+    return copyOnWrite_
+        ? new PaimonTableSink(paimonTable_, partitionKeyExprs_, nonClusteringExprs,
+            false, false, TableSink.Op.INSERT, null)
+        : new PaimonTableSink(paimonTable_, partitionKeyExprs_, nonClusteringExprs,
+            false, false, TableSink.Op.MERGE, valueKindExpression_);
+  }
+
+  @Override
+  public PaimonCompactionUtil.Selection getPaimonSelection() {
+    boolean hasFiles = copyOnWrite_ && selection_ != null && !selection_.isEmpty();
+    return hasFiles ? selection_ : null;
   }
 
   @Override
@@ -340,6 +414,7 @@ public class PaimonMergeImpl implements MergeImpl {
         copyOfCases, rowPresentExpression_.clone(), buildExtraSlotExprs(analyzer),
         new ArrayList<>(), mergeActionTuple_, targetTupleId_,
         Expr.cloneList(targetIdentExprs_));
+    if (copyOnWrite_) mergeNode.setCopyOnWriteMode(true, true);
     mergeNode.init(analyzer);
     return mergeNode;
   }

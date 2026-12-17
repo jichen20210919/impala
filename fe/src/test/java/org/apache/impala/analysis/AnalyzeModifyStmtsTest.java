@@ -616,18 +616,60 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
     AnalysisError("update functional_parquet.paimon_pk_mor set id = 2 where id = 1",
         "Cannot UPDATE primary key column 'id' of Paimon table "
             + "functional_parquet.paimon_pk_mor");
-    AnalysisError("update functional_parquet.paimon_non_partitioned set movieid = 1 "
-            + "where userid = 1",
-        "Impala does not support UPDATE on Paimon table "
-            + "functional_parquet.paimon_non_partitioned: the table has no primary key");
+    // An append-only table is updated by rewriting its files.
+    AnalyzesOk("update functional_parquet.paimon_non_partitioned set movieid = 1 "
+        + "where userid = 1");
+    AnalyzesOk("update functional_parquet.paimon_non_partitioned set movieid = 1");
+  }
+
+  /**
+   * UPDATE and DELETE of an append-only Paimon table rewrite the files, which limits
+   * the statements.
+   */
+  @Test
+  public void TestPaimonCopyOnWrite() {
+    String table = "functional_parquet.paimon_partitioned";
+    AnalyzesOk("delete from " + table + " where movieid = 1");
+    AnalyzesOk("delete from " + table + " where userid = 1 and rating > 3");
+    AnalyzesOk("update " + table
+        + " set rating = cast(rating + 1 as float) where movieid = 1");
+    AnalysisError("delete from " + table,
+        "For deleting every row, please use TRUNCATE.");
+    // The partition of a row is not changed by a rewrite.
+    AnalysisError("update " + table + " set userid = 2 where movieid = 1",
+        "Cannot UPDATE partitioning or bucket key column 'userid' of append-only "
+            + "Paimon table " + table);
+    AnalysisError("delete from " + table + " where movieid in "
+        + "(select movieid from functional_parquet.paimon_non_partitioned)",
+        "Subqueries in the WHERE clause are not supported for UPDATE and DELETE of an "
+            + "append-only Paimon table: " + table);
+    AnalysisError("update a set a.rating = 1 from " + table + " a join "
+        + "functional_parquet.paimon_non_partitioned b on a.movieid = b.movieid",
+        "Impala does not support UPDATE FROM with several table refs on Paimon table "
+            + table);
+    AnalysisError("delete from functional_parquet.qm_07_data_evolution where id = 1",
+        "Impala does not support DELETE on Paimon table "
+            + "functional_parquet.qm_07_data_evolution: tables with data evolution or "
+            + "row tracking are not supported");
+    // Native writers do not rewrite the files of a row-level statement.
+    TQueryOptions nativeOpts = new TQueryOptions();
+    nativeOpts.setPaimon_write_type(TPaimonWriteTypeMode.NATIVE);
+    AnalysisError("delete from " + table + " where movieid = 1",
+        createAnalysisCtx(nativeOpts),
+        "Impala cannot use native DELETE on Paimon table " + table);
+    AnalysisError("update " + table + " set rating = 1 where movieid = 1",
+        createAnalysisCtx(nativeOpts),
+        "Impala cannot use native UPDATE on Paimon table " + table);
+    AnalysisError("merge into " + table + " t using " + table + " s "
+        + "on t.movieid = s.movieid when matched then delete",
+        createAnalysisCtx(nativeOpts),
+        "Impala cannot use native MERGE on Paimon table " + table);
   }
 
   @Test
   public void TestPaimonDelete() {
     AnalyzesOk("delete from functional_parquet.paimon_pk_mor where id = 1");
-    AnalysisError("delete from functional_parquet.paimon_non_partitioned where userid = 1",
-        "Impala does not support DELETE on Paimon table "
-            + "functional_parquet.paimon_non_partitioned: the table has no primary key");
+    AnalyzesOk("delete from functional_parquet.paimon_non_partitioned where userid = 1");
     AnalysisError("delete from functional_parquet.paimon_pk_mor",
         "For deleting every row, please use TRUNCATE.");
   }
@@ -645,11 +687,10 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
             + "when matched then update set id = s.id",
         "Cannot UPDATE primary key column 'id' of Paimon table "
             + "functional_parquet.paimon_pk_mor in a MERGE statement");
-    AnalysisError("merge into functional_parquet.paimon_non_partitioned t "
-            + "using functional_parquet.paimon_pk_mor s on t.userid = s.id "
-            + "when matched then delete",
-        "Impala does not support MERGE on Paimon table "
-            + "functional_parquet.paimon_non_partitioned: the table has no primary key");
+    // Matched cases on an append-only table rewrite the data files.
+    AnalyzesOk("merge into functional_parquet.paimon_non_partitioned t "
+        + "using functional_parquet.paimon_pk_mor s on t.userid = s.id "
+        + "when matched then delete");
   }
 
   /**
@@ -666,15 +707,18 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
     AnalyzesOk("merge into " + target + " t using " + source + " s "
         + "on t.userid = s.userid when not matched and s.rating > 3 then insert "
         + "values (s.movieid, s.rating, s.`timestamp`, s.userid)");
-    String error = "Impala does not support MERGE on Paimon table " + target
-        + ": the table has no primary key";
-    AnalysisError("merge into " + target + " t using " + source + " s "
+    // Matched and NOT MATCHED BY SOURCE cases rewrite the data files.
+    AnalyzesOk("merge into " + target + " t using " + source + " s "
         + "on t.userid = s.userid when matched then delete "
         + "when not matched then insert "
-        + "values (s.movieid, s.rating, s.`timestamp`, s.userid)",
-        error);
-    AnalysisError("merge into " + target + " t using " + source + " s "
-        + "on t.userid = s.userid when not matched by source then delete", error);
+        + "values (s.movieid, s.rating, s.`timestamp`, s.userid)");
+    AnalyzesOk("merge into " + target + " t using " + source + " s "
+        + "on t.userid = s.userid when not matched by source then delete");
+    String error = "Impala does not support MERGE on Paimon table "
+        + "functional_parquet.qm_07_data_evolution: tables with data evolution or "
+        + "row tracking are not supported";
+    AnalysisError("merge into functional_parquet.qm_07_data_evolution t using "
+        + source + " s on t.id = s.userid when matched then delete", error);
     TQueryOptions nativeOpts = new TQueryOptions();
     nativeOpts.setPaimon_write_type(TPaimonWriteTypeMode.NATIVE);
     AnalysisError("merge into " + target + " t using " + source + " s "

@@ -26,6 +26,7 @@ import org.apache.impala.analysis.paimon.PaimonAnalyzer;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.planner.DataSink;
@@ -35,10 +36,17 @@ import org.apache.impala.util.ExprUtil;
 import org.apache.paimon.table.FileStoreTable;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.Lists;
 
 class PaimonDeleteImpl extends ModifyImpl {
   private final FePaimonTable targetTable_;
   private final FileStoreTable paimonTable_;
+
+  // True if the table has no primary key. The statement then rewrites the data files
+  // that can hold a deleted row, see PaimonCowSupport.
+  private boolean copyOnWrite_ = false;
+  // The files the statement rewrites. Set once by analyze() if 'copyOnWrite_'.
+  private PaimonCompactionUtil.Selection selection_ = null;
 
   private List<Expr> fullRowExprs_ = new ArrayList<>();
   private List<Expr> partitionKeyExprs_ = new ArrayList<>();
@@ -53,13 +61,34 @@ class PaimonDeleteImpl extends ModifyImpl {
 
   @Override
   public void analyze(Analyzer analyzer) throws AnalysisException {
-    PaimonAnalyzer.analyzeDeleteTarget(targetTable_, analyzer);
+    copyOnWrite_ = paimonTable_.primaryKeys().isEmpty();
+    if (copyOnWrite_) {
+      PaimonAnalyzer.analyzeCopyOnWriteTarget(targetTable_, analyzer, "DELETE");
+    } else {
+      PaimonAnalyzer.analyzeDeleteTarget(targetTable_, analyzer);
+    }
     modifyStmt_.setMaxTableSinks(analyzer.getQueryOptions().getMax_fs_writers());
     Expr wherePredicate = modifyStmt_.getWherePredicate();
     if (wherePredicate == null
         || org.apache.impala.analysis.Expr.IS_TRUE_LITERAL.apply(wherePredicate)) {
       throw new AnalysisException("For deleting every row, please use TRUNCATE.");
     }
+    if (copyOnWrite_ && selection_ == null) {
+      selection_ = PaimonCowSupport.selectFiles(analyzer, targetTable_, paimonTable_,
+          wherePredicate);
+      if (!selection_.isEmpty()) {
+        // The rewritten files keep the rows for which the predicate is not true.
+        modifyStmt_.wherePredicate_ = new CompoundPredicate(
+            CompoundPredicate.Operator.NOT, new FunctionCallExpr("coalesce",
+                Lists.newArrayList(wherePredicate, new BoolLiteral(false))), null);
+      }
+    }
+    if (copyOnWrite_ && selection_.isEmpty()) modifyStmt_.setIsNoOp();
+  }
+
+  @Override
+  PaimonCompactionUtil.Selection getPaimonSelection() {
+    return copyOnWrite_ && !selection_.isEmpty() ? selection_ : null;
   }
 
   @Override
@@ -67,8 +96,8 @@ class PaimonDeleteImpl extends ModifyImpl {
       List<SelectListItem> selectList) throws AnalysisException {
     List<Column> columns = modifyStmt_.table_.getColumnsInHiveOrder();
     for (Column col : columns) {
-      fullRowExprs_.add(createSlotRef(analyzer, modifyStmt_.targetTableRef_.getUniqueAlias(),
-          col.getName()));
+      fullRowExprs_.add(createSlotRef(analyzer,
+          modifyStmt_.targetTableRef_.getUniqueAlias(), col.getName()));
     }
 
     for (String partitionKey : paimonTable_.partitionKeys()) {
@@ -121,6 +150,6 @@ class PaimonDeleteImpl extends ModifyImpl {
     List<Expr> nonClusteringExprs =
         new ArrayList<>(fullRowExprs_.subList(0, numNonClusteringCols));
     return new PaimonTableSink(table, partitionKeyExprs_, nonClusteringExprs, false,
-        false, TableSink.Op.DELETE);
+        false, copyOnWrite_ ? TableSink.Op.INSERT : TableSink.Op.DELETE);
   }
 }

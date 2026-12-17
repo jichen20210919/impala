@@ -20,6 +20,7 @@ package org.apache.impala.analysis;
 import static java.lang.String.format;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import org.apache.impala.authorization.Privilege;
@@ -27,6 +28,7 @@ import org.apache.impala.catalog.FeIcebergTable;
 import org.apache.impala.catalog.FeKuduTable;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.Pair;
@@ -175,6 +177,7 @@ public abstract class ModifyStmt extends DmlStatementBase {
     table_ = dstTbl;
     if (modifyImpl_ == null) createModifyImpl();
     modifyImpl_.analyze(analyzer);
+    if (isNoOp()) return;
     sqlString_ = toSql();
     // Create and analyze the source statement.
     modifyImpl_.createSourceStmt(analyzer);
@@ -206,6 +209,23 @@ public abstract class ModifyStmt extends DmlStatementBase {
 
   public Expr getWherePredicate() { return wherePredicate_; }
 
+  /**
+   * Returns the data files that a copy-on-write UPDATE or DELETE of an append-only
+   * Paimon table rewrites, or null for any other statement.
+   */
+  public PaimonCompactionUtil.Selection getPaimonSelection() {
+    return modifyImpl_ == null ? null : modifyImpl_.getPaimonSelection();
+  }
+
+  /**
+   * The summary of a copy-on-write UPDATE or DELETE of a Paimon table that has no data
+   * file with a row that satisfies the WHERE clause.
+   */
+  @Override
+  public List<String> getNoopSummary() throws AnalysisException {
+    return Collections.singletonList("No data file can have a row that matches.");
+  }
+
   public List<Pair<SlotRef, Expr>> getAssignments() { return assignments_; }
 
   @Override
@@ -213,22 +233,26 @@ public abstract class ModifyStmt extends DmlStatementBase {
 
   @Override
   public boolean resolveTableMask(Analyzer analyzer) throws AnalysisException {
+    if (isNoOp()) return false;
     return getQueryStmt().resolveTableMask(analyzer);
   }
 
   @Override
   public List<Expr> getResultExprs() {
+    if (isNoOp()) return Collections.emptyList();
     return modifyImpl_.getQueryStmt().getResultExprs();
   }
 
   @Override
   public void castResultExprs(List<Type> types) throws AnalysisException {
+    if (isNoOp()) return;
     modifyImpl_.castResultExprs(types);
   }
 
   @Override
   public void rewriteExprs(ExprRewriter rewriter) throws AnalysisException {
     Preconditions.checkState(isAnalyzed());
+    if (isNoOp()) return;
     for (Pair<SlotRef, Expr> assignment: assignments_) {
       assignment.second = rewriter.rewrite(assignment.second, analyzer_);
     }

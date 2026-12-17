@@ -982,28 +982,20 @@ public class AnalyzerTest extends FrontendTestBase {
     AnalysisError("INSERT INTO functional_parquet.paimon_partitioned " +
         "SELECT * FROM functional_parquet.paimon_partitioned",
         "Not enough partition columns mentioned in query. Missing columns are: userid");
-    AnalysisError("DELETE FROM functional_parquet.paimon_non_partitioned " +
-        "WHERE userid = 101",
-        "Impala does not support DELETE on Paimon table " +
-            "functional_parquet.paimon_non_partitioned: the table has no primary key");
-    AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
+    AnalyzesOk("DELETE FROM functional_parquet.paimon_non_partitioned " +
+        "WHERE userid = 101");
+    AnalyzesOk("MERGE INTO functional_parquet.paimon_partitioned a USING " +
         "functional_parquet.paimon_non_partitioned source ON " +
             "a.userid = source.userid WHEN MATCHED THEN DELETE " +
         "WHEN NOT MATCHED THEN INSERT " +
-        "VALUES(a.userid,a.movieid, source.rating,source.ts)",
-        "Impala does not support MERGE on Paimon table " +
-            "functional_parquet.paimon_partitioned: the table has no primary key");
-    AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
-        "functional_parquet.paimon_non_partitioned source ON a.userid = source.id " +
-        "WHEN MATCHED THEN DELETE",
-        "Impala does not support MERGE on Paimon table " +
-            "functional_parquet.paimon_partitioned: the table has no primary key");
-    AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
+        "VALUES(source.movieid, source.rating, source.`timestamp`, source.userid)");
+    AnalyzesOk("MERGE INTO functional_parquet.paimon_partitioned a USING " +
+        "functional_parquet.paimon_non_partitioned source ON a.userid = source.userid " +
+        "WHEN MATCHED THEN DELETE");
+    AnalyzesOk("MERGE INTO functional_parquet.paimon_partitioned a USING " +
         "functional_parquet.paimon_non_partitioned source ON " +
             "a.userid = source.userid WHEN MATCHED THEN UPDATE " +
-            "SET movieid = source.movieid",
-        "Impala does not support MERGE on Paimon table " +
-            "functional_parquet.paimon_partitioned: the table has no primary key");
+            "SET movieid = source.movieid");
   }
 
 }

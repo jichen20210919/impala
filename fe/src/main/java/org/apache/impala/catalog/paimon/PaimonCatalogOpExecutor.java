@@ -40,6 +40,7 @@ import org.apache.impala.thrift.TCreateTableLikeParams;
 import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.thrift.TDropTableOrViewParams;
 import org.apache.impala.thrift.THdfsFileFormat;
+import org.apache.impala.thrift.TPaimonCompactParams;
 import org.apache.impala.thrift.TPaimonOperation;
 import org.apache.impala.thrift.TPaimonOperationParam;
 import org.apache.impala.util.DebugUtils;
@@ -514,8 +515,10 @@ public class PaimonCatalogOpExecutor {
       return PaimonCommitMessageUtil.validatePrimaryKeyCompactMessages(sinkMessages,
           planned.getFiles().keySet(), names);
     }
+    TPaimonCompactParams compactParams = param.getCompact_params();
     List<CommitMessage> messages = PaimonCommitMessageUtil.toCompactMessages(
-        table, planned.getSnapshot(), sinkMessages, planned);
+        table, planned.getSnapshot(), sinkMessages, planned,
+        compactParams.isRewrite_rows(), compactParams.isRows_may_increase());
     if (messages.isEmpty()) {
       throw new ImpalaRuntimeException(String.format(
           "Cannot OPTIMIZE Paimon table %s: no files were rewritten.", table.name()));

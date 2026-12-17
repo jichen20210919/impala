@@ -224,6 +224,10 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
     """Insert-only MERGE on append-only tables."""
     self.run_test_case('QueryTest/paimon-merge-append', vector, unique_database)
 
+  def test_paimon_append_cow(self, vector, unique_database):
+    """UPDATE and DELETE on append-only tables rewrite the data files."""
+    self.run_test_case('QueryTest/paimon-append-cow', vector, unique_database)
+
   def test_paimon_row_tracking_insert(self, vector, unique_database):
     """INSERT into row-tracking and data-evolution tables, and reading them."""
     self.run_test_case('QueryTest/paimon-row-tracking-insert', vector, unique_database)

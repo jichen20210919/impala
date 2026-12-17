@@ -17,9 +17,11 @@
 
 package org.apache.impala.analysis;
 
+import java.util.Collections;
 import java.util.List;
 
 import org.apache.impala.catalog.FeIcebergTable;
+import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
@@ -93,6 +95,7 @@ public class MergeStmt extends DmlStatementBase {
       }
     }
     impl_.analyze(analyzer);
+    if (isNoOp()) return;
 
     for (MergeCase mergeCase : getCases()) {
       mergeCase.setParent(this);
@@ -115,13 +118,25 @@ public class MergeStmt extends DmlStatementBase {
   @Override
   public DataSink createDataSink() { return impl_.createDataSink(); }
 
+  public PaimonCompactionUtil.Selection getPaimonSelection() {
+    return impl_ == null ? null : impl_.getPaimonSelection();
+  }
+
+  @Override
+  public List<String> getNoopSummary() throws AnalysisException {
+    return Collections.singletonList("No data file can have a row that matches.");
+  }
+
   @Override
   public void substituteResultExprs(ExprSubstitutionMap smap, Analyzer analyzer) {
     impl_.substituteResultExprs(smap, analyzer);
   }
 
   @Override
-  public List<Expr> getResultExprs() { return impl_.getResultExprs(); }
+  public List<Expr> getResultExprs() {
+    if (isNoOp()) return Collections.emptyList();
+    return impl_.getResultExprs();
+  }
   @Override
   public List<Expr> getPartitionKeyExprs() { return impl_.getPartitionKeyExprs(); }
   @Override
@@ -160,6 +175,7 @@ public class MergeStmt extends DmlStatementBase {
   }
   @Override
   public boolean resolveTableMask(Analyzer analyzer) throws AnalysisException {
+    if (isNoOp()) return false;
     return getQueryStmt().resolveTableMask(analyzer);
   }
 
