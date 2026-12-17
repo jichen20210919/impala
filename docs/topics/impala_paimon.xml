@@ -1139,13 +1139,19 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           for example <codeph>ADD PARTITION</codeph>, <codeph>SET LOCATION</codeph>
           and any statement with a <codeph>PARTITION</codeph> clause</li>
         <li><codeph>UPDATE</codeph>, <codeph>DELETE</codeph> and
-          <codeph>MERGE</codeph> unless the table has a primary key, uses
-          fixed buckets (<codeph>bucket</codeph> greater than 0) and the
-          <codeph>deduplicate</codeph> merge engine, and is written by the JNI
-          writer (not <codeph>PAIMON_WRITE_TYPE=NATIVE</codeph>). These
-          statements cannot change primary key or partitioning columns, and
-          they are not supported on append-only, row-tracking and
-          data-evolution tables.</li>
+          <codeph>MERGE</codeph> unless the table has a primary key, uses fixed or
+          dynamic buckets (<codeph>bucket</codeph> greater than 0 or -1, without cross-partition
+          upsert) and the <codeph>deduplicate</codeph> merge engine, and is
+          written by the JNI writer (not <codeph>PAIMON_WRITE_TYPE=NATIVE</codeph>).
+          <codeph>DELETE</codeph> also works on tables with the
+          <codeph>partial-update</codeph> merge engine and
+          <codeph>partial-update.remove-record-on-delete</codeph> = true, and on
+          tables with the <codeph>aggregation</codeph> merge engine and
+          <codeph>aggregation.remove-record-on-delete</codeph> = true. These
+          statements cannot change primary key or partitioning columns, as in
+          Spark, because a changed key would make the order of the delete and
+          insert records of one statement ambiguous. They are not supported on
+          append-only, row-tracking and data-evolution tables.</li>
         <li><codeph>INSERT</codeph> into tables that use postpone buckets
           (<codeph>bucket</codeph> = -2) or
           <codeph>changelog-producer</codeph> = <codeph>input</codeph></li>

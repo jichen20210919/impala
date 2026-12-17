@@ -492,6 +492,36 @@ public class PaimonAnalyzer {
     }
   }
 
+  /**
+   * Returns true if the merge engine of 'table' gives the records that UPDATE, DELETE or
+   * MERGE write the meaning the statement needs. The deduplicate engine keeps the newest
+   * row of a key, so every statement works. The partial-update and aggregation engines
+   * merge the values of a key, so an UPDATE would not replace a value with NULL and a
+   * DELETE would retract values, unless the table removes the whole record on delete. So
+   * only DELETE is supported on those tables, and only with that option. The first-row
+   * engine ignores deletes.
+   */
+  private static boolean isMergeEngineSupported(FileStoreTable table,
+      String operation) {
+    CoreOptions.MergeEngine engine = table.coreOptions().mergeEngine();
+    if (engine == CoreOptions.MergeEngine.DEDUPLICATE) return true;
+    if (!"DELETE".equals(operation)) return false;
+    if (engine == CoreOptions.MergeEngine.PARTIAL_UPDATE) {
+      return Boolean.parseBoolean(
+          table.options().get(PARTIAL_UPDATE_REMOVE_RECORD_KEY));
+    }
+    if (engine == CoreOptions.MergeEngine.AGGREGATE) {
+      return Boolean.parseBoolean(table.options().get(AGGREGATION_REMOVE_RECORD_KEY));
+    }
+    return false;
+  }
+
+  // Table options of the merge engines that remove a whole record on delete.
+  private static final String PARTIAL_UPDATE_REMOVE_RECORD_KEY =
+      "partial-update.remove-record-on-delete";
+  private static final String AGGREGATION_REMOVE_RECORD_KEY =
+      "aggregation.remove-record-on-delete";
+
   private static void analyzeModifyTarget(FePaimonTable table, Analyzer analyzer,
       String operation) throws AnalysisException {
     if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
@@ -516,11 +546,11 @@ public class PaimonAnalyzer {
     String reason = null;
     if (fileStoreTable.primaryKeys().isEmpty()) {
       reason = "the table has no primary key";
-    } else if (fileStoreTable.bucketMode() != BucketMode.HASH_FIXED) {
+    } else if (fileStoreTable.bucketMode() != BucketMode.HASH_FIXED
+        && fileStoreTable.bucketMode() != BucketMode.HASH_DYNAMIC) {
       reason = String.format("bucket mode %s is not supported",
           fileStoreTable.bucketMode());
-    } else if (fileStoreTable.coreOptions().mergeEngine()
-        != CoreOptions.MergeEngine.DEDUPLICATE) {
+    } else if (!isMergeEngineSupported(fileStoreTable, operation)) {
       reason = String.format("merge engine '%s' is not supported",
           fileStoreTable.coreOptions().mergeEngine());
     } else {

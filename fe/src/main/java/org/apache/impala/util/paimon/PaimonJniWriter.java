@@ -318,9 +318,13 @@ public class PaimonJniWriter implements AutoCloseable {
           BinaryRow partition = partitionKeyExtractor_.partition(row).copy();
           compactBuckets_.add(new WrittenBucket(partition, buckets[rowIdx]));
         } else if (bucketAssigner_ != null) {
-          BinaryRow partition = partitionKeyExtractor_.partition(row);
-          int hash = partitionKeyExtractor_.trimmedPrimaryKey(row).hashCode();
-          writeRowWithBucket(row, bucketAssigner_.assign(partition, hash));
+          // UPDATE, DELETE and MERGE rows start with the '_VALUE_KIND' column. The
+          // stripped row has the table fields and the row kind.
+          InternalRow tableRow =
+              valueKindStrippedGetters_ != null ? stripValueKind(row) : row;
+          BinaryRow partition = partitionKeyExtractor_.partition(tableRow);
+          int hash = partitionKeyExtractor_.trimmedPrimaryKey(tableRow).hashCode();
+          writeRowWithBucket(tableRow, bucketAssigner_.assign(partition, hash));
         } else if (keyDynamicWriter_ != null) {
           keyDynamicWriter_.write(row);
         } else if (distributedKeyDynamicCrossPartition_) {
