@@ -407,11 +407,13 @@ public class PaimonAnalyzer {
    * Check that the target of a MERGE statement is a primary-key Paimon table that the
    * JNI writer can write with row kinds. MERGE emits UPDATE_AFTER rows for the UPDATE
    * and INSERT cases and DELETE rows for the DELETE cases, so the same tables as for
-   * UPDATE and DELETE are supported.
+   * UPDATE and DELETE are supported. An append-only table without a primary key is also
+   * supported if 'insertOnly' is true, i.e. all cases of the MERGE insert rows: the
+   * unmatched source rows are appended.
    */
-  public static void analyzeMergeTarget(FePaimonTable table, Analyzer analyzer)
-      throws AnalysisException {
-    analyzeModifyTarget(table, analyzer, "MERGE");
+  public static void analyzeMergeTarget(FePaimonTable table, Analyzer analyzer,
+      boolean insertOnly) throws AnalysisException {
+    analyzeModifyTarget(table, analyzer, "MERGE", insertOnly);
   }
 
   /**
@@ -524,6 +526,28 @@ public class PaimonAnalyzer {
 
   private static void analyzeModifyTarget(FePaimonTable table, Analyzer analyzer,
       String operation) throws AnalysisException {
+    analyzeModifyTarget(table, analyzer, operation, false);
+  }
+
+  /**
+   * Returns the reason why the rows of an insert-only MERGE cannot be appended to the
+   * append-only table 'table', or null if they can. The JNI writer appends the rows with
+   * the INSERT row kind.
+   */
+  private static String getUnsupportedAppendMergeReason(FileStoreTable table) {
+    if (Boolean.parseBoolean(table.options().get("data-evolution.enabled"))
+        || Boolean.parseBoolean(table.options().get("row-tracking.enabled"))) {
+      return "tables with data evolution or row tracking are not supported";
+    }
+    if (table.bucketMode() != BucketMode.BUCKET_UNAWARE
+        && table.bucketMode() != BucketMode.HASH_FIXED) {
+      return String.format("bucket mode %s is not supported", table.bucketMode());
+    }
+    return PaimonWriteUtil.getUnsupportedJniWriteReason(table);
+  }
+
+  private static void analyzeModifyTarget(FePaimonTable table, Analyzer analyzer,
+      String operation, boolean appendInsertOnly) throws AnalysisException {
     if (table instanceof PaimonMetaTable || table instanceof PaimonTimeTravelTable
         || table instanceof PaimonIncrementalTable || table instanceof PaimonBranchTable
         || table instanceof PaimonSearchTable) {
@@ -545,7 +569,8 @@ public class PaimonAnalyzer {
     }
     String reason = null;
     if (fileStoreTable.primaryKeys().isEmpty()) {
-      reason = "the table has no primary key";
+      reason = appendInsertOnly ? getUnsupportedAppendMergeReason(fileStoreTable)
+          : "the table has no primary key";
     } else if (fileStoreTable.bucketMode() != BucketMode.HASH_FIXED
         && fileStoreTable.bucketMode() != BucketMode.HASH_DYNAMIC) {
       reason = String.format("bucket mode %s is not supported",

@@ -105,6 +105,21 @@ class TestPaimonDmlSdk(ImpalaTestSuite):
     self._assert_rows(tbl, 'id, name',
         ['id=1|name=x', 'id=2|name=B', 'id=5|name=e', 'id=7|name=z'])
 
+  def test_append_insert_only_merge(self, unique_database):
+    """An insert-only MERGE on an append-only table adds the unmatched source rows."""
+    tbl = '%s.app' % unique_database
+    src = '%s.app_src' % unique_database
+    self.client.execute("create table %s (id int, name string) stored as paimon" % tbl)
+    self.client.execute("create table %s (id int, name string) stored as parquet" % src)
+    self.client.execute("insert into %s values (1,'a'),(2,'b')" % tbl)
+    self.client.execute(
+        "insert into %s values (2,'B'),(2,'BB'),(3,'c'),(3,'cc')" % src)
+    self.client.execute(
+        "merge into %s t using %s s on t.id = s.id "
+        "when not matched then insert values (s.id, s.name)" % (tbl, src))
+    self._assert_rows(tbl, 'id, name',
+        ['id=1|name=a', 'id=2|name=b', 'id=3|name=c', 'id=3|name=cc'])
+
   def test_partial_update_delete(self, unique_database):
     """DELETE on a partial-update table that removes the record on delete."""
     tbl = '%s.pu' % unique_database

@@ -117,7 +117,8 @@ public class PaimonMergeImpl implements MergeImpl {
     FeTable table = targetTableRef_.getTable();
     Preconditions.checkState(table instanceof FePaimonTable);
     paimonTable_ = (FePaimonTable) table;
-    PaimonAnalyzer.analyzeMergeTarget(paimonTable_, analyzer);
+    PaimonAnalyzer.analyzeMergeTarget(paimonTable_, analyzer,
+        mergeStmt_.hasOnlyInsertCases());
     fileStoreTable_ = PaimonWriteUtil.getFileStoreTable(paimonTable_);
     Preconditions.checkNotNull(fileStoreTable_);
 
@@ -174,11 +175,15 @@ public class PaimonMergeImpl implements MergeImpl {
   /**
    * Creating a join between target table and the source expression. If the merge
    * statement contains only matched cases, the join can be an inner join, if
-   * both matched and not matched cases are present, it must be a full outer join.
+   * both matched and not matched cases are present, it must be a full outer join. If it
+   * only inserts the unmatched source rows, the target rows are not needed, so the join
+   * keeps all source rows (a right outer join with the target as the left side).
    */
   private void setJoinParams() {
     if (mergeStmt_.hasOnlyMatchedCases()) {
       sourceTableRef_.setJoinOp(JoinOperator.INNER_JOIN);
+    } else if (mergeStmt_.hasOnlyInsertCases()) {
+      sourceTableRef_.setJoinOp(JoinOperator.RIGHT_OUTER_JOIN);
     } else {
       sourceTableRef_.setJoinOp(JoinOperator.FULL_OUTER_JOIN);
     }
@@ -206,9 +211,16 @@ public class PaimonMergeImpl implements MergeImpl {
 
   /**
    * Builds the expression that maps the merge action to the Paimon row kind:
-   * if(merge_action = DELETE, RowKind.DELETE, RowKind.UPDATE_AFTER).
+   * if(merge_action = DELETE, RowKind.DELETE, RowKind.UPDATE_AFTER). An append-only
+   * table only accepts INSERT rows, so all its rows are INSERT.
    */
   private void buildValueKindExpression(Analyzer analyzer) throws AnalysisException {
+    if (fileStoreTable_.primaryKeys().isEmpty()) {
+      valueKindExpression_ = CastExpr.createExplicit(new TypeDef(Type.TINYINT),
+          NumericLiteral.create(RowKind.INSERT.toByteValue()));
+      valueKindExpression_.analyze(analyzer);
+      return;
+    }
     Expr isDelete = new BinaryPredicate(BinaryPredicate.Operator.EQ,
         mergeActionExpression_.clone(),
         NumericLiteral.create(TIcebergMergeSinkAction.DELETE.getValue()));

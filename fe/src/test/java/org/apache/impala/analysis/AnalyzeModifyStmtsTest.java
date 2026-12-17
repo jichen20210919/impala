@@ -653,6 +653,38 @@ public class AnalyzeModifyStmtsTest extends AnalyzerTest {
   }
 
   /**
+   * An append-only Paimon table (no primary key) can be the target of a MERGE that only
+   * inserts rows.
+   */
+  @Test
+  public void TestPaimonMergeInsertOnlyAppendTable() {
+    String target = "functional_parquet.paimon_partitioned";
+    String source = "functional_parquet.paimon_non_partitioned";
+    AnalyzesOk("merge into " + target + " t using " + source + " s "
+        + "on t.userid = s.userid when not matched then insert "
+        + "values (s.movieid, s.rating, s.`timestamp`, s.userid)");
+    AnalyzesOk("merge into " + target + " t using " + source + " s "
+        + "on t.userid = s.userid when not matched and s.rating > 3 then insert "
+        + "values (s.movieid, s.rating, s.`timestamp`, s.userid)");
+    String error = "Impala does not support MERGE on Paimon table " + target
+        + ": the table has no primary key";
+    AnalysisError("merge into " + target + " t using " + source + " s "
+        + "on t.userid = s.userid when matched then delete "
+        + "when not matched then insert "
+        + "values (s.movieid, s.rating, s.`timestamp`, s.userid)",
+        error);
+    AnalysisError("merge into " + target + " t using " + source + " s "
+        + "on t.userid = s.userid when not matched by source then delete", error);
+    TQueryOptions nativeOpts = new TQueryOptions();
+    nativeOpts.setPaimon_write_type(TPaimonWriteTypeMode.NATIVE);
+    AnalysisError("merge into " + target + " t using " + source + " s "
+        + "on t.userid = s.userid when not matched then insert "
+        + "values (s.movieid, s.rating, s.`timestamp`, s.userid)",
+        createAnalysisCtx(nativeOpts),
+        "Impala cannot use native MERGE on Paimon table " + target);
+  }
+
+  /**
    * UPDATE, DELETE and MERGE need a primary-key table in HASH_FIXED bucket mode with the
    * deduplicate merge engine and the JNI writer.
    */

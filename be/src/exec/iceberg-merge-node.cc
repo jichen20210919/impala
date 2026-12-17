@@ -312,6 +312,9 @@ bool IcebergMergeNode::IsDuplicateTargetRowIdent(TupleRow* actual_row) {
   if (!target_ident_evaluators_.empty()) {
     return previous_row_ident_hash_ == HashTargetIdent(actual_row);
   }
+  // A Paimon append-only table has neither a primary key nor row metadata. Its MERGE
+  // only inserts rows, so a target row that matches several source rows is not changed.
+  if (row_meta_evaluators_.empty()) return false;
   auto file_path_sv = row_meta_evaluators_[0]->GetStringVal(actual_row);
   auto file_pos = row_meta_evaluators_[1]->GetBigIntVal(actual_row);
   if (previous_row_file_pos_ != file_pos.val) { return false; }
@@ -326,6 +329,7 @@ void IcebergMergeNode::SavePreviousRowPtrAndIdent(TupleRow* actual_row) {
     previous_row_ident_hash_ = HashTargetIdent(actual_row);
     return;
   }
+  if (row_meta_evaluators_.empty()) return;
   impala_udf::StringVal file_path_sv =
       row_meta_evaluators_[0]->GetStringVal(actual_row);
   auto file_pos = row_meta_evaluators_[1]->GetBigIntVal(actual_row);

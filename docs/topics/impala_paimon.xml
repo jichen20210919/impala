@@ -864,10 +864,20 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
       <p>
         <codeph>MERGE INTO</codeph> is supported on the primary-key Paimon tables that
         support <codeph>UPDATE</codeph> and <codeph>DELETE</codeph>, with the same
-        restrictions. Append-only tables without a primary key cannot be the target of
-        a <codeph>MERGE</codeph> statement. The primary-key and partitioning columns
+        restrictions. The primary-key and partitioning columns
         cannot appear in the <codeph>SET</codeph> clause of a
         <codeph>WHEN MATCHED THEN UPDATE</codeph> case.
+      </p>
+      <p>
+        An append-only table without a primary key (with unaware or fixed buckets, and
+        without row tracking) can be the target of a <codeph>MERGE</codeph> statement
+        that only has <codeph>WHEN NOT MATCHED THEN INSERT</codeph> cases. Impala
+        appends the source rows that have no match in the target, so
+        <codeph>MERGE</codeph> acts as an insert that skips the rows already in the
+        table. Source rows that match a target row, or that match each other, do not
+        cause an error. <codeph>WHEN MATCHED</codeph> and
+        <codeph>WHEN NOT MATCHED BY SOURCE</codeph> cases are not supported on append-only
+        tables.
       </p>
       <p>
         Impala writes one <codeph>DELETE</codeph> row for each row of a
@@ -1151,7 +1161,9 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           statements cannot change primary key or partitioning columns, as in
           Spark, because a changed key would make the order of the delete and
           insert records of one statement ambiguous. They are not supported on
-          append-only, row-tracking and data-evolution tables.</li>
+          append-only, row-tracking and data-evolution tables, except that
+          <codeph>MERGE</codeph> with only <codeph>WHEN NOT MATCHED THEN INSERT</codeph>
+          cases is supported on append-only tables.</li>
         <li><codeph>INSERT</codeph> into tables that use postpone buckets
           (<codeph>bucket</codeph> = -2) or
           <codeph>changelog-producer</codeph> = <codeph>input</codeph></li>

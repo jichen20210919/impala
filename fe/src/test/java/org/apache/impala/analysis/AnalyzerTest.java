@@ -988,8 +988,9 @@ public class AnalyzerTest extends FrontendTestBase {
             "functional_parquet.paimon_non_partitioned: the table has no primary key");
     AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +
         "functional_parquet.paimon_non_partitioned source ON " +
-            "a.userid = source.userid WHEN NOT MATCHED THEN INSERT " +
-        "VALUES(a.userid,a.movieid, source.rating,souce.ts)",
+            "a.userid = source.userid WHEN MATCHED THEN DELETE " +
+        "WHEN NOT MATCHED THEN INSERT " +
+        "VALUES(a.userid,a.movieid, source.rating,source.ts)",
         "Impala does not support MERGE on Paimon table " +
             "functional_parquet.paimon_partitioned: the table has no primary key");
     AnalysisError("MERGE INTO functional_parquet.paimon_partitioned a USING " +

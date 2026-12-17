@@ -1,0 +1,152 @@
+# Insert-only MERGE on append-only Paimon tables (no primary key). A MERGE that has
+# matched or NOT MATCHED BY SOURCE cases needs a primary key.
+====
+---- QUERY
+CREATE TABLE ma_tgt (id INT, name STRING) STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE ma_src (id INT, name STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# Only the source rows that have no matching target row are inserted.
+INSERT INTO ma_tgt VALUES (1, 'a'), (2, 'b');
+INSERT INTO ma_src VALUES (2, 'B'), (3, 'c'), (4, 'd');
+MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+SELECT * FROM ma_tgt ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+4,'d'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# Source rows that have the same new key are all inserted, because an append-only table
+# has no key to merge them. A target row that matches several source rows is not an
+# error, because it is not changed.
+INSERT INTO ma_src VALUES (2, 'BB'), (5, 'x'), (5, 'y');
+MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+SELECT * FROM ma_tgt ORDER BY id, name;
+---- RESULTS
+1,'a'
+2,'b'
+3,'c'
+4,'d'
+5,'x'
+5,'y'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# A filter on the case and a column list.
+INSERT INTO ma_src VALUES (200, 'big'), (300, 'bigger');
+MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
+WHEN NOT MATCHED AND s.id > 250 THEN INSERT (id) VALUES (s.id);
+SELECT id, name FROM ma_tgt WHERE id >= 200 ORDER BY id;
+---- RESULTS
+300,'NULL'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+CREATE TABLE ma_empty (id INT, name STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# An empty source changes nothing.
+MERGE INTO ma_tgt t USING ma_empty s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+SELECT count(*) FROM ma_tgt;
+---- RESULTS
+7
+---- TYPES
+BIGINT
+====
+---- QUERY
+# The source can be a subquery.
+MERGE INTO ma_tgt t USING (SELECT cast(id + 1000 AS INT) AS id, name FROM ma_src WHERE id < 5) s
+ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+SELECT count(*) FROM ma_tgt WHERE id > 1000;
+---- RESULTS
+4
+---- TYPES
+BIGINT
+====
+---- QUERY
+EXPLAIN MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+---- RESULTS: VERIFY_IS_SUBSET
+row_regex:.*MERGE INTO PAIMON.*
+row_regex:.*RIGHT OUTER JOIN.*
+---- TYPES
+STRING
+====
+---- QUERY
+CREATE TABLE ma_part (id INT, name STRING) PARTITIONED BY (dt STRING) STORED AS PAIMON;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+CREATE TABLE ma_part_src (id INT, name STRING, dt STRING) STORED AS PARQUET;
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# A partitioned append-only table.
+INSERT INTO ma_part PARTITION(dt='2024-01-01') VALUES (1, 'a');
+INSERT INTO ma_part_src VALUES (1, 'a2', '2024-01-01'), (2, 'b', '2024-01-02');
+MERGE INTO ma_part t USING ma_part_src s ON t.id = s.id AND t.dt = s.dt
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name, s.dt);
+SELECT id, name, dt FROM ma_part ORDER BY id;
+---- RESULTS
+1,'a','2024-01-01'
+2,'b','2024-01-02'
+---- TYPES
+INT, STRING, STRING
+====
+---- QUERY
+CREATE TABLE ma_fixed (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='id');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+# A fixed bucket append-only table.
+MERGE INTO ma_fixed t USING ma_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+SELECT count(*), count(DISTINCT id) FROM ma_fixed;
+---- RESULTS
+8,6
+---- TYPES
+BIGINT, BIGINT
+====
+---- QUERY
+# A matched case needs a primary key.
+MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
+WHEN MATCHED THEN DELETE
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+---- CATCH
+Impala does not support MERGE on Paimon table
+====
+---- QUERY
+MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
+WHEN NOT MATCHED BY SOURCE THEN DELETE;
+---- CATCH
+Impala does not support MERGE on Paimon table
+====
+---- QUERY
+SET PAIMON_WRITE_TYPE=NATIVE;
+MERGE INTO ma_tgt t USING ma_src s ON t.id = s.id
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name);
+---- CATCH
+Impala cannot use native MERGE on Paimon table
+====
