@@ -25,12 +25,14 @@ import org.apache.impala.analysis.BinaryPredicate;
 import org.apache.impala.analysis.Expr;
 import org.apache.impala.analysis.ExprSubstitutionMap;
 import org.apache.impala.analysis.JoinOperator;
+import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
 import org.apache.impala.common.InternalException;
 import org.apache.impala.common.Pair;
 import org.apache.impala.common.ThriftSerializationCtx;
+import org.apache.impala.planner.paimon.PaimonBucketAwareJoin;
 import org.apache.impala.thrift.TExplainLevel;
 import org.apache.impala.thrift.THashJoinNode;
 import org.apache.impala.thrift.TPlanNode;
@@ -233,8 +235,30 @@ public class HashJoinNode extends JoinNode implements SpillableOperator {
         output.append(detailPrefix + "runtime filters: ");
         output.append(getRuntimeFilterExplainString(true, detailLevel));
       }
+      FeTable leftTbl = tableFromChild(getChild(0));
+      FeTable rightTbl = tableFromChild(getChild(1));
+      if (leftTbl != null && rightTbl != null) {
+        List<Expr> eqs = new ArrayList<>(eqJoinConjuncts_);
+        String eligible = PaimonBucketAwareJoin.eligibilityReason(
+            leftTbl, rightTbl, eqs);
+        if (eligible != null) {
+          output.append(detailPrefix).append(eligible)
+              .append(" (prototype: exchange not skipped)\n");
+        }
+      }
     }
     return output.toString();
+  }
+
+  private static FeTable tableFromChild(PlanNode node) {
+    if (node instanceof ScanNode) {
+      return ((ScanNode) node).getTupleDesc().getTable();
+    }
+    for (PlanNode child : node.getChildren()) {
+      FeTable t = tableFromChild(child);
+      if (t != null) return t;
+    }
+    return null;
   }
 
   @Override

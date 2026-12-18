@@ -518,7 +518,8 @@ FROM paimon_fulltext_search(db.txt_t, 'hello world', 10,
         <codeph>file-index.bloom-filter.columns</codeph> or
         <codeph>file-index.bitmap.columns</codeph> let Paimon skip the data
         files that cannot contain the value of a predicate when Impala plans
-        the scan.
+        the scan. Predicates reach Paimon's planner through the JNI read
+        filter, so Impala does not evaluate file indexes itself.
       </p>
       <p>
         An existing table that has <codeph>ARRAY</codeph>, <codeph>MAP</codeph>,
@@ -610,10 +611,11 @@ FROM paimon_fulltext_search(db.txt_t, 'hello world', 10,
         Data-only commits that do not change HMS metadata do not produce an
         <codeph>ALTER_TABLE</codeph> event, so Impala does not reload the catalog
         object for those commits. Query planning still reads the latest Paimon
-        snapshot from storage when it plans splits. Run
+        snapshot from storage when it plans splits. When the catalog snapshot
+        id lags the disk snapshot, catalogd logs a warning; run
         <codeph>REFRESH</codeph> or <codeph>INVALIDATE METADATA</codeph> when you
-        need Impala to resync schema or statistics after a change that never
-        reaches HMS.
+        need Impala to resync schema, statistics or native file metadata after a
+        change that never reaches HMS.
       </p>
       <p>
         Hadoop-catalog and REST-catalog external tables that do not update HMS
@@ -770,11 +772,15 @@ ALTER TABLE paimon_tbl DROP IF EXISTS PARTITION (dt IS NULL);
         PARTITION</codeph>, <codeph>SET LOCATION</codeph>, <codeph>RECOVER
         PARTITIONS</codeph>, <codeph>SET CACHED</codeph>, <codeph>SET ROW FORMAT</codeph>,
         <codeph>SET SERDEPROPERTIES</codeph> and <codeph>SORT BY</codeph>, are not
-        supported. Paimon creates partitions when data is written, so
-        <codeph>ADD PARTITION</codeph> is rejected as it is for Iceberg tables. All
-        statements with a <codeph>PARTITION</codeph> clause are rejected too, because the
-        Paimon partitions have no properties of their own.
-        <codeph>ALTER TABLE</codeph> is also not supported on metadata tables.
+        supported. Paimon FileStore tables create partitions when data is written
+        (Spark does the same; Format Table Partitions DDL is a different table
+        kind), so <codeph>ADD PARTITION</codeph> is rejected. Tables with
+        <codeph>'metastore.partitioned-table'='true'</codeph> register empty HMS
+        partitions on <codeph>INSERT</codeph> instead.
+        <codeph>SET LOCATION</codeph> stays rejected because the table identity is
+        its warehouse path. All statements with a <codeph>PARTITION</codeph> clause
+        are rejected too, because the Paimon partitions have no properties of their
+        own. <codeph>ALTER TABLE</codeph> is also not supported on metadata tables.
       </p>
     </conbody>
   </concept>
@@ -1212,7 +1218,9 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
       <ul>
         <li><codeph>ALTER TABLE</codeph> statements other than the ones listed in
           <xref href="#impala_paimon/paimon_alter">Altering Paimon tables</xref>,
-          for example <codeph>ADD PARTITION</codeph>, <codeph>SET LOCATION</codeph>
+          for example <codeph>ADD PARTITION</codeph> (partitions are created on
+          write; <codeph>metastore.partitioned-table</codeph> registers HMS
+          partitions on <codeph>INSERT</codeph>), <codeph>SET LOCATION</codeph>
           and any statement with a <codeph>PARTITION</codeph> clause</li>
         <li><codeph>UPDATE</codeph>, <codeph>DELETE</codeph> and
           <codeph>MERGE</codeph> unless the table has a primary key, uses fixed or
@@ -1257,7 +1265,8 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         that branch name writes the branch and uses the JNI writer.
         <codeph>UPDATE</codeph>, <codeph>DELETE</codeph>, <codeph>MERGE</codeph>
         and <codeph>LOAD DATA</codeph> on a branch are rejected. Impala also
-        has no bucket-aware joins.
+        has no bucket-aware joins yet. EXPLAIN may note when a join of
+        fixed-bucket Paimon tables is eligible; the exchange is still used.
       </p>
       <p>
         Impala also does not provide HDFS caching or a JDBC catalog for Paimon

@@ -384,12 +384,12 @@ public class AnalyzeDDLTest extends FrontendTestBase {
     String paimon_partitioned =
         "ALTER TABLE functional_parquet.paimon_partitioned";
     String addPartitionError = "ALTER TABLE ADD PARTITION not allowed on PAIMON " +
-        "table: functional_parquet.paimon_partitioned";
+        "table: functional_parquet.paimon_partitioned. Paimon creates partitions " +
+        "when data is written";
     AnalysisError(paimon_partitioned + " ADD PARTITION (userid = 3) ",
         addPartitionError);
     AnalysisError(paimon_partitioned + " ADD IF NOT EXISTS PARTITION (userid = 3) ",
-        "ALTER TABLE ADD IF NOT EXISTS PARTITION not allowed on PAIMON table: " +
-        "functional_parquet.paimon_partitioned");
+        addPartitionError);
     AnalysisError(paimon_partitioned + " ADD PARTITION (userid = 3) " +
         "PARTITION (userid = 4)", addPartitionError);
     AnalysisError(paimon_partitioned + " ADD PARTITION (userid = 3) " +
@@ -400,7 +400,8 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "SET FILEFORMAT PARQUET", addPartitionError);
     AnalysisError("ALTER TABLE functional_parquet.paimon_non_partitioned " +
         "ADD PARTITION (userid = 3)", "ALTER TABLE ADD PARTITION not allowed on " +
-        "PAIMON table: functional_parquet.paimon_non_partitioned");
+        "PAIMON table: functional_parquet.paimon_non_partitioned. Paimon creates " +
+        "partitions when data is written");
     AnalyzesOk(paimon_partitioned + " DROP PARTITION (userid = 3) ");
     AnalyzesOk(paimon_partitioned + " DROP PARTITION (userid = 3, userid = 3) ");
     AnalyzesOk(paimon_partitioned + " DROP IF EXISTS PARTITION (userid = 100) ");

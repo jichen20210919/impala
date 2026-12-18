@@ -164,37 +164,37 @@ Partition clause is not supported for ALTER TABLE on Paimon tables. Paimon parti
 ---- QUERY
 ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3);
 ---- CATCH
-ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part. Paimon creates partitions when data is written
 ====
 ---- QUERY
 ALTER TABLE pc_part ADD IF NOT EXISTS PARTITION (dt='d1', hh=1);
 ---- CATCH
-ALTER TABLE ADD IF NOT EXISTS PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part. Paimon creates partitions when data is written
 ====
 ---- QUERY
 ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) PARTITION (dt='d4', hh=4);
 ---- CATCH
-ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part. Paimon creates partitions when data is written
 ====
 ---- QUERY
 ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) LOCATION '/tmp/pc_loc';
 ---- CATCH
-ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part. Paimon creates partitions when data is written
 ====
 ---- QUERY
 ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) CACHED IN 'pool';
 ---- CATCH
-ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part. Paimon creates partitions when data is written
 ====
 ---- QUERY
 ALTER TABLE pc_part ADD PARTITION (dt='d3', hh=3) SET FILEFORMAT ORC;
 ---- CATCH
-ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_part. Paimon creates partitions when data is written
 ====
 ---- QUERY
 ALTER TABLE pc_flat ADD PARTITION (dt='d3');
 ---- CATCH
-ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_flat
+ALTER TABLE ADD PARTITION not allowed on PAIMON table: $DATABASE.pc_flat. Paimon creates partitions when data is written
 ====
 ---- QUERY
 ALTER TABLE pc_part SET LOCATION '/tmp/pc_loc';

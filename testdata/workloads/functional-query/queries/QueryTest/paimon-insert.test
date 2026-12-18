@@ -999,6 +999,23 @@ INT, STRING, STRING
 SET PAIMON_CROSS_PARTITION_INSERT_MODE=OFF;
 ====
 ---- QUERY
+# TEST-ID: PI-METASTORE-PART-INSERT
+# metastore.partitioned-table routes AUTO writes through JNI (not native).
+CREATE TABLE metastore_part_tbl (
+  id INT
+)
+PARTITIONED BY (p STRING)
+STORED AS PAIMON
+TBLPROPERTIES ('metastore.partitioned-table'='true');
+INSERT INTO metastore_part_tbl PARTITION (p) VALUES (9001, 'p0'), (9002, 'p1');
+SELECT id, p FROM metastore_part_tbl WHERE id >= 9001 ORDER BY id, p;
+---- RESULTS
+9001,'p0'
+9002,'p1'
+---- TYPES
+INT, STRING
+====
+---- QUERY
 # TEST-ID: PI-KEY-DYNAMIC-DISTRIBUTED-SETUP
 SET PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED;
 CREATE TABLE key_dynamic_dist_tbl (

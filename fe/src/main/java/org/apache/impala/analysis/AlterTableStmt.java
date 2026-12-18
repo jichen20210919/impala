@@ -130,6 +130,17 @@ public abstract class AlterTableStmt extends StatementBase implements SingleTabl
         && ((AlterTableSetStmt) this).getPartitionSet() != null) {
       throw new AnalysisException(PaimonAnalyzer.PARTITION_CLAUSE_NOT_SUPPORTED);
     }
+    if (this instanceof AlterTableAddPartitionStmt) {
+      // Spark FileStore tables create partitions on write; Format Table Partitions
+      // DDL is a different table kind. Impala registers HMS partitions for
+      // metastore.partitioned-table on INSERT instead of ADD PARTITION.
+      throw new AnalysisException(String.format(
+          "ALTER TABLE ADD PARTITION not allowed on PAIMON table: %s. Paimon "
+              + "creates partitions when data is written; tables with "
+              + "'metastore.partitioned-table'='true' register HMS partitions "
+              + "on INSERT",
+          table_.getFullName()));
+    }
     if (!(this instanceof AlterTableAddColsStmt
         || this instanceof AlterTableReplaceColsStmt
         || this instanceof AlterTableSetFileFormatStmt

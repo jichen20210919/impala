@@ -29,6 +29,7 @@ import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
 import org.apache.impala.catalog.paimon.FePaimonIncrementalSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonSearchTable;
+import org.apache.impala.catalog.paimon.PaimonSnapshotStaleness;
 import org.apache.impala.catalog.paimon.PaimonTimeTravelTable;
 import org.apache.impala.common.AnalysisException;
 import org.apache.impala.common.ImpalaException;
@@ -181,6 +182,14 @@ public class PaimonScanPlanner {
   }
 
   public PlanNode createPaimonScanPlan() throws ImpalaException {
+    Long staleDiskId = PaimonSnapshotStaleness.staleDiskSnapshotId(table_);
+    if (staleDiskId != null) {
+      // Splits still come from the live API table; warn so operators REFRESH
+      // catalogs that do not emit HMS events for data-only commits.
+      LOG.warn("Paimon catalog snapshot of {} may be stale (disk snapshot {}); "
+          + "run REFRESH to reload Impala schema and file metadata",
+          table_.getFullName(), staleDiskId);
+    }
     TPaimonScanTypeMode mode = analyzer_.getQueryOptions().getPaimon_scan_type();
     if (mode == null) mode = TPaimonScanTypeMode.AUTO;
     if (mode == TPaimonScanTypeMode.NATIVE_HDFS) {

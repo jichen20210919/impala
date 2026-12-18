@@ -320,3 +320,18 @@ OPTIMIZE TABLE functional_parquet.alltypes SORT BY (id);
 ---- CATCH
 OPTIMIZE ... SORT BY is only supported for Paimon tables
 ====
+---- QUERY
+# Row tracking and data evolution stay rejected (OPTIMIZE leftovers).
+CREATE TABLE opt_rowtrack (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('row-tracking.enabled'='true');
+OPTIMIZE TABLE opt_rowtrack;
+---- CATCH
+tables with data evolution or row tracking are not supported
+====
+---- QUERY
+CREATE TABLE opt_de (id INT, name STRING) STORED AS PAIMON
+TBLPROPERTIES ('row-tracking.enabled'='true', 'data-evolution.enabled'='true');
+OPTIMIZE TABLE opt_de;
+---- CATCH
+tables with data evolution or row tracking are not supported
+====
