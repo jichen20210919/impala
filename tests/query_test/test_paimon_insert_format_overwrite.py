@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Plan 22: NATIVE Parquet/ORC INSERT OVERWRITE with SDK row oracles."""
+"""Plan 22: NATIVE Parquet/ORC/Avro INSERT OVERWRITE with SDK row oracles."""
 
 from __future__ import absolute_import, division, print_function
 
@@ -80,6 +80,17 @@ class TestPaimonInsertFormatOverwrite(ImpalaTestSuite):
         "INSERT INTO %s VALUES (1, 'a'), (2, 'b')",
         "INSERT OVERWRITE %s VALUES (9, 'z')",
         ['id=9|name=z'])
+
+  def test_pinat_ow_format_avro_whole(self, unique_database):
+    """PINAT-OW-FORMAT-AVRO-WHOLE: Avro table whole-table overwrite."""
+    create = (
+        "CREATE TABLE %s (id INT, name STRING) STORED AS PAIMON "
+        "TBLPROPERTIES ('file.format'='avro')")
+    self._run_native_overwrite(
+        unique_database, 'ow_fmt_avro', create,
+        "INSERT INTO %s VALUES (1, 'a'), (2, 'b')",
+        "INSERT OVERWRITE %s VALUES (7, 'avro')",
+        ['id=7|name=avro'])
 
   def test_pinat_ow_format_orc_whole(self, unique_database):
     """PINAT-OW-FORMAT-ORC-WHOLE: ORC table whole-table overwrite."""
