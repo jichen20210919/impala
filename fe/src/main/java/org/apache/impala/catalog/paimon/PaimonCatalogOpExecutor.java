@@ -40,6 +40,7 @@ import org.apache.impala.thrift.TCreateTableLikeParams;
 import org.apache.impala.thrift.TCreateTableParams;
 import org.apache.impala.thrift.TDropTableOrViewParams;
 import org.apache.impala.thrift.THdfsFileFormat;
+import org.apache.impala.thrift.TPaimonCatalog;
 import org.apache.impala.thrift.TPaimonCompactParams;
 import org.apache.impala.thrift.TPaimonOperation;
 import org.apache.impala.thrift.TPaimonOperationParam;
@@ -47,6 +48,7 @@ import org.apache.impala.util.DebugUtils;
 import org.apache.impala.util.EventSequence;
 import org.apache.paimon.CoreOptions;
 import org.apache.paimon.Snapshot;
+import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.fs.FileIO;
@@ -327,6 +329,36 @@ public class PaimonCatalogOpExecutor {
       catalogTimeline.markEvent("Dropped table using Paimon");
     }
     return true;
+  }
+
+  /**
+   * Returns the table to commit to. Tables with 'metastore.partitioned-table' = true
+   * synchronize their partitions to the Hive Metastore on commit, which Paimon does
+   * through the catalog environment of a table loaded from the catalog. Tables
+   * loaded by path, as the catalog cache does, have no such environment, so the
+   * table is reloaded from a Hive catalog. Other tables are returned unchanged.
+   */
+  public static FileStoreTable withMetastoreCatalogEnvironment(
+      org.apache.hadoop.hive.metastore.api.Table msTable, FileStoreTable table)
+      throws ImpalaRuntimeException {
+    if (!table.coreOptions().partitionedTableInMetastore()) return table;
+    if (PaimonUtil.getTPaimonCatalog(msTable) != TPaimonCatalog.HIVE_CATALOG) {
+      return table;
+    }
+    boolean isExternal = Boolean.parseBoolean(
+        msTable.getParameters().getOrDefault("EXTERNAL", "false"));
+    try (Catalog catalog = PaimonUtil.getPaimonCatalog(
+        TPaimonCatalog.HIVE_CATALOG, isExternal, null)) {
+      Table loaded = catalog.getTable(
+          new Identifier(msTable.getDbName(), msTable.getTableName()));
+      if (loaded instanceof FileStoreTable) return (FileStoreTable) loaded;
+      return table;
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(String.format(
+          "Failed to load Paimon table %s.%s from the Hive catalog for metastore "
+          + "partition synchronization", msTable.getDbName(), msTable.getTableName()),
+          e);
+    }
   }
 
   /**

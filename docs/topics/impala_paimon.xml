@@ -415,6 +415,12 @@ SELECT * FROM paimon_tbl.branch_feature;
         writer.
       </p>
       <p>
+        For a table with <codeph>'metastore.partitioned-table'='true'</codeph>
+        in a Hive catalog, catalogd loads the table from the Hive catalog when
+        it commits an <codeph>INSERT</codeph>, so Paimon registers the new
+        partitions in the Hive Metastore.
+      </p>
+      <p>
         Cross-partition primary-key inserts (partitioned tables whose
         <codeph>PRIMARY KEY</codeph> omits a partition column, Paimon
         <codeph>KEY_DYNAMIC</codeph> / <codeph>bucket=-1</codeph>) are disabled by

@@ -8169,8 +8169,9 @@ public class CatalogOpExecutor {
 
   /**
    * Commits the data files written by an INSERT into a Paimon table and reloads the
-   * table. Paimon tables have no HMS partitions, so none of the HDFS-specific partition
-   * and caching handling of updateCatalogImpl() applies.
+   * table. Partition synchronization for 'metastore.partitioned-table' happens inside
+   * the Paimon commit, so none of the HDFS-specific partition and caching handling of
+   * updateCatalogImpl() applies.
    */
   private TUpdateCatalogResponse updatePaimonTable(PaimonTable table,
       TUpdateCatalogRequest update, EventSequence catalogTimeline)
@@ -8184,8 +8185,10 @@ public class CatalogOpExecutor {
       modification = new InProgressTableModification(catalog_, table);
       catalog_.getLock().writeLock().unlock();
       Preconditions.checkState(table.getPaimonApiTable() instanceof FileStoreTable);
-      PaimonCatalogOpExecutor.commitInsert(
-          (FileStoreTable) table.getPaimonApiTable(), update.getPaimon_operation(),
+      FileStoreTable commitTable =
+          PaimonCatalogOpExecutor.withMetastoreCatalogEnvironment(
+              table.getMetaStoreTable(), (FileStoreTable) table.getPaimonApiTable());
+      PaimonCatalogOpExecutor.commitInsert(commitTable, update.getPaimon_operation(),
           update.getDebug_action(), catalogTimeline);
       response.setResult(new TCatalogUpdateResult());
       response.getResult().setCatalog_service_id(JniCatalog.getServiceId());

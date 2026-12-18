@@ -54,7 +54,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | File-index bloom / bitmap write | SUPPORTED | `PINAT-FILE-INDEX-*`, `PIP-FILE-INDEX`, `PISDK-NATIVE-FILE-INDEX` | WM11 options → `.parquet.index` / `file_indexes` | Native writer emits index sidecars |
 | File-index bloom / bitmap overwrite | SUPPORTED | `PINAT-OW-FILE-INDEX-*` (`test_paimon_insert_file_index_overwrite`) | Stale index must not hide replacement rows | NATIVE-only; SDK + selective predicates |
 | NATIVE parquet/ORC/Avro overwrite | SUPPORTED | `PINAT-OW-FORMAT-*` (`test_paimon_insert_format_overwrite`) | SDK final rows after whole/static OW | Parquet default + `file.format` orc/avro |
-| metastore.partitioned-table INSERT | SUPPORTED | `PI-METASTORE-PART-INSERT`; `PINATNEG-METASTORE-PART` (NATIVE reject) | JNI `BatchTableWrite` | AUTO routes JNI; native writer rejects |
+| metastore.partitioned-table INSERT | SUPPORTED | `PI-METASTORE-PART-INSERT`; `test_paimon_metastore_partitioned.py`; `PINATNEG-METASTORE-PART` (NATIVE reject) | JNI `BatchTableWrite`; HMS partition list | AUTO routes JNI; catalogd reloads the table from the Hive catalog so commit registers HMS partitions; NATIVE rejects |
 | first-row merge engine | SUPPORTED* | `test_paimon.py` C31c/C31d; `PI-OW-MERGE-FIRST-ROW-*`; `PINAT-OW-MERGE-FIRST-ROW-*` | Exists in 2.1.0 | *Requires `deletion-vectors.enabled=false` on CREATE |
 | Permission / ACL failures | UNKNOWN (gap) | Env may lack ACLs | N/A | Future env-specific coverage |
 
