@@ -46,6 +46,8 @@ import org.apache.impala.catalog.DatabaseNotFoundException;
 import org.apache.impala.catalog.FeFsTable;
 import org.apache.impala.catalog.HdfsFileFormat;
 import org.apache.impala.catalog.MetaStoreClientPool;
+import org.apache.impala.catalog.StructField;
+import org.apache.impala.catalog.StructType;
 import org.apache.impala.catalog.Type;
 import org.apache.impala.catalog.VirtualColumn;
 import org.apache.impala.common.FileSystemUtil;
@@ -1330,9 +1332,31 @@ public class PaimonUtil {
         FeFsTable.DEFAULT_NULL_COLUMN_VALUE, partitions, part);
     // Name-based reader schema. Unused by Parquet and ORC scanners. Avro
     // scans fail closed in the scan node when this cannot be built.
+    // The backend parses the schema for every scan, and rejects Avro arrays and maps.
+    // Tables with such columns only get the schema when their format is Avro.
     String avroSchema = PaimonAvroSchemas.tryReaderSchemaJson(table);
-    if (avroSchema != null) hdfsTable.setAvroSchema(avroSchema);
+    if (avroSchema != null && (shell == HdfsFileFormat.AVRO
+        || !hasCollectionColumn(table))) {
+      hdfsTable.setAvroSchema(avroSchema);
+    }
     return hdfsTable;
+  }
+
+  private static boolean hasCollectionColumn(FePaimonTable table) {
+    for (Column col : table.getColumns()) {
+      if (containsCollection(col.getType())) return true;
+    }
+    return false;
+  }
+
+  private static boolean containsCollection(Type type) {
+    if (type.isCollectionType()) return true;
+    if (type.isStructType()) {
+      for (StructField field : ((StructType) type).getFields()) {
+        if (containsCollection(field.getType())) return true;
+      }
+    }
+    return false;
   }
 
   /**

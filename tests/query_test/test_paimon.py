@@ -233,6 +233,10 @@ class TestCreatingPaimonTable(ImpalaTestSuite):
     self.run_test_case('QueryTest/paimon-insert-changelog-input', vector,
         unique_database)
 
+  def test_paimon_complex_create(self, vector, unique_database):
+    """CREATE TABLE with ARRAY/MAP/STRUCT columns; INSERT stays unsupported."""
+    self.run_test_case('QueryTest/paimon-complex-create', vector, unique_database)
+
   def test_paimon_row_tracking_insert(self, vector, unique_database):
     """INSERT into row-tracking and data-evolution tables, and reading them."""
     self.run_test_case('QueryTest/paimon-row-tracking-insert', vector, unique_database)

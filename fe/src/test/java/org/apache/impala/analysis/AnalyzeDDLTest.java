@@ -3675,18 +3675,28 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "col_float FLOAT, col_double DOUBLE, col_decimal DECIMAL(10,2), " +
         "col_string STRING, col_char CHAR(20), col_varchar VARCHAR(100), " +
         "col_timestamp TIMESTAMP, col_date DATE, col_binary BINARY) STORED AS PAIMON");
-    AnalysisError("CREATE TABLE impala_paimon_complex_types_array " +
-        "(col_array_string ARRAY<STRING>) STORED AS PAIMON;",
-        "Tables stored by Paimon do not support the " +
-        "column col_array_string type: ARRAY<STRING>");
-    AnalysisError("CREATE TABLE impala_paimon_complex_types_map " +
-        "(col_map_string MAP<STRING,STRING>) STORED AS PAIMON;",
-        "Tables stored by Paimon do not support the" +
-        " column col_map_string type: MAP<STRING,STRING>");
-    AnalysisError("CREATE TABLE impala_paimon_complex_types_struct " +
-        "(col_struct_string STRUCT<f1:STRING, f2:STRING>) STORED AS PAIMON;",
-        "Tables stored by Paimon do not support the " +
-        "column col_struct_string type: STRUCT<f1:STRING,f2:STRING>");
+    // Complex columns can be declared on Impala-created Paimon tables (CREATE only;
+    // INSERT into such tables is rejected, see paimon-complex-create.test).
+    AnalyzesOk("CREATE TABLE impala_paimon_complex_types_array " +
+        "(id INT, col_array_string ARRAY<STRING>) STORED AS PAIMON");
+    AnalyzesOk("CREATE TABLE impala_paimon_complex_types_map " +
+        "(id INT, col_map_string MAP<STRING,STRING>) STORED AS PAIMON");
+    AnalyzesOk("CREATE TABLE impala_paimon_complex_types_struct " +
+        "(id INT, col_struct_string STRUCT<f1:STRING, f2:STRING>) STORED AS PAIMON");
+    AnalyzesOk("CREATE TABLE impala_paimon_complex_types_nested (id INT, " +
+        "a ARRAY<STRUCT<f1:INT,f2:MAP<STRING,DECIMAL(10,2)>>>) STORED AS PAIMON");
+    AnalyzesOk("CREATE TABLE impala_paimon_complex_types_pk (id INT, " +
+        "m MAP<STRING,INT>, PRIMARY KEY(id)) STORED AS PAIMON");
+    AnalysisError("CREATE TABLE impala_paimon_complex_part (id INT) " +
+        "PARTITIONED BY (p ARRAY<STRING>) STORED AS PAIMON",
+        "Type 'ARRAY<STRING>' is not supported as partition-column type in column: p");
+    AnalysisError("CREATE TABLE impala_paimon_complex_pk (id INT, " +
+        "a ARRAY<STRING>, PRIMARY KEY(a)) STORED AS PAIMON",
+        "Complex type column 'a' (ARRAY<STRING>) cannot be used in 'primary-key'");
+    AnalysisError("CREATE TABLE impala_paimon_complex_bk (id INT, " +
+        "s STRUCT<f1:INT>) STORED AS PAIMON TBLPROPERTIES ('bucket'='2', " +
+        "'bucket-key'='s')",
+        "Complex type column 's' (STRUCT<f1:INT>) cannot be used in 'bucket-key'");
     // Create table PRODUCED BY DATA SOURCE
     final String DATA_SOURCE_NAME = "TestDataSource1";
     catalog_.addDataSource(new DataSource(DATA_SOURCE_NAME, "/foo.jar",

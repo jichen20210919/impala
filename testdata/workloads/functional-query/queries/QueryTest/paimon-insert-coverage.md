@@ -48,7 +48,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | KEY_DYNAMIC cross-partition PK INSERT (distributed) | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED`; `PIP-KEY-DYNAMIC-DISTRIBUTED`; `PI-KEY-DYNAMIC-DISTRIBUTED-*` | Spark double-shuffle + parallel writers | *Deduplicate only; JNI bootstrap + assign + parallel sinks; cluster e2e recommended |
 | changelog=INPUT (PK INSERT / OVERWRITE) | SUPPORTED* | `PI-CHANGELOG-INPUT-*`; `PI-OW-CHANGELOG-INPUT`; `test_paimon_insert_changelog_input.py` | SDK `+I` changelog | *JNI only; `+I` records only, no `-U/+U`; UPDATE/DELETE/MERGE/OPTIMIZE rejected (`PIN-CHANGELOG-INPUT-*`) |
 | POSTPONE bucket (`bucket=-2`) | UNSUPPORTED | `PIN-POSTPONE-BUCKET` | SDK spike: batch write stages rows in bucket -2, scans return none | Staged commit and rescale are required first |
-| Complex types (ARRAY/MAP/STRUCT) | UNSUPPORTED | Converter allowlist only scalars; `PIN-COMPLEX-*` | SDK can store complex | Expected-error at CREATE |
+| Complex types (ARRAY/MAP/STRUCT) | CREATE only | `paimon-complex-create.test` (PCC-*); `test_paimon_complex_create.py` | SDK schema read-back | INSERT/UPDATE/DELETE/MERGE/OPTIMIZE rejected; Arrow converter stays scalar-only |
 | Concurrent writers / commit conflicts | SUPPORTED* | `test_paimon_insert_concurrent` (PIC-*) | Commit/snapshot races without Impala-side retry | *Append/PK retry conflict+FNFE; same-target OW allows conflict losers |
 | Partial-update merge engine | SUPPORTED | `PINAT-MERGE-PARTIAL` under NATIVE | Null fields do not clobber existing values | Updated row merges non-null columns |
 | File-index bloom / bitmap write | SUPPORTED | `PINAT-FILE-INDEX-*`, `PIP-FILE-INDEX`, `PISDK-NATIVE-FILE-INDEX` | WM11 options → `.parquet.index` / `file_indexes` | Native writer emits index sidecars |
@@ -103,7 +103,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 
 | ID | Requirement |
 |---|---|
-| PIN-COMPLEX-* | Complex-type CREATE rejected |
+| PCC-* | Complex-type CREATE accepted; INSERT and key roles rejected |
 | PIN-PART-ON-UNPART / PIN-MISSING-PARTITION-CLAUSE | Partition clause validation; follow-up SELECT proves unchanged |
 | PIN-NO-SUCH-* / PIN-COL-COUNT-MISMATCH / PIN-UNKNOWN-COLUMN | Analysis failures; unchanged data after column fails |
 | PIN-CHANGELOG-INPUT (UPDATE) / PIN-POSTPONE-BUCKET / PIN-KEY-DYNAMIC | Unsupported write modes |

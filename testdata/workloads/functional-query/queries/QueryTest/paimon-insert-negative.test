@@ -1,26 +1,5 @@
 ====
 ---- QUERY
-# TEST-ID: PIN-COMPLEX-ARRAY
-# Complex types cannot be declared on Impala-created Paimon tables.
-CREATE TABLE pin_complex_arr (id INT, arr ARRAY<STRING>) STORED AS PAIMON;
----- CATCH
-Tables stored by Paimon do not support the column arr type: ARRAY<STRING>
-====
----- QUERY
-# TEST-ID: PIN-COMPLEX-MAP
-CREATE TABLE pin_complex_map (id INT, m MAP<STRING,INT>) STORED AS PAIMON;
----- CATCH
-Tables stored by Paimon do not support the column m type: MAP<STRING,INT>
-====
----- QUERY
-# TEST-ID: PIN-COMPLEX-STRUCT
-CREATE TABLE pin_complex_struct (
-  id INT, s STRUCT<f1:STRING,f2:INT>
-) STORED AS PAIMON;
----- CATCH
-Tables stored by Paimon do not support the column s type: STRUCT
-====
----- QUERY
 # TEST-ID: PIN-SETUP-APPEND
 CREATE TABLE pin_append (id INT, name STRING) STORED AS PAIMON;
 INSERT INTO pin_append VALUES (1, 'a');

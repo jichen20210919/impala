@@ -1,0 +1,125 @@
+====
+---- QUERY
+# TEST-ID: PCC-CREATE-ARRAY
+# Complex columns can be declared at CREATE time (written later by other engines).
+CREATE TABLE pcc_arr (id INT, arr ARRAY<STRING>) STORED AS PAIMON;
+DESCRIBE pcc_arr;
+---- RESULTS
+'id','int',''
+'arr','array<string>',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+# TEST-ID: PCC-CREATE-MAP
+CREATE TABLE pcc_map (id INT, m MAP<STRING,INT>) STORED AS PAIMON;
+DESCRIBE pcc_map;
+---- RESULTS
+'id','int',''
+'m','map<string,int>',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+# TEST-ID: PCC-CREATE-STRUCT
+CREATE TABLE pcc_struct (id INT, s STRUCT<f1:STRING,f2:INT>) STORED AS PAIMON;
+DESCRIBE pcc_struct;
+---- RESULTS
+'id','int',''
+'s','struct<\n  f1:string,\n  f2:int\n>',''
+---- TYPES
+STRING,STRING,STRING
+====
+---- QUERY
+# TEST-ID: PCC-CREATE-NESTED
+# Nested complex types with scalar leaves, with a primary key on a scalar column.
+CREATE TABLE pcc_nested (
+  id INT, a ARRAY<STRUCT<f1:INT,f2:MAP<STRING,DECIMAL(10,2)>>>,
+  PRIMARY KEY (id)
+) STORED AS PAIMON TBLPROPERTIES ('bucket'='2');
+SELECT count(*) FROM pcc_nested;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PCC-READ-EMPTY
+# An empty table with complex columns can be scanned.
+SELECT id, s.f1, s.f2 FROM pcc_struct;
+---- RESULTS
+---- TYPES
+INT,STRING,INT
+====
+---- QUERY
+# TEST-ID: PCC-INSERT-REJECTED
+# INSERT into a table with complex columns is not supported by Impala.
+INSERT INTO pcc_arr (id) VALUES (1);
+---- CATCH
+has a complex type 'ARRAY<STRING>' and Impala doesn't support inserting into tables containing complex type columns
+====
+---- QUERY
+# TEST-ID: PCC-DML-SETUP
+CREATE TABLE pcc_pk (id INT, m MAP<STRING,INT>, PRIMARY KEY (id)) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2');
+SELECT count(*) FROM pcc_pk;
+---- RESULTS
+0
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PCC-UPDATE-REJECTED
+UPDATE pcc_arr SET id = 2 WHERE id = 1;
+---- CATCH
+complex
+====
+---- QUERY
+# TEST-ID: PCC-DELETE-REJECTED
+DELETE FROM pcc_arr WHERE id = 1;
+---- CATCH
+complex
+====
+---- QUERY
+# TEST-ID: PCC-PK-UPDATE-REJECTED
+UPDATE pcc_pk SET id = 2 WHERE id = 1;
+---- CATCH
+complex
+====
+---- QUERY
+# TEST-ID: PCC-PK-DELETE-REJECTED
+DELETE FROM pcc_pk WHERE id = 1;
+---- CATCH
+complex
+====
+---- QUERY
+# TEST-ID: PCC-OPTIMIZE-REJECTED
+OPTIMIZE TABLE pcc_arr;
+---- CATCH
+complex
+====
+---- QUERY
+# TEST-ID: PCC-PK-INSERT-REJECTED
+INSERT INTO pcc_pk (id) VALUES (1);
+---- CATCH
+complex type
+====
+---- QUERY
+# TEST-ID: PCC-PK-COMPLEX
+CREATE TABLE pcc_bad_pk (id INT, a ARRAY<STRING>, PRIMARY KEY (a)) STORED AS PAIMON;
+---- CATCH
+Complex type column 'a' (ARRAY<STRING>) cannot be used in 'primary-key'
+====
+---- QUERY
+# TEST-ID: PCC-BUCKETKEY-COMPLEX
+CREATE TABLE pcc_bad_bk (id INT, s STRUCT<f1:INT>) STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'bucket-key'='s');
+---- CATCH
+Complex type column 's' (STRUCT<f1:INT>) cannot be used in 'bucket-key'
+====
+---- QUERY
+# TEST-ID: PCC-PARTITION-COMPLEX
+CREATE TABLE pcc_bad_part (id INT) PARTITIONED BY (p ARRAY<STRING>) STORED AS PAIMON;
+---- CATCH
+Type 'ARRAY<STRING>' is not supported as partition-column type in column: p
+====

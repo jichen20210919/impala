@@ -1122,15 +1122,15 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
               </row>
               <row>
                 <entry>ARRAY</entry>
-                <entry>ARRAY (load only; CREATE rejects nested types)</entry>
+                <entry>ARRAY (CREATE and load)</entry>
               </row>
               <row>
                 <entry>MAP</entry>
-                <entry>MAP (load only)</entry>
+                <entry>MAP (CREATE and load)</entry>
               </row>
               <row>
                 <entry>ROW</entry>
-                <entry>STRUCT (load only)</entry>
+                <entry>STRUCT (CREATE and load)</entry>
               </row>
               <row>
                 <entry>VARIANT</entry>
@@ -1157,8 +1157,13 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
         time zone, is converted to the query's local time zone. Both are
         returned as an Impala <codeph>TIMESTAMP</codeph>.
         <codeph>ARRAY</codeph>, <codeph>MAP</codeph>, and
-        <codeph>ROW</codeph> columns cannot be created. An existing table that
-        already has them can be loaded, as described under
+        <codeph>STRUCT</codeph> columns, nested to any depth with supported
+        scalar leaf types, can be declared in <codeph>CREATE TABLE</codeph>
+        so that other engines can write them. They cannot be partition,
+        primary key or bucket key columns. Impala cannot write them:
+        <codeph>INSERT</codeph> into a table with a complex column is rejected.
+        An existing table that already has such columns can be loaded, as
+        described under
         <xref href="#impala_paimon/paimon_query">Querying Paimon tables</xref>.
       </p>
     </conbody>
@@ -1200,8 +1205,10 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           <codeph>OPTIMIZE TABLE</codeph> on tables with
           <codeph>changelog-producer</codeph> = <codeph>input</codeph>, because the input
           changelog would miss the <codeph>-U</codeph> / <codeph>+U</codeph> records</li>
-        <li><codeph>CREATE TABLE</codeph> with <codeph>ARRAY</codeph>,
-          <codeph>MAP</codeph>, <codeph>ROW</codeph> or <codeph>TIME</codeph>
+        <li><codeph>INSERT</codeph>, <codeph>UPDATE</codeph>, <codeph>DELETE</codeph>,
+          <codeph>MERGE</codeph> and <codeph>OPTIMIZE TABLE</codeph> on tables with
+          <codeph>ARRAY</codeph>, <codeph>MAP</codeph> or <codeph>STRUCT</codeph>
+          columns, and <codeph>CREATE TABLE</codeph> with <codeph>TIME</codeph>
           columns</li>
         <li><codeph>OPTIMIZE TABLE</codeph> on tables with postpone buckets,
           row tracking or data evolution</li>

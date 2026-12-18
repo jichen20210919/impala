@@ -323,4 +323,30 @@ public class PaimonImpalaTypeUtils {
     Preconditions.checkNotNull(colType);
     return isSupportedPrimitiveType(colType.getPrimitiveType());
   }
+
+  /**
+   * Returns true if 'colType' can be declared for a regular (non-partition) column of
+   * a Paimon table created by Impala. In addition to the scalar types accepted by
+   * isSupportedColumnType(), ARRAY, MAP and STRUCT types are accepted when all their
+   * leaf types are supported. Impala cannot write such columns (INSERT is rejected),
+   * but other engines can.
+   */
+  public static boolean isSupportedCreateColumnType(Type colType) {
+    Preconditions.checkNotNull(colType);
+    if (colType.isStructType()) {
+      for (StructField field : ((StructType) colType).getFields()) {
+        if (!isSupportedCreateColumnType(field.getType())) return false;
+      }
+      return true;
+    } else if (colType.isMapType()) {
+      org.apache.impala.catalog.MapType mapType =
+          (org.apache.impala.catalog.MapType) colType;
+      return isSupportedCreateColumnType(mapType.getKeyType())
+          && isSupportedCreateColumnType(mapType.getValueType());
+    } else if (colType.isArrayType()) {
+      return isSupportedCreateColumnType(
+          ((org.apache.impala.catalog.ArrayType) colType).getItemType());
+    }
+    return isSupportedColumnType(colType);
+  }
 }

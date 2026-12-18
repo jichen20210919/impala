@@ -22,6 +22,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
 
+import org.apache.hadoop.hive.metastore.api.SQLPrimaryKey;
 import org.apache.impala.analysis.AnalysisUtils;
 import org.apache.impala.analysis.Analyzer;
 import org.apache.impala.analysis.BinaryPredicate;
@@ -77,6 +78,8 @@ import org.apache.paimon.utils.InternalRowPartitionComputer;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1159,6 +1162,18 @@ public class PaimonAnalyzer {
   }
 
   /**
+   * Complex type columns cannot be used as primary key or bucket key columns.
+   */
+  private static void throwIfComplexKeyColumn(Map<String, ColumnDef> complexCols,
+      String colName, String option) throws AnalysisException {
+    ColumnDef def = complexCols.get(colName.toLowerCase());
+    if (def == null) return;
+    throw new AnalysisException(String.format(
+        "Complex type column '%s' (%s) cannot be used in '%s'", def.getColName(),
+        def.getType().toSql(), option));
+  }
+
+  /**
    * Check column definitions of paimon table.
    * @param stmt
    * @param analyzer
@@ -1166,10 +1181,16 @@ public class PaimonAnalyzer {
   private static void analyzePaimonColumns(CreateTableStmt stmt, Analyzer analyzer)
       throws AnalysisException {
     Set<String> colSets = Sets.newHashSet();
+    Map<String, ColumnDef> complexCols = new HashMap<>();
 
     // Check if the columns definitions are supported
     for (ColumnDef col : stmt.getColumnDefs()) {
-      throwIfColumnTypeIsNotSupported(col);
+      if (!PaimonImpalaTypeUtils.isSupportedCreateColumnType(col.getType())) {
+        throwIfColumnTypeIsNotSupported(col);
+      }
+      if (col.getType().isComplexType()) {
+        complexCols.put(col.getColName().toLowerCase(), col);
+      }
       colSets.add(col.getColName().toLowerCase());
     }
 
@@ -1177,6 +1198,12 @@ public class PaimonAnalyzer {
     for (ColumnDef col : stmt.getPartitionColumnDefs()) {
       throwIfColumnTypeIsNotSupported(col);
       colSets.add(col.getColName().toLowerCase());
+    }
+
+    // Inline PRIMARY KEY clause columns must not be complex types.
+    for (SQLPrimaryKey pk : stmt.getPrimaryKeys()) {
+      throwIfComplexKeyColumn(
+          complexCols, pk.getColumn_name(), CoreOptions.PRIMARY_KEY.key());
     }
 
     // Check if primary keys are in the column definitions
@@ -1187,6 +1214,7 @@ public class PaimonAnalyzer {
         AnalysisUtils.throwIfTrue(!colSets.contains(col),
             String.format(
                 "Invalid col name %s specified in 'primary-key' table properties.", col));
+        throwIfComplexKeyColumn(complexCols, col, CoreOptions.PRIMARY_KEY.key());
       }
     }
 
@@ -1198,6 +1226,7 @@ public class PaimonAnalyzer {
         AnalysisUtils.throwIfTrue(!colSets.contains(col),
             String.format(
                 "Invalid col name %s specified in 'bucket-key' table properties.", col));
+        throwIfComplexKeyColumn(complexCols, col, CoreOptions.BUCKET_KEY.key());
       }
     }
 
