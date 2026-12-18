@@ -8191,6 +8191,16 @@ public class CatalogOpExecutor {
       FileStoreTable commitTable =
           PaimonCatalogOpExecutor.withMetastoreCatalogEnvironment(
               table.getMetaStoreTable(), (FileStoreTable) table.getPaimonApiTable());
+      if (update.getPaimon_operation().isSetBranch_name()) {
+        org.apache.paimon.table.Table switched =
+            commitTable.switchToBranch(update.getPaimon_operation().getBranch_name());
+        if (!(switched instanceof FileStoreTable)) {
+          throw new ImpalaRuntimeException(String.format(
+              "Paimon branch '%s' of table %s is not a file store table",
+              update.getPaimon_operation().getBranch_name(), table.getFullName()));
+        }
+        commitTable = (FileStoreTable) switched;
+      }
       PaimonCatalogOpExecutor.commitInsert(commitTable, update.getPaimon_operation(),
           update.getDebug_action(), catalogTimeline);
       response.setResult(new TCatalogUpdateResult());

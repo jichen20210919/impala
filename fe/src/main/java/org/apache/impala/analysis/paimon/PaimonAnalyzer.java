@@ -196,6 +196,11 @@ public class PaimonAnalyzer {
     }
     TPaimonWriteTypeMode mode = analyzer.getQueryOptions().getPaimon_write_type();
     if (mode == null) mode = TPaimonWriteTypeMode.AUTO;
+    if (table instanceof PaimonBranchTable && mode == TPaimonWriteTypeMode.NATIVE) {
+      throw new AnalysisException(String.format(
+          "Impala cannot use native INSERT into Paimon branch %s: branch writes use "
+              + "the JNI writer", table.getFullName()));
+    }
     String nativeReason = PaimonWriteRouter.nativeFallbackReason(mode, fileStoreTable);
     if (PaimonWriteRouter.mustRejectNative(mode, nativeReason)) {
       throw new AnalysisException(String.format(

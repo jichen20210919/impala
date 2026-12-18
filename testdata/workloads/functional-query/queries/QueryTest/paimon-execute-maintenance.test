@@ -86,3 +86,26 @@ ALTER TABLE functional_parquet.iceberg_partitioned EXECUTE create_tag('v1');
 ---- CATCH
 only supported for Paimon
 ====
+---- QUERY
+# TEST-ID: PEX-BRANCH-INSERT
+# Rows inserted through the branch name stay on that branch.
+CREATE TABLE pexw (id INT, name STRING) STORED AS PAIMON;
+INSERT INTO pexw VALUES (1, 'a');
+ALTER TABLE pexw EXECUTE create_tag('v1');
+ALTER TABLE pexw EXECUTE create_branch('br', 'v1');
+INSERT INTO $DATABASE.pexw.branch_br VALUES (2, 'b');
+SELECT id, name FROM $DATABASE.pexw.branch_br ORDER BY id;
+---- RESULTS
+1,'a'
+2,'b'
+---- TYPES
+INT,STRING
+====
+---- QUERY
+# TEST-ID: PEX-BRANCH-INSERT-MAIN
+SELECT id, name FROM pexw ORDER BY id;
+---- RESULTS
+1,'a'
+---- TYPES
+INT,STRING
+====

@@ -358,6 +358,9 @@ struct TPaimonDmlFinalizeParams {
   3: optional map<string, string> static_overwrite_partition
   // Set iff 'operation' is COMPACT.
   4: optional TPaimonCompactParams compact_params
+  // Set when the statement writes a Paimon branch (db.tbl.branch_name). Catalogd
+  // commits with FileStoreTable.switchToBranch. Unset writes the main branch.
+  5: optional string branch_name
 }
 
 // Paimon operation sent to catalogd for committing the DML.
@@ -379,4 +382,6 @@ struct TPaimonOperationParam {
   9: optional string commit_messages_digest
   // Set iff 'operation' is COMPACT. See TPaimonDmlFinalizeParams.compact_params.
   10: optional TPaimonCompactParams compact_params
+  // See TPaimonDmlFinalizeParams.branch_name.
+  11: optional string branch_name
 }

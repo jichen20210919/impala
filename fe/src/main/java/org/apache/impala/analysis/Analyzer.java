@@ -4220,8 +4220,9 @@ public class Analyzer {
                 .build());
       }
     }
-    // Propagate the AnalysisException if the table/db does not exist.
-    table = getTable(fqTableName.getDb(), fqTableName.getTbl(), /* must_exist */ true);
+    // Keep a virtual-table suffix (Paimon branch or metadata table). Privileges
+    // above are registered on the base table.
+    table = getTable(fqTableName, /* must_exist */ true);
     Preconditions.checkNotNull(table);
     if (addAccessEvent) {
       // Add an audit event for this access

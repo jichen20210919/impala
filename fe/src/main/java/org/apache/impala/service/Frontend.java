@@ -162,6 +162,7 @@ import org.apache.impala.catalog.local.InconsistentMetadataFetchException;
 import org.apache.impala.catalog.iceberg.IcebergMetadataTable;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.FeShowFileStmtSupport;
+import org.apache.impala.catalog.paimon.PaimonBranchTable;
 import org.apache.impala.catalog.paimon.PaimonCompactionUtil;
 import org.apache.impala.catalog.paimon.PaimonMetaTable;
 import org.apache.impala.catalog.paimon.PaimonMorSystemColumns;
@@ -3732,10 +3733,19 @@ public class Frontend {
     paimonParams.setOperation(operation);
     String commitUser = PrintId(queryCtx.getQuery_id());
     paimonParams.setCommit_user(commitUser);
+    setPaimonBranch(paimonParams, table);
     if (compactParams != null) paimonParams.setCompact_params(compactParams);
     finalizeParams.setPaimon_params(paimonParams);
     queryExecRequest.setFinalize_params(finalizeParams);
     setPaimonSinkCommitUser(queryExecRequest, commitUser);
+  }
+
+  /** Names the branch when the write target is db.tbl.branch_name. */
+  private static void setPaimonBranch(TPaimonDmlFinalizeParams params,
+      FePaimonTable table) {
+    if (table instanceof PaimonBranchTable) {
+      params.setBranch_name(((PaimonBranchTable) table).getBranchName());
+    }
   }
 
   /** Shares 'commitUser' with every Paimon table sink of the query. */
@@ -3775,6 +3785,7 @@ public class Frontend {
     paimonParams.setOperation(TPaimonOperation.INSERT);
     String commitUser = PrintId(queryCtx.getQuery_id());
     paimonParams.setCommit_user(commitUser);
+    setPaimonBranch(paimonParams, table);
     PaimonOverwriteSpec overwriteSpec =
         org.apache.impala.analysis.paimon.PaimonInsertOverwriteSpecs.resolve(
             insertStmt, paimonTable);

@@ -33,6 +33,7 @@ import org.apache.impala.planner.PaimonCrossPartitionInsertPlanner;
 import org.apache.impala.catalog.Column;
 import org.apache.impala.catalog.FeTable;
 import org.apache.impala.catalog.Type;
+import org.apache.impala.catalog.paimon.FePaimonBranchSupport;
 import org.apache.impala.catalog.paimon.FePaimonTable;
 import org.apache.impala.catalog.paimon.PaimonOverwriteSpec;
 import org.apache.impala.catalog.paimon.PaimonWriteUtil;
@@ -195,6 +196,15 @@ public class PaimonTableSink extends TableSink {
     TPaimonWriteTypeMode mode = TPaimonWriteTypeMode.AUTO;
     if (queryOptions != null && queryOptions.isSetPaimon_write_type()) {
       mode = queryOptions.getPaimon_write_type();
+    }
+    if (targetTable_ instanceof FePaimonBranchSupport) {
+      // The native writer opens the table by location and would commit the main
+      // branch. Branch writes go through the JNI writer, which receives the
+      // switched FileStoreTable.
+      crossPartitionInsertMode_ = TPaimonCrossPartitionInsertMode.OFF;
+      writeFallbackReason_ = "branch table";
+      writeType_ = TPaimonWriteType.PAIMON_WRITE_JNI;
+      return;
     }
     if (sinkOp_ != Op.INSERT) {
       // Only the JNI writer writes UPDATE_AFTER and DELETE rows (UPDATE, DELETE and

@@ -442,7 +442,8 @@ nonterminal Pair<List<String>, Boolean> primary_keys;
 nonterminal List<String> opt_ident_list;
 nonterminal Pair<TBucketInfo, Pair<List<String>, TSortingOrder>> opt_clustered;
 nonterminal Pair<List<String>, TSortingOrder> opt_sort_cols;
-nonterminal TableName table_name;
+nonterminal TableName table_name, insert_table_name;
+nonterminal String insert_branch_suffix;
 nonterminal ColumnName column_name;
 nonterminal FunctionName function_name;
 nonterminal Expr where_clause;
@@ -941,7 +942,7 @@ copy_testcase_stmt ::=
 // Note: when extending INSERT/UPSERT syntax, hinting is supported at the beginning of
 // the statement and before the query.
 insert_stmt ::=
-  opt_with_clause:w KW_INSERT KW_OVERWRITE opt_kw_table table_name:table
+  opt_with_clause:w KW_INSERT KW_OVERWRITE opt_kw_table insert_table_name:table
   LPAREN opt_ident_list:col_perm RPAREN partition_clause:list opt_plan_hints:hints
   opt_query_stmt:query
   {:
@@ -949,48 +950,48 @@ insert_stmt ::=
         InsertStmt.HintLocation.End, query, col_perm);
   :}
   | opt_with_clause:w KW_INSERT KW_OVERWRITE
-  opt_kw_table table_name:table
+  opt_kw_table insert_table_name:table
   partition_clause:list opt_plan_hints:hints query_stmt:query
   {:
     RESULT = InsertStmt.createInsert(w, table, true, list, hints,
         InsertStmt.HintLocation.End, query, null);
   :}
-  | opt_with_clause:w KW_INSERT KW_INTO opt_kw_table table_name:table
+  | opt_with_clause:w KW_INSERT KW_INTO opt_kw_table insert_table_name:table
   LPAREN opt_ident_list:col_perm RPAREN
   partition_clause:list opt_plan_hints:hints opt_query_stmt:query
   {:
     RESULT = InsertStmt.createInsert(w, table, false, list, hints,
         InsertStmt.HintLocation.End, query, col_perm);
   :}
-  | opt_with_clause:w KW_INSERT KW_INTO opt_kw_table table_name:table
+  | opt_with_clause:w KW_INSERT KW_INTO opt_kw_table insert_table_name:table
   partition_clause:list opt_plan_hints:hints query_stmt:query
   {:
     RESULT = InsertStmt.createInsert(w, table, false, list, hints,
         InsertStmt.HintLocation.End, query, null);
   :}
   | opt_with_clause:w KW_INSERT opt_plan_hints:hints KW_OVERWRITE opt_kw_table
-  table_name:table LPAREN opt_ident_list:col_perm RPAREN partition_clause:list
+  insert_table_name:table LPAREN opt_ident_list:col_perm RPAREN partition_clause:list
   opt_query_stmt:query
   {:
     RESULT = InsertStmt.createInsert(w, table, true, list, hints,
         InsertStmt.HintLocation.Start, query, col_perm);
   :}
   | opt_with_clause:w KW_INSERT opt_plan_hints:hints KW_OVERWRITE
-  opt_kw_table table_name:table
+  opt_kw_table insert_table_name:table
   partition_clause:list query_stmt:query
   {:
     RESULT = InsertStmt.createInsert(w, table, true, list, hints,
         InsertStmt.HintLocation.Start, query, null);
   :}
   | opt_with_clause:w KW_INSERT opt_plan_hints:hints KW_INTO opt_kw_table
-  table_name:table LPAREN opt_ident_list:col_perm RPAREN
+  insert_table_name:table LPAREN opt_ident_list:col_perm RPAREN
   partition_clause:list opt_query_stmt:query
   {:
     RESULT = InsertStmt.createInsert(w, table, false, list, hints,
         InsertStmt.HintLocation.Start, query, col_perm);
   :}
   | opt_with_clause:w KW_INSERT opt_plan_hints:hints KW_INTO opt_kw_table
-  table_name:table partition_clause:list query_stmt:query
+  insert_table_name:table partition_clause:list query_stmt:query
   {:
     RESULT = InsertStmt.createInsert(w, table, false, list, hints,
         InsertStmt.HintLocation.Start, query, null);
@@ -3541,6 +3542,23 @@ table_name ::=
   {: RESULT = new TableName(null, tbl); :}
   | ident_or_unreserved:db DOT ident_or_unreserved:tbl
   {: RESULT = new TableName(db, tbl); :}
+  ;
+
+// INSERT may name a Paimon branch as db.tbl.branch_name. The optional dot suffix
+// is shifted ahead of reducing the two-part name. Other statements keep table_name
+// so db.tbl.col stays a column reference.
+insert_table_name ::=
+  ident_or_unreserved:tbl
+  {: RESULT = new TableName(null, tbl); :}
+  | ident_or_unreserved:db DOT ident_or_unreserved:tbl insert_branch_suffix:branch
+  {: RESULT = branch == null ? new TableName(db, tbl)
+        : new TableName(db, tbl, branch); :}
+  ;
+
+insert_branch_suffix ::=
+  {: RESULT = null; :}
+  | DOT ident_or_unreserved:branch
+  {: RESULT = branch; :}
   ;
 
 column_name ::=
