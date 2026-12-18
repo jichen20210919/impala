@@ -998,6 +998,19 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
       </p>
 
       <p>
+        <codeph>INSERT</codeph> and <codeph>INSERT OVERWRITE</codeph> into a primary key
+        table with <codeph>changelog-producer=input</codeph> use the JNI writer, which
+        writes the input changelog. Impala supplies only <codeph>+I</codeph> records, so
+        an upsert of an existing key produces a <codeph>+I</codeph> changelog row with the
+        new values and no <codeph>-U</codeph> / <codeph>+U</codeph> pair. A consumer that
+        needs before and after images must not read such a table. Paimon ignores the
+        changelog of an overwrite. <codeph>UPDATE</codeph>, <codeph>DELETE</codeph>,
+        <codeph>MERGE</codeph> and <codeph>OPTIMIZE TABLE</codeph> are rejected on these
+        tables, and so is the native writer. Paimon does not accept
+        <codeph>changelog-producer=input</codeph> on a table without a primary key.
+      </p>
+
+      <p>
         Incremental reads always use the JNI scanner. They are not supported for metadata
         tables, in <codeph>SHOW FILES</codeph>, or in the target of DML statements.
       </p>
@@ -1180,8 +1193,13 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           rewriting the affected data files (copy-on-write), and insert-only
           <codeph>MERGE</codeph> without rewriting.</li>
         <li><codeph>INSERT</codeph> into tables that use postpone buckets
-          (<codeph>bucket</codeph> = -2) or
-          <codeph>changelog-producer</codeph> = <codeph>input</codeph></li>
+          (<codeph>bucket</codeph> = -2). Paimon writes such rows to a staging bucket
+          that readers do not see until a later compaction assigns real buckets, which
+          Impala cannot run yet.</li>
+        <li><codeph>UPDATE</codeph>, <codeph>DELETE</codeph>, <codeph>MERGE</codeph> and
+          <codeph>OPTIMIZE TABLE</codeph> on tables with
+          <codeph>changelog-producer</codeph> = <codeph>input</codeph>, because the input
+          changelog would miss the <codeph>-U</codeph> / <codeph>+U</codeph> records</li>
         <li><codeph>CREATE TABLE</codeph> with <codeph>ARRAY</codeph>,
           <codeph>MAP</codeph>, <codeph>ROW</codeph> or <codeph>TIME</codeph>
           columns</li>

@@ -1,0 +1,102 @@
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-INPUT-PK
+# changelog-producer=input on a primary key table: INSERT writes the rows and the
+# input changelog. Impala supplies only +I records.
+CREATE TABLE cl_input (
+  id INT,
+  name STRING,
+  PRIMARY KEY(id)
+)
+STORED AS PAIMON
+TBLPROPERTIES ('bucket'='2', 'changelog-producer'='input');
+---- RESULTS
+'Table has been created.'
+====
+---- QUERY
+INSERT INTO cl_input VALUES (1, 'a');
+# Upsert of an existing key and a new key.
+INSERT INTO cl_input VALUES (1, 'a2'), (2, 'b');
+SELECT * FROM cl_input ORDER BY id;
+---- RESULTS
+1,'a2'
+2,'b'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-INPUT-INCR
+# The changelog holds what the input supplied: no -U/+U pair for the upsert. Each
+# INSERT commits an APPEND and a COMPACT snapshot.
+SELECT row__kind, id, name
+FROM cl_input FOR SYSTEM_VERSION BETWEEN 0 AND 4
+ORDER BY id, name;
+---- RESULTS
+'+I',1,'a'
+'+I',1,'a2'
+'+I',2,'b'
+---- TYPES
+STRING, INT, STRING
+====
+---- QUERY
+# TEST-ID: PI-CHANGELOG-INPUT-SNAPS
+# The APPEND snapshots carry the changelog files.
+SELECT count(*) FROM $DATABASE.cl_input.snapshots
+WHERE changelog_record_count IS NOT NULL AND changelog_record_count > 0;
+---- RESULTS
+2
+---- TYPES
+BIGINT
+====
+---- QUERY
+# TEST-ID: PI-OW-CHANGELOG-INPUT
+# INSERT OVERWRITE replaces the rows. Paimon ignores the changelog of an overwrite.
+INSERT OVERWRITE cl_input VALUES (7, 'x'), (8, 'y');
+SELECT * FROM cl_input ORDER BY id;
+---- RESULTS
+7,'x'
+8,'y'
+---- TYPES
+INT, STRING
+====
+---- QUERY
+# TEST-ID: PINAT-CHANGELOG-INPUT-NATIVE
+SET PAIMON_WRITE_TYPE=NATIVE;
+INSERT INTO cl_input VALUES (9, 'z');
+---- CATCH
+Impala cannot use native INSERT into Paimon table
+====
+---- QUERY
+# TEST-ID: PIN-CHANGELOG-INPUT-UPDATE
+# Row-level DML would have to write -U/+U pairs for the changelog to be complete.
+UPDATE cl_input SET name = 'u' WHERE id = 7;
+---- CATCH
+'changelog-producer' = 'input' is not supported
+====
+---- QUERY
+# TEST-ID: PIN-CHANGELOG-INPUT-DELETE
+DELETE FROM cl_input WHERE id = 7;
+---- CATCH
+'changelog-producer' = 'input' is not supported
+====
+---- QUERY
+# TEST-ID: PIN-CHANGELOG-INPUT-MERGE
+MERGE INTO cl_input t USING cl_input s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET name = s.name;
+---- CATCH
+'changelog-producer' = 'input' is not supported
+====
+---- QUERY
+# TEST-ID: PIN-CHANGELOG-INPUT-OPTIMIZE
+OPTIMIZE TABLE cl_input;
+---- CATCH
+'changelog-producer' = 'input' is not supported
+====
+---- QUERY
+SELECT * FROM cl_input ORDER BY id;
+---- RESULTS
+7,'x'
+8,'y'
+---- TYPES
+INT, STRING
+====

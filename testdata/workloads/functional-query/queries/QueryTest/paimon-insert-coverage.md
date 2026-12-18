@@ -46,7 +46,8 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | changelog-producer=full-compaction | SUPPORTED | `PI-CHANGELOG-FULL-COMPACTION*`, `PIN-NATIVE-FULL-COMPACTION-REJECT`, `test_paimon_insert_full_compaction_changelog` | JNI pre-commit `compact(..., true)` when `full-compaction.delta-commits` > 0 | Without delta option, external compaction still required |
 | KEY_DYNAMIC cross-partition PK INSERT | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=SINGLE`; `PI-KEY-DYNAMIC-*`; JNI `PaimonKeyDynamicWriter` | Spark `GlobalIndexAssigner` topology (single gather v1) | *Deduplicate merge-engine only; gathered single writer |
 | KEY_DYNAMIC cross-partition PK INSERT (distributed) | SUPPORTED* | `PAIMON_CROSS_PARTITION_INSERT_MODE=DISTRIBUTED`; `PIP-KEY-DYNAMIC-DISTRIBUTED`; `PI-KEY-DYNAMIC-DISTRIBUTED-*` | Spark double-shuffle + parallel writers | *Deduplicate only; JNI bootstrap + assign + parallel sinks; cluster e2e recommended |
-| POSTPONE / changelog=INPUT | UNSUPPORTED | Explicit analysis gates; `PIN-*` | Modes exist in SDK | Stable `AnalysisException` |
+| changelog=INPUT (PK INSERT / OVERWRITE) | SUPPORTED* | `PI-CHANGELOG-INPUT-*`; `PI-OW-CHANGELOG-INPUT`; `test_paimon_insert_changelog_input.py` | SDK `+I` changelog | *JNI only; `+I` records only, no `-U/+U`; UPDATE/DELETE/MERGE/OPTIMIZE rejected (`PIN-CHANGELOG-INPUT-*`) |
+| POSTPONE bucket (`bucket=-2`) | UNSUPPORTED | `PIN-POSTPONE-BUCKET` | SDK spike: batch write stages rows in bucket -2, scans return none | Staged commit and rescale are required first |
 | Complex types (ARRAY/MAP/STRUCT) | UNSUPPORTED | Converter allowlist only scalars; `PIN-COMPLEX-*` | SDK can store complex | Expected-error at CREATE |
 | Concurrent writers / commit conflicts | SUPPORTED* | `test_paimon_insert_concurrent` (PIC-*) | Commit/snapshot races without Impala-side retry | *Append/PK retry conflict+FNFE; same-target OW allows conflict losers |
 | Partial-update merge engine | SUPPORTED | `PINAT-MERGE-PARTIAL` under NATIVE | Null fields do not clobber existing values | Updated row merges non-null columns |
@@ -105,7 +106,7 @@ Java 2.1.0 read checks belong with SDK tests before flipping further AUTO cells.
 | PIN-COMPLEX-* | Complex-type CREATE rejected |
 | PIN-PART-ON-UNPART / PIN-MISSING-PARTITION-CLAUSE | Partition clause validation; follow-up SELECT proves unchanged |
 | PIN-NO-SUCH-* / PIN-COL-COUNT-MISMATCH / PIN-UNKNOWN-COLUMN | Analysis failures; unchanged data after column fails |
-| PIN-CHANGELOG-INPUT / PIN-POSTPONE-BUCKET / PIN-KEY-DYNAMIC | Unsupported write modes |
+| PIN-CHANGELOG-INPUT (UPDATE) / PIN-POSTPONE-BUCKET / PIN-KEY-DYNAMIC | Unsupported write modes |
 | PIN-OW-CROSS-PART-STATIC-OUTSIDE-KEY | Static OW rejects keys resident outside target partition |
 | PIN-OW-CROSS-PART-DYNAMIC-UNTOUCHED-KEY | Dynamic OW rejects keys resident in untouched partitions |
 | PIN-OW-CROSS-PART-STATIC-OUTSIDE-DISTRIBUTED | DISTRIBUTED static OW out-of-scope key conflict |

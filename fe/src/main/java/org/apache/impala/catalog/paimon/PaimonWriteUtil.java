@@ -106,15 +106,28 @@ public class PaimonWriteUtil {
     return getUnsupportedJniWriteReason(table, TPaimonCrossPartitionInsertMode.OFF);
   }
 
+  /**
+   * Returns null if the statements that rewrite or delete rows (UPDATE, DELETE, MERGE
+   * and OPTIMIZE) can change 'table', otherwise the reason why they cannot.
+   *
+   * <p>With 'changelog-producer' = 'input' the changelog is the input of the writer.
+   * INSERT supplies only +I records, which is the documented contract of that mode. A
+   * row-level statement would have to write -U/+U and -D records for the changelog to
+   * stay complete, so those statements are rejected.
+   */
+  public static String getUnsupportedChangelogProducerForRewriteReason(
+      FileStoreTable table) {
+    if (table.coreOptions().changelogProducer() == ChangelogProducer.INPUT) {
+      return String.format("'%s' = '%s' is not supported",
+          CoreOptions.CHANGELOG_PRODUCER.key(), ChangelogProducer.INPUT);
+    }
+    return null;
+  }
+
   public static String getUnsupportedJniWriteReason(FileStoreTable table,
       TPaimonCrossPartitionInsertMode crossPartitionInsertMode) {
     if (crossPartitionInsertMode == null) {
       crossPartitionInsertMode = TPaimonCrossPartitionInsertMode.OFF;
-    }
-    CoreOptions options = table.coreOptions();
-    if (options.changelogProducer() == ChangelogProducer.INPUT) {
-      return String.format("'%s' = '%s' is not supported",
-          CoreOptions.CHANGELOG_PRODUCER.key(), ChangelogProducer.INPUT);
     }
     BucketMode bucketMode = table.bucketMode();
     if (bucketMode == BucketMode.POSTPONE_MODE) {

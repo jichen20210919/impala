@@ -111,7 +111,7 @@ INT, STRING
 ====
 ---- QUERY
 # TEST-ID: PIN-CHANGELOG-INPUT
-# changelog-producer=input is rejected by the JNI writer gates.
+# changelog-producer=input accepts INSERT, but UPDATE has no before/after changelog.
 CREATE TABLE pin_changelog_input (
   id INT,
   name STRING,
@@ -120,6 +120,7 @@ CREATE TABLE pin_changelog_input (
 STORED AS PAIMON
 TBLPROPERTIES ('bucket'='2', 'changelog-producer'='input');
 INSERT INTO pin_changelog_input VALUES (1, 'a');
+UPDATE pin_changelog_input SET name = 'b' WHERE id = 1;
 ---- CATCH
 'changelog-producer' = 'input' is not supported
 ====

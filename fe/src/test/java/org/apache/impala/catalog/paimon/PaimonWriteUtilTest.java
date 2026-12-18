@@ -18,6 +18,7 @@
 
 package org.apache.impala.catalog.paimon;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -166,6 +167,37 @@ public class PaimonWriteUtilTest {
         table, TPaimonCrossPartitionInsertMode.DISTRIBUTED));
     assertFalse(PaimonWriteUtil.requiresSingleWriter(
         table, TPaimonCrossPartitionInsertMode.DISTRIBUTED));
+  }
+
+  @Test
+  public void testChangelogInputInsertAllowedDmlRejected() throws Exception {
+    FileStoreTable table = createKeyDynamicTableWithOptions(Schema.newBuilder()
+        .column("id", DataTypes.INT().notNull())
+        .column("name", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "2")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .option(CoreOptions.CHANGELOG_PRODUCER.key(),
+            CoreOptions.ChangelogProducer.INPUT.toString())
+        .build());
+    // INSERT writes the input changelog with +I records.
+    assertNull(PaimonWriteUtil.getUnsupportedJniWriteReason(table));
+    assertNull(PaimonWriteUtil.getUnsupportedWriteReason(table));
+    // Row-level DML would have to write -U/+U pairs.
+    assertEquals("'changelog-producer' = 'input' is not supported",
+        PaimonWriteUtil.getUnsupportedChangelogProducerForRewriteReason(table));
+  }
+
+  @Test
+  public void testChangelogProducerNoneAllowsRewrite() throws Exception {
+    FileStoreTable table = createKeyDynamicTableWithOptions(Schema.newBuilder()
+        .column("id", DataTypes.INT().notNull())
+        .column("name", DataTypes.STRING())
+        .primaryKey("id")
+        .option(CoreOptions.BUCKET.key(), "2")
+        .option(CoreOptions.FILE_FORMAT.key(), CoreOptions.FILE_FORMAT_PARQUET)
+        .build());
+    assertNull(PaimonWriteUtil.getUnsupportedChangelogProducerForRewriteReason(table));
   }
 
   private static FileStoreTable createKeyDynamicTable() throws Exception {

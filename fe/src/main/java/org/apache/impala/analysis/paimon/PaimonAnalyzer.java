@@ -499,8 +499,12 @@ public class PaimonAnalyzer {
     if (primaryKey) {
       // Compaction writes no rows, so the KEY_DYNAMIC insert gates do not apply. The
       // JNI writer still has to accept the table and its column types.
-      String jniReason = PaimonWriteUtil.getUnsupportedJniWriteReason(fileStoreTable,
-          TPaimonCrossPartitionInsertMode.SINGLE);
+      String jniReason =
+          PaimonWriteUtil.getUnsupportedChangelogProducerForRewriteReason(fileStoreTable);
+      if (jniReason == null) {
+        jniReason = PaimonWriteUtil.getUnsupportedJniWriteReason(fileStoreTable,
+            TPaimonCrossPartitionInsertMode.SINGLE);
+      }
       if (jniReason != null) {
         throw new AnalysisException(String.format(
             "Impala does not support %s on Paimon table %s: the rewritten files "
@@ -603,7 +607,11 @@ public class PaimonAnalyzer {
       reason = String.format("merge engine '%s' is not supported",
           fileStoreTable.coreOptions().mergeEngine());
     } else {
-      reason = PaimonWriteUtil.getUnsupportedJniWriteReason(fileStoreTable);
+      reason = PaimonWriteUtil.getUnsupportedChangelogProducerForRewriteReason(
+          fileStoreTable);
+      if (reason == null) {
+        reason = PaimonWriteUtil.getUnsupportedJniWriteReason(fileStoreTable);
+      }
     }
     if (reason != null) {
       throw new AnalysisException(String.format(
