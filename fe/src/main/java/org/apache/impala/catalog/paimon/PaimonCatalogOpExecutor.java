@@ -29,6 +29,7 @@ import org.apache.impala.common.ImpalaRuntimeException;
 import org.apache.impala.thrift.TAlterTableAddColsParams;
 import org.apache.impala.thrift.TAlterTableAlterColParams;
 import org.apache.impala.thrift.TAlterTableExecuteExpireSnapshotsParams;
+import org.apache.impala.thrift.TAlterTableExecutePaimonParams;
 import org.apache.impala.thrift.TAlterTableExecuteRemoveOrphanFilesParams;
 import org.apache.impala.thrift.TAlterTableExecuteRollbackParams;
 import org.apache.impala.thrift.TAlterTableParams;
@@ -650,6 +651,148 @@ public class PaimonCatalogOpExecutor {
           "Failed to remove orphan files for Paimon table %s: %s", table.name(),
           e.getMessage()), e);
     }
+  }
+
+  /**
+   * Executes a Paimon-only ALTER TABLE EXECUTE action: tags, branches, partition
+   * expiration, mark-partition-done or manifest compaction.
+   */
+  public static String alterTableExecutePaimon(FileStoreTable table,
+      org.apache.hadoop.hive.metastore.api.Table msTable,
+      TAlterTableExecutePaimonParams params) throws ImpalaRuntimeException {
+    String action = params.getAction();
+    try {
+      switch (action) {
+        case "CREATE_TAG": return createTag(table, params);
+        case "DELETE_TAG": return deleteTag(table, params.getName());
+        case "CREATE_BRANCH": return createBranch(table, params);
+        case "DELETE_BRANCH":
+          table.branchManager().dropBranch(params.getName());
+          return "Dropped branch '" + params.getName() + "'.";
+        case "FAST_FORWARD":
+          table.branchManager().fastForward(params.getName());
+          return "Fast-forwarded to branch '" + params.getName() + "'.";
+        case "ROLLBACK_TO_TAG": return rollbackToTag(table, params.getName());
+        case "EXPIRE_PARTITIONS": return expirePartitions(table);
+        case "MARK_PARTITION_DONE":
+          return markPartitionDone(msTable, params.getPartition_spec());
+        case "COMPACT_MANIFEST": return compactManifest(table);
+        default:
+          throw new ImpalaRuntimeException(
+              "Unsupported Paimon EXECUTE action: " + action);
+      }
+    } catch (ImpalaRuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new ImpalaRuntimeException(String.format(
+          "ALTER TABLE EXECUTE %s failed for Paimon table %s: %s",
+          action, table.name(), e.getMessage()), e);
+    }
+  }
+
+  private static String createTag(FileStoreTable table,
+      TAlterTableExecutePaimonParams params) throws ImpalaRuntimeException {
+    SnapshotManager snapshots = table.snapshotManager();
+    Snapshot snapshot;
+    if (params.isSetSnapshot_id()) {
+      long snapshotId = params.getSnapshot_id();
+      if (!snapshots.snapshotExists(snapshotId)) {
+        throw new ImpalaRuntimeException(String.format(
+            "Cannot find snapshot %d for Paimon table %s", snapshotId, table.name()));
+      }
+      snapshot = snapshots.snapshot(snapshotId);
+    } else {
+      snapshot = snapshots.latestSnapshot();
+      if (snapshot == null) {
+        throw new ImpalaRuntimeException(
+            "Cannot create a tag for an empty Paimon table: " + table.name());
+      }
+    }
+    table.tagManager().createTag(snapshot, params.getName(), null,
+        java.util.Collections.emptyList(), false);
+    return "Created tag '" + params.getName() + "'.";
+  }
+
+  private static String deleteTag(FileStoreTable table, String name) {
+    table.tagManager().deleteTag(name, table.store().newTagDeletion(),
+        table.snapshotManager(), java.util.Collections.emptyList());
+    return "Deleted tag '" + name + "'.";
+  }
+
+  private static String createBranch(FileStoreTable table,
+      TAlterTableExecutePaimonParams params) {
+    if (params.isSetFrom_ref()) {
+      table.branchManager().createBranch(params.getName(), params.getFrom_ref());
+    } else {
+      table.branchManager().createBranch(params.getName());
+    }
+    return "Created branch '" + params.getName() + "'.";
+  }
+
+  private static String rollbackToTag(FileStoreTable table, String name) {
+    org.apache.paimon.tag.Tag tag = table.tagManager().getOrThrow(name);
+    table.rollbackTo(tag.trimToSnapshot().id());
+    return "Rolled back to tag '" + name + "'.";
+  }
+
+  private static String expirePartitions(FileStoreTable table)
+      throws ImpalaRuntimeException {
+    org.apache.paimon.operation.PartitionExpire expire =
+        table.store().newPartitionExpire("impala", table);
+    if (expire == null) {
+      throw new ImpalaRuntimeException(
+          "EXECUTE EXPIRE_PARTITIONS() requires 'partition.expiration-time'");
+    }
+    java.util.List<java.util.Map<String, String>> expired =
+        expire.expire(System.currentTimeMillis());
+    int count = expired == null ? 0 : expired.size();
+    return String.format("Expired %d partition(s).", count);
+  }
+
+  private static String markPartitionDone(
+      org.apache.hadoop.hive.metastore.api.Table msTable, String spec)
+      throws Exception {
+    if (PaimonUtil.getTPaimonCatalog(msTable) != TPaimonCatalog.HIVE_CATALOG) {
+      throw new ImpalaRuntimeException(
+          "EXECUTE MARK_PARTITION_DONE() is only supported for Hive-catalog "
+              + "Paimon tables");
+    }
+    java.util.Map<String, String> partition = parsePartitionSpec(spec);
+    boolean isExternal = Boolean.parseBoolean(
+        msTable.getParameters().getOrDefault("EXTERNAL", "false"));
+    try (Catalog catalog = PaimonUtil.getPaimonCatalog(
+        TPaimonCatalog.HIVE_CATALOG, isExternal, null);
+        org.apache.paimon.table.PartitionMarkDone marker =
+            org.apache.paimon.table.PartitionMarkDone.create(catalog,
+                new Identifier(msTable.getDbName(), msTable.getTableName()))) {
+      marker.markDonePartitions(java.util.Collections.singletonList(partition));
+    }
+    return "Marked partition done: " + spec;
+  }
+
+  private static java.util.Map<String, String> parsePartitionSpec(String spec)
+      throws ImpalaRuntimeException {
+    java.util.Map<String, String> parts = new java.util.LinkedHashMap<>();
+    for (String item : spec.split(",")) {
+      String entry = item.trim();
+      int eq = entry.indexOf('=');
+      if (eq <= 0 || eq == entry.length() - 1) {
+        throw new ImpalaRuntimeException(
+            "Partition spec must be 'column=value[,column=value]': " + spec);
+      }
+      parts.put(entry.substring(0, eq).trim(), entry.substring(eq + 1).trim());
+    }
+    if (parts.isEmpty()) {
+      throw new ImpalaRuntimeException("Partition spec must not be empty");
+    }
+    return parts;
+  }
+
+  private static String compactManifest(FileStoreTable table) throws Exception {
+    try (BatchTableCommit commit = table.newBatchWriteBuilder().newCommit()) {
+      commit.compactManifests();
+    }
+    return "Compacted manifests.";
   }
 
   /**

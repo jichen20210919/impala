@@ -1703,6 +1703,9 @@ public class CatalogOpExecutor {
     } else if (executeParams.isSetRemove_orphan_files_params()) {
       summary = PaimonCatalogOpExecutor.alterTableExecuteRemoveOrphanFiles(paimonTable,
           executeParams.getRemove_orphan_files_params());
+    } else if (executeParams.isSetPaimon_params()) {
+      summary = PaimonCatalogOpExecutor.alterTableExecutePaimon(paimonTable,
+          tbl.getMetaStoreTable(), executeParams.getPaimon_params());
     } else {
       throw new UnsupportedOperationException(
           "Alter table EXECUTE operation is not supported for Paimon tables: "

@@ -141,7 +141,8 @@ public abstract class AlterTableStmt extends StatementBase implements SingleTabl
         || this instanceof AlterTableDropPartitionStmt
         || this instanceof AlterTableExecuteExpireSnapshotsStmt
         || this instanceof AlterTableExecuteRollbackStmt
-        || this instanceof AlterTableExecuteRemoveOrphanFilesStmt)) {
+        || this instanceof AlterTableExecuteRemoveOrphanFilesStmt
+        || this instanceof AlterTableExecutePaimonMaintenanceStmt)) {
       throw new AnalysisException(String.format(
           "ALTER TABLE %s not allowed on PAIMON table: %s", getOperation(),
           table_.getFullName()));

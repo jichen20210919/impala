@@ -466,6 +466,25 @@ struct TAlterTableExecuteRemoveOrphanFilesParams {
 struct TAlterTableExecuteRepairMetadataParams {
 }
 
+// Parameters for Paimon-only ALTER TABLE EXECUTE actions: tags, branches,
+// partition expiration, mark-partition-done and manifest compaction.
+// 'action' is the upper-case operation name.
+struct TAlterTableExecutePaimonParams {
+  1: required string action
+
+  // Tag or branch name, when the action takes one.
+  2: optional string name
+
+  // Source tag for CREATE_BRANCH('branch', 'tag').
+  3: optional string from_ref
+
+  // Snapshot id for CREATE_TAG('name', snapshot_id).
+  4: optional i64 snapshot_id
+
+  // Partition spec for MARK_PARTITION_DONE, such as 'dt=2020-01-01'.
+  5: optional string partition_spec
+}
+
 // Parameters for ALTER TABLE EXECUTE ... operations.
 struct TAlterTableExecuteParams {
   // Parameters for ALTER TABLE EXECUTE EXPIRE_SNAPSHOTS
@@ -479,6 +498,9 @@ struct TAlterTableExecuteParams {
 
   // True iff it is an ALTER TABLE EXECUTE REPAIR statement.
   4: optional TAlterTableExecuteRepairMetadataParams repair_metadata_params
+
+  // Parameters for Paimon tag, branch and maintenance actions.
+  5: optional TAlterTableExecutePaimonParams paimon_params
 }
 
 // Parameters for all ALTER TABLE commands.

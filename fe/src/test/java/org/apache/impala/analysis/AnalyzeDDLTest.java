@@ -5603,6 +5603,35 @@ public class AnalyzeDDLTest extends FrontendTestBase {
         "EXECUTE REPAIR_METADATA() should have no parameter");
   }
 
+  @Test
+  public void TestAlterExecutePaimonMaintenance() {
+    String paimon = "alter table functional_parquet.paimon_non_partitioned execute ";
+    String part = "alter table functional_parquet.paimon_partitioned execute ";
+    AnalyzesOk(paimon + "create_tag('v1')");
+    AnalyzesOk(paimon + "create_tag('v1', 1)");
+    AnalyzesOk(paimon + "delete_tag('v1')");
+    AnalyzesOk(paimon + "create_branch('br')");
+    AnalyzesOk(paimon + "create_branch('br', 'v1')");
+    AnalyzesOk(paimon + "delete_branch('br')");
+    AnalyzesOk(paimon + "fast_forward('br')");
+    AnalyzesOk(paimon + "rollback_to_tag('v1')");
+    AnalyzesOk(paimon + "compact_manifest()");
+    AnalyzesOk(part + "expire_partitions()");
+    AnalyzesOk(part + "mark_partition_done('p=1')");
+
+    AnalysisError("alter table functional_parquet.iceberg_partitioned execute "
+            + "create_tag('v1')",
+        "ALTER TABLE EXECUTE CREATE_TAG is only supported for Paimon tables");
+    AnalysisError(paimon + "create_tag()",
+        "EXECUTE CREATE_TAG('name' [, snapshot_id]) must have one or two parameters");
+    AnalysisError(paimon + "create_tag(1)",
+        "EXECUTE CREATE_TAG: name must be a string literal");
+    AnalysisError(paimon + "expire_partitions()",
+        "EXECUTE EXPIRE_PARTITIONS() requires a partitioned Paimon table");
+    AnalysisError(part + "mark_partition_done()",
+        "EXECUTE MARK_PARTITION_DONE('partition_spec') must have one parameter");
+  }
+
   private static String buildLongOwnerName() {
     StringBuilder comment = new StringBuilder();
     for (int i = 0; i < MetaStoreUtil.MAX_OWNER_LENGTH + 5; i++) {

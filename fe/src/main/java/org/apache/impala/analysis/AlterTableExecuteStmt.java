@@ -75,6 +75,16 @@ public class AlterTableExecuteStmt extends AlterTableStmt {
         return new AlterTableExecuteRemoveOrphanFilesStmt(tableName, fnCallExpr);
       case "REPAIR_METADATA":
         return new AlterTableExecuteRepairMetadataStmt(tableName, fnCallExpr);
+      case "CREATE_TAG":
+      case "DELETE_TAG":
+      case "CREATE_BRANCH":
+      case "DELETE_BRANCH":
+      case "FAST_FORWARD":
+      case "ROLLBACK_TO_TAG":
+      case "EXPIRE_PARTITIONS":
+      case "MARK_PARTITION_DONE":
+      case "COMPACT_MANIFEST":
+        return new AlterTableExecutePaimonMaintenanceStmt(tableName, fnCallExpr);
       default:
         throw new AnalysisException(String.format("'%s' is not supported by ALTER "
                 + "TABLE <table> EXECUTE. Supported operations are: "

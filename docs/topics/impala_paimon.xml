@@ -643,7 +643,31 @@ ALTER TABLE paimon_tbl REPLACE COLUMNS (col_name data_type [COMMENT 'comment'], 
 ALTER TABLE paimon_tbl SET FILEFORMAT {PARQUET | ORC | AVRO};
 ALTER TABLE paimon_tbl SET COLUMN STATS col_name ('key'='value', ...);
 ALTER TABLE paimon_tbl SET OWNER {USER | ROLE} name;
+ALTER TABLE paimon_tbl EXECUTE create_tag('name' [, snapshot_id]);
+ALTER TABLE paimon_tbl EXECUTE delete_tag('name');
+ALTER TABLE paimon_tbl EXECUTE create_branch('name' [, 'tag']);
+ALTER TABLE paimon_tbl EXECUTE delete_branch('name');
+ALTER TABLE paimon_tbl EXECUTE fast_forward('branch');
+ALTER TABLE paimon_tbl EXECUTE rollback_to_tag('name');
+ALTER TABLE paimon_tbl EXECUTE expire_partitions();
+ALTER TABLE paimon_tbl EXECUTE mark_partition_done('column=value');
+ALTER TABLE paimon_tbl EXECUTE compact_manifest();
         </codeblock>
+      </p>
+      <p>
+        <codeph>EXECUTE</codeph> maintains the table without changing its schema.
+        <codeph>create_tag</codeph> names the current snapshot, or the snapshot id
+        passed as the second argument. <codeph>create_branch</codeph> starts a branch
+        at the current snapshot, or at a tag. <codeph>fast_forward</codeph> moves the
+        current branch forward to a branch that contains it.
+        <codeph>rollback_to_tag</codeph> commits a new snapshot with the files of the
+        tag.         <codeph>expire_partitions</codeph> requires
+        <codeph>partition.expiration-time</codeph>. A non-zero
+        <codeph>partition.expiration-check-interval</codeph> skips the call until
+        that interval has passed, so set the interval to <codeph>0 s</codeph>
+        when the statement should expire immediately. It drops partitions that
+        the option says are old. <codeph>mark_partition_done</codeph> is supported for
+        Hive-catalog tables. These actions are not supported on Iceberg tables.
       </p>
       <p>
         Added columns are nullable, and rows written before the column was added return
