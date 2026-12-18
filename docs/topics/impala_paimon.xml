@@ -430,7 +430,11 @@ SELECT * FROM paimon_tbl.branch_feature;
         <codeph>DISTRIBUTED</codeph> for a Spark-aligned plan on
         <codeph>INSERT</codeph>: bootstrap existing index rows, hash shuffle on trimmed
         primary keys, assign buckets, then hash shuffle on partition and bucket for
-        parallel JNI writers (deduplicate merge engine only).
+        parallel JNI writers (deduplicate merge engine only). A non-deduplicate
+        merge engine and a non-zero
+        <codeph>cross-partition-upsert.index-ttl</codeph> stay rejected: the
+        index is what prevents a second copy of the same primary key in another
+        partition, and a non-zero TTL drops older index entries.
         <codeph>INSERT OVERWRITE</codeph> uses the assign and bucket shuffle stages
         without bootstrapping KEY_PART index rows; scoped overwrites load the snapshot
         global index on each fragment for conflict detection. Whole-table and
