@@ -22,6 +22,15 @@ SELECT id, name FROM pex FOR SYSTEM_VERSION AS OF 'v1';
 INT,STRING
 ====
 ---- QUERY
+# TEST-ID: PEX-BRANCH-READ
+# The branch stays at tag v1 after the main table gains a row.
+SELECT id, name FROM $DATABASE.pex.branch_br;
+---- RESULTS
+1,'a'
+---- TYPES
+INT,STRING
+====
+---- QUERY
 # TEST-ID: PEX-ROLLBACK-TAG
 ALTER TABLE pex EXECUTE rollback_to_tag('v1');
 SELECT id, name FROM pex ORDER BY id;

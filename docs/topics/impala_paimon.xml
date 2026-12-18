@@ -1252,9 +1252,11 @@ SELECT snapshot_id, commit_kind FROM paimon_tbl.snapshots;
           <codeph>sequence_number</codeph> columns are read with the JNI scan.</li>
       </ul>
       <p>
-        Impala has no statements to create or delete Paimon tags and branches.
-        It reads existing tags (time travel) and branches
-        (<codeph>db.tbl.branch_NAME</codeph>). It also has no bucket-aware joins.
+        Impala reads existing tags (time travel) and branches
+        (<codeph>db.tbl.branch_NAME</codeph>). <codeph>UPDATE</codeph>,
+        <codeph>DELETE</codeph>, <codeph>MERGE</codeph> and
+        <codeph>LOAD DATA</codeph> on a branch are rejected. Impala also has
+        no bucket-aware joins.
       </p>
       <p>
         Impala also does not provide HDFS caching or a JDBC catalog for Paimon
